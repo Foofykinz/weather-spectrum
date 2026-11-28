@@ -19,6 +19,35 @@ export const CARD_Y = 1010; // where each template's numbers start
 export const LOWER_48 = { w: -125, e: -66.9, s: 24.4, n: 49.4 };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+// Text style for every template, set by the studio before drawing (design
+// settings only: fonts, colors, sizes). Secondary text follows the text color.
+const hexRgb = (hex) => {
+  const n = parseInt(String(hex).replace('#', ''), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+const fade = (hex, a) => `rgba(${hexRgb(hex).join(',')},${a})`;
+export const DEFAULT_STYLE = { font: 'inter', title: '#ffffff', text: '#ffffff', accent: null, bg: '#0b1220', titleScale: 1, textScale: 1 };
+export const S = { head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
+// style: DEFAULT_STYLE's fields; fontDef: an entry of FONTS (radar/post.js).
+export function setStyle(style, fontDef) {
+  const st = { ...DEFAULT_STYLE, ...style };
+  Object.assign(S, {
+    head: fontDef ? `${fontDef.head}, ${FONT}` : FONT,
+    body: fontDef ? `${fontDef.body}, ${FONT}` : FONT,
+    headWeight: fontDef?.headWeight === 400 ? 400 : null,
+    title: st.title,
+    text: st.text,
+    sub: fade(st.text, 0.82),
+    muted: fade(st.text, 0.6),
+    bg: st.bg,
+    titleScale: st.titleScale,
+    textScale: st.textScale,
+  });
+}
+// font(800, 70) -> '800 70px <body font>' at the chosen size; head = the title font.
+export const font = (weight, px, head = false) =>
+  `${head && S.headWeight ? S.headWeight : weight} ${Math.round(px * (head ? S.titleScale : S.textScale))}px ${head ? S.head : S.body}`;
+
 export const clamp01 = (x) => Math.max(0, Math.min(1, x));
 export const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 export const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -52,7 +81,7 @@ export function mixCam(a, b, s) {
 }
 
 // Box around lon/lat rings, padded so small areas keep their neighbors in view.
-export function boxOf(rings, minW = 8, minH = 6) {
+export function boxOf(rings, minW = 8, minH = 6, pad = [1.5, 1.2]) {
   let w = 180;
   let e = -180;
   let s = 90;
@@ -63,8 +92,8 @@ export function boxOf(rings, minW = 8, minH = 6) {
     if (y < s) s = y;
     if (y > n) n = y;
   }
-  const padX = Math.max(1.5, (minW - (e - w)) / 2);
-  const padY = Math.max(1.2, (minH - (n - s)) / 2);
+  const padX = Math.max(pad[0], (minW - (e - w)) / 2);
+  const padY = Math.max(pad[1], (minH - (n - s)) / 2);
   return { w: w - padX, e: e + padX, s: s - padY, n: n + padY };
 }
 
@@ -95,7 +124,7 @@ export const worldStates = (states) => Object.fromEntries(Object.entries(states)
 // with the Census county lines (public/data/county-lines.json) in dark gray.
 // dim: how dark everything outside the lower 48 is; tint: a wash over the states.
 export const BACKDROPS = {
-  terrain: { label: 'Terrain', url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', maxZoom: 9, credit: 'USGS. County lines: US Census Bureau', dim: 0.4, tint: 0, counties: true },
+  terrain: { label: 'Terrain', url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', maxZoom: 11, credit: 'USGS. County lines: US Census Bureau', dim: 0.4, tint: 0, counties: true },
   night: { label: 'Night', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxZoom: 8, credit: 'NASA Black Marble', dim: 0.62, tint: 0.18 },
   plain: { label: 'Plain', url: null, maxZoom: 0, credit: '' },
 };
@@ -156,13 +185,16 @@ const tileUrl = (bd, { z, x, y }) => bd.url.replace('{z}', z).replace('{x}', x).
 const CITY_FONT = `600 30px ${FONT}`;
 const CITY_PAD = 10;
 let cities = null; // [{ name, x, y, w, minK }]
+let rawCities = null; // [[name, state, lon, lat, population]], largest first
 let cityLoad = null;
-function loadCities() {
+export const cityList = () => rawCities;
+export function loadCities() {
   if (!cityLoad) {
     cityLoad = fetch('/data/cities.json')
       .then((r) => (r.ok ? r.json() : null))
       .then((list) => {
         if (!list) return;
+        rawCities = list;
         const m = document.createElement('canvas').getContext('2d');
         m.font = CITY_FONT;
         const placed = [];
@@ -394,6 +426,12 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         trace(c.ctx, item.rings, px);
         c.ctx.fillStyle = layer.fill(item);
         c.ctx.fill(layer.evenodd ? 'evenodd' : 'nonzero');
+        if (layer.stroke) {
+          c.ctx.strokeStyle = layer.stroke(item);
+          c.ctx.lineWidth = layer.lineWidth || 3;
+          c.ctx.lineJoin = 'round';
+          c.ctx.stroke();
+        }
       }
       c.shown = shown;
       if ((layer.alpha ?? 1) > 0.001) {
@@ -420,8 +458,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
 
 export function drawBackground(ctx) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#0b1220');
-  g.addColorStop(1, '#111a2e');
+  g.addColorStop(0, S.bg);
+  g.addColorStop(1, `rgb(${hexRgb(S.bg).map((v) => Math.min(255, Math.round(v * 1.12 + 6))).join(',')})`); // a touch lighter at the bottom
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center';
@@ -431,12 +469,19 @@ export function drawBackground(ctx) {
 // Big header text, up to 4 lines, centered around y.
 export function drawHeader(ctx, text, alpha = 1, y = 230) {
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `800 70px ${FONT}`;
+  ctx.fillStyle = S.title;
   ctx.textAlign = 'center';
-  wrapText(ctx, text, 960)
-    .slice(0, 4)
-    .forEach((line, i, arr) => ctx.fillText(line, W / 2, y + i * 84 - (arr.length - 1) * 30));
+  // The chosen size, made smaller only when the title wouldn't fit between
+  // the top of the frame and the map (3 lines, about 230 px).
+  let k = S.titleScale;
+  let lines;
+  for (;;) {
+    ctx.font = `${S.headWeight || 800} ${Math.round(70 * k)}px ${S.head}`;
+    lines = wrapText(ctx, text, 960);
+    if ((lines.length <= 3 && lines.length * 84 * k <= 260) || k < 0.55) break;
+    k *= 0.93;
+  }
+  lines.slice(0, 3).forEach((line, i, arr) => ctx.fillText(line, W / 2, y + i * 84 * k - (arr.length - 1) * 38 * k));
   ctx.globalAlpha = 1;
 }
 
@@ -451,12 +496,12 @@ export function drawFooter(ctx, opts, credit) {
     const lw = (opts.logo.naturalWidth / opts.logo.naturalHeight) * lh;
     ctx.drawImage(opts.logo, W / 2 - lw / 2, 1345, lw, lh);
   } else {
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = `700 36px ${FONT}`;
+    ctx.fillStyle = S.sub;
+    ctx.font = font(700, 36);
     ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, 1400);
   }
-  ctx.fillStyle = 'rgba(148,163,184,0.8)';
-  ctx.font = `500 24px ${FONT}`;
+  ctx.fillStyle = S.muted;
+  ctx.font = `500 24px ${S.body}`;
   // Wrapped under the name, clear of the right-side buttons.
   const lines = [];
   for (const word of credit.split(' ')) {

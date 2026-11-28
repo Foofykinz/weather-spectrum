@@ -1,4 +1,4 @@
-import { W, FONT, MONTHS, clamp01, ease, fmt, drawBackground, drawHeader, drawFooter, segmenter, CARD_Y } from './canvas';
+import { W, MONTHS, clamp01, ease, fmt, drawBackground, drawHeader, drawFooter, segmenter, CARD_Y, font, S } from './canvas';
 
 // "This year vs last year" short: tornado warnings by month for a year and
 // the year before, side by side, then the totals. For the current year the
@@ -50,14 +50,14 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
     drawHeader(ctx, hook, clamp01(t / 0.5));
     // Legend.
     ctx.textAlign = 'left';
-    ctx.font = `700 40px ${FONT}`;
+    ctx.font = font(700, 40);
     ctx.fillStyle = accent;
     ctx.fillRect(140, 372, 36, 36);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = S.text;
     ctx.fillText(String(year), 190, 404);
     ctx.fillStyle = '#64748b';
     ctx.fillRect(420, 372, 36, 36);
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = S.sub;
     ctx.fillText(`${year - 1}${cut ? ' (same dates)' : ''}`, 470, 404);
 
     // Bars: one row per month, growing in turn.
@@ -70,8 +70,8 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
       const y = top + k * rowH;
       const g = at === 'hook' ? 0 : grow(k);
       ctx.textAlign = 'right';
-      ctx.fillStyle = k > lastMonth ? '#475569' : '#cbd5e1';
-      ctx.font = `600 34px ${FONT}`;
+      ctx.fillStyle = k > lastMonth ? '#475569' : S.sub;
+      ctx.font = font(600, 34);
       ctx.fillText(MONTHS[k].slice(0, 3), x0 - 20, y + 32);
       ctx.fillStyle = accent;
       ctx.beginPath();
@@ -83,8 +83,8 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
       ctx.fill();
       if (g > 0.9 && k <= lastMonth) {
         ctx.textAlign = 'left';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `700 26px ${FONT}`;
+        ctx.fillStyle = S.text;
+        ctx.font = font(700, 26);
         ctx.fillText(fmt(A[k]), x0 + (A[k] / max) * maxW + 10, y + 23);
       }
     }
@@ -94,18 +94,18 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
     if (at === 'totals') {
       const a = ease(clamp01(seg.local(t, 'totals') / 1.2));
       ctx.fillStyle = accent;
-      ctx.font = `800 100px ${FONT}`;
+      ctx.font = font(800, 100);
       ctx.fillText(fmt(totalA * a), W / 2 - 200, cardY + 110);
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = S.muted;
       ctx.fillText(fmt(totalB * a), W / 2 + 160, cardY + 110);
-      ctx.font = `600 40px ${FONT}`;
-      ctx.fillStyle = '#ffffff';
+      ctx.font = font(600, 40);
+      ctx.fillStyle = S.text;
       ctx.fillText(String(year), W / 2 - 200, cardY + 165);
-      ctx.fillStyle = '#cbd5e1';
+      ctx.fillStyle = S.sub;
       ctx.fillText(String(year - 1), W / 2 + 160, cardY + 165);
       if (a > 0.95 && diff !== 0) {
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `800 56px ${FONT}`;
+        ctx.fillStyle = S.text;
+        ctx.font = font(800, 56);
         ctx.fillText(`${fmt(Math.abs(diff))} ${diff > 0 ? 'more' : 'fewer'}${pct != null ? ` (${pct}%)` : ''}`, W / 2, cardY + 260);
       }
     }

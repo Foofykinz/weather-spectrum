@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, DEFAULT_STYLE } from '../studio/canvas';
+import { FONTS, loadFont } from '../radar/post';
+import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
+import { fetchLiveWarnings } from '../radar/providers/warnings';
 import { buildTopThree } from '../studio/topThree';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
@@ -15,17 +18,48 @@ import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 // voiceover script. Not linked anywhere and kept out of search engines
 // (seo/meta.js, robots.txt); lock it with Cloudflare Access.
 //
-// Templates (src/studio): Top 3 tornado-warned states, Busiest tornado
-// warning day, Where tornadoes happen in a month, Season month by month, and
-// This year vs last year.
+// Templates (src/studio): Warnings right now and One warning (live NWS
+// warnings), Top 3 tornado-warned states, Busiest tornado warning day, Where
+// tornadoes happen in a month, Season month by month, and This year vs last year.
 
 const TEMPLATES = [
-  { id: 'top3', label: 'Top 3 tornado-warned states', uses: 'period' },
-  { id: 'busiest', label: 'Busiest tornado warning day', uses: 'period' },
-  { id: 'month', label: 'Where they happen in a month', uses: 'climo-month' },
-  { id: 'sweep', label: 'Season month by month', uses: 'climo' },
-  { id: 'yoy', label: 'This year vs last year', uses: 'yoy' },
+  { id: 'live', label: 'Warnings right now', uses: 'live', group: 'live' },
+  { id: 'liveOne', label: 'One warning', uses: 'live', group: 'live' },
+  { id: 'top3', label: 'Top 3 tornado-warned states', uses: 'period', group: 'content' },
+  { id: 'busiest', label: 'Busiest tornado warning day', uses: 'period', group: 'content' },
+  { id: 'month', label: 'Where they happen in a month', uses: 'climo-month', group: 'content' },
+  { id: 'sweep', label: 'Season month by month', uses: 'climo', group: 'content' },
+  { id: 'yoy', label: 'This year vs last year', uses: 'yoy', group: 'content' },
 ];
+const GROUPS = [
+  { id: 'live', label: 'Live warnings' },
+  { id: 'content', label: 'Content' },
+];
+const SIZES = [
+  { label: 'Small', title: 0.85, text: 0.9 },
+  { label: 'Medium', title: 1, text: 1 },
+  { label: 'Large', title: 1.15, text: 1.1 },
+];
+
+// Remembered in this browser: design settings only, never wording.
+const remembered = (key, fallback) => {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || 'null');
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const remember = (key, v) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    // not remembered
+  }
+};
+// "Warnings right now" leaves out river flood and marine warnings, which can
+// run for days and would crowd out the storms.
+const LIVE_SKIP = new Set(['Flood Warning', 'Special Marine Warning']);
 
 const climCache = new Map();
 const loadClim = (hazard) => {
@@ -49,7 +83,35 @@ const loadStates = () =>
 
 export default function Studio() {
   const now = useMemo(() => new Date(), []);
-  const [template, setTemplate] = useState('top3');
+  const [template, setTemplateState] = useState(() => {
+    const t = remembered('ws.studio.template', 'top3');
+    return TEMPLATES.some((x) => x.id === t) ? t : 'top3';
+  });
+  const setTemplate = (t) => {
+    setTemplateState(t);
+    remember('ws.studio.template', t);
+    remember(`ws.studio.last.${TEMPLATES.find((x) => x.id === t).group}`, t);
+  };
+  const group = TEMPLATES.find((x) => x.id === template).group;
+  const [style, setStyleState] = useState(() => ({ ...DEFAULT_STYLE, ...remembered('ws.studio.style', {}) }));
+  const setTextStyle = (patch) =>
+    setStyleState((st) => {
+      const next = { ...st, ...patch };
+      remember('ws.studio.style', next);
+      return next;
+    });
+  const fontDef = FONTS.find((f) => f.id === style.font) || FONTS[0];
+  const [fontReady, setFontReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setFontReady(false);
+    loadFont(fontDef)
+      .catch(() => false)
+      .then(() => alive && setFontReady(true));
+    return () => {
+      alive = false;
+    };
+  }, [fontDef]);
   const [backdrop, setBackdropState] = useState(() => {
     try {
       return BACKDROPS[localStorage.getItem('ws.studio.backdrop')] ? localStorage.getItem('ws.studio.backdrop') : DEFAULT_BACKDROP;
@@ -72,6 +134,8 @@ export default function Studio() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [hook, setHook] = useState('');
+  const [liveTick, setLiveTick] = useState(0); // Refresh
+  const [liveKey, setLiveKey] = useState(null); // the warning picked for One warning
   const [data, setData] = useState({ status: 'idle' });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
@@ -83,14 +147,16 @@ export default function Studio() {
 
   const uses = TEMPLATES.find((x) => x.id === template).uses;
   const period = kind === 'year' ? { kind: 'year', year } : { kind: 'month', year, month };
-  const loadKey = JSON.stringify(uses === 'period' ? ['p', period] : uses === 'yoy' ? ['y', year] : ['c', hazard]);
+  const loadKey = JSON.stringify(uses === 'period' ? ['p', period] : uses === 'yoy' ? ['y', year] : uses === 'live' ? ['l', liveTick] : ['c', hazard]);
 
   // Load what the template needs, and the state outlines.
   useEffect(() => {
     let alive = true;
     setData({ status: 'loading' });
     const job =
-      uses === 'period'
+      uses === 'live'
+        ? Promise.all([fetchLiveWarnings(), loadCities()]).then(([live]) => ({ live, asOf: new Date() }))
+        : uses === 'period'
         ? loadTornadoWarnings(period, now).then((list) => ({ list }))
         : uses === 'yoy'
           ? Promise.all([loadTornadoWarnings({ kind: 'year', year }, now), loadTornadoWarnings({ kind: 'year', year: year - 1 }, now)]).then(([list, prev]) => ({ list, prev }))
@@ -104,11 +170,18 @@ export default function Studio() {
   }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const T = postTheme(brand, logoImg);
+  // Active warnings for the picker: most urgent first, newest first within a type.
+  const liveList = useMemo(
+    () => (data.live ? data.live.slice().sort((a, b) => a.type.rank - b.type.rank || Date.parse(b.sent) - Date.parse(a.sent)) : []),
+    [data.live]
+  );
   const video = useMemo(() => {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
-      const o = { hook: hook.trim() || null, accent: T.accentSolid, footer: T.footName, logo: T.logo, backdrop };
+      const o = { hook: hook.trim() || null, accent: style.accent || T.accentSolid, footer: T.footName, logo: T.logo, backdrop };
+      if (template === 'live') return buildLiveNow(data.live.filter((w) => !LIVE_SKIP.has(w.type.event)), data.states, o, data.asOf);
+      if (template === 'liveOne') return buildLiveOne(liveList.find((w) => w.key === liveKey) || liveList[0], data.states, o, data.asOf);
       if (template === 'top3') return buildTopThree(data.list, period, data.states, o, now);
       if (template === 'busiest') return buildBusiestDay(data.list, period, data.states, o, now);
       if (template === 'month') return buildMonthRisk(data.clim, SUMMARY, hazard, month - 1, data.states, o);
@@ -117,7 +190,7 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  }, [data, template, month, hook, backdrop, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, template, month, hook, backdrop, liveKey, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
   // Download the map imagery the video uses, then draw it.
   useEffect(() => {
     let alive = true;
@@ -138,9 +211,10 @@ export default function Studio() {
   const drawAt = (t) => {
     const c = canvas.current;
     if (!c || !video?.draw) return;
+    setStyle(style, fontDef);
     video.draw(c.getContext('2d'), t);
   };
-  useEffect(() => drawAt(time), [video, time]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => drawAt(time), [video, time, style, fontReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -165,12 +239,13 @@ export default function Studio() {
   useEffect(() => stop, []);
 
   const fileName = (ext) =>
-    `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : uses === 'yoy' || template === 'sweep' ? '' : ''}.${ext}`;
+    uses === 'live' ? `${video.fileBase}.${ext}` : `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : uses === 'yoy' || template === 'sweep' ? '' : ''}.${ext}`;
   const save = async () => {
     stop();
     setMessage(null);
     setRecording(0);
     try {
+      setStyle(style, fontDef);
       const drawFrame = (t) => video.draw(canvas.current.getContext('2d'), t);
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       const made = (await renderMp4(canvas.current, drawFrame, video.duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, video.duration, { onProgress: setRecording }));
@@ -262,16 +337,56 @@ export default function Studio() {
           </div>
 
           <div className="space-y-5">
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1">
+              {GROUPS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={`rounded-md px-3 py-2 text-sm font-semibold ${group === g.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                  onClick={() => group !== g.id && setTemplate(remembered(`ws.studio.last.${g.id}`, null) || TEMPLATES.find((x) => x.group === g.id).id)}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
             <div>
               <span className={label}>Template</span>
               <div className="flex flex-wrap gap-1.5">
-                {TEMPLATES.map((x) => (
+                {TEMPLATES.filter((x) => x.group === group).map((x) => (
                   <button key={x.id} type="button" className={chip(template === x.id)} onClick={() => setTemplate(x.id)}>
                     {x.label}
                   </button>
                 ))}
               </div>
             </div>
+            {uses === 'live' && (
+              <div>
+                <span className={label}>Live warnings</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className={chip(false)} onClick={() => setLiveTick((n) => n + 1)} disabled={data.status === 'loading'}>
+                    Refresh
+                  </button>
+                  <span className="text-xs text-slate-400">
+                    {data.status === 'loading' ? 'Loading...' : data.asOf ? `As of ${data.asOf.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}: ${liveList.length} in effect` : ''}
+                  </span>
+                </div>
+                {template === 'live' && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">River flood and marine warnings are left out.</p>}
+                {template === 'liveOne' && liveList.length > 0 && (
+                  <select
+                    value={liveKey && liveList.some((w) => w.key === liveKey) ? liveKey : liveList[0].key}
+                    onChange={(e) => setLiveKey(e.target.value)}
+                    className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
+                    aria-label="Warning"
+                  >
+                    {liveList.map((w) => (
+                      <option key={w.key} value={w.key}>
+                        {`${w.type.short}: ${(w.area || '').split(';')[0]}${(w.area || '').includes(';') ? ' and more' : ''}, until ${warningTime(w)}`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
             {uses === 'period' && (
               <div>
                 <span className={label}>Period</span>
@@ -350,11 +465,56 @@ export default function Studio() {
               </div>
             )}
 
+            <div>
+              <span className={label}>Text style</span>
+              <div className="space-y-2.5 rounded-lg border border-slate-700/80 p-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {FONTS.map((f) => (
+                    <button key={f.id} type="button" className={chip(style.font === f.id)} onClick={() => setTextStyle({ font: f.id })}>
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="w-12 text-xs text-slate-400">Title</span>
+                  {SIZES.map((z) => (
+                    <button key={z.label} type="button" className={chip(style.titleScale === z.title)} onClick={() => setTextStyle({ titleScale: z.title })}>
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="w-12 text-xs text-slate-400">Text</span>
+                  {SIZES.map((z) => (
+                    <button key={z.label} type="button" className={chip(style.textScale === z.text)} onClick={() => setTextStyle({ textScale: z.text })}>
+                      {z.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    ['title', 'Title color', style.title],
+                    ['text', 'Text color', style.text],
+                    ['accent', 'Numbers', style.accent || T.accentSolid],
+                    ['bg', 'Background', style.bg],
+                  ].map(([k, l, v]) => (
+                    <label key={k} className="flex items-center gap-2 text-xs text-slate-300">
+                      <input type="color" value={v} onChange={(e) => setTextStyle({ [k]: e.target.value })} className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent" />
+                      {l}
+                    </label>
+                  ))}
+                </div>
+                <button type="button" className={chip(false)} onClick={() => setTextStyle(DEFAULT_STYLE)}>
+                  Reset style
+                </button>
+              </div>
+            </div>
+
             <BrandPanel brandState={brandState} />
 
             {video?.draw && (
-              <button type="button" onClick={save} disabled={recording != null || !imageryReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
-                {recording != null ? `Making video... ${Math.round(recording * 100)}%` : imageryReady ? 'Save video' : 'Loading map imagery...'}
+              <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
+                {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
             )}
             {recording != null && <p className="text-xs text-slate-400">Keep this tab open until the video is made.</p>}

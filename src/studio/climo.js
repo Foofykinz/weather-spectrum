@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
-  W, FONT, MONTHS, US_CAMERA, clamp01, ease, fmt1, toWorld, cameraFor, mixCam, boxOf, worldStates,
-  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT,
+  W, MONTHS, US_CAMERA, clamp01, ease, fmt1, toWorld, cameraFor, mixCam, boxOf, worldStates,
+  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT, font, S,
 } from './canvas';
 
 // Climatology shorts from the /tornado-season data (NOAA/NWS Storm Prediction
@@ -60,8 +60,8 @@ export function buildMonthRisk(clim, summary, hazardId, month, states, opts = {}
     ctx.textAlign = 'center';
     if (at === 'hook' || at === 'typical' || at === 'greater') {
       const label = at === 'greater' ? 'The core: about a third' : at === 'typical' ? 'Three quarters of the activity' : `${years[1] - years[0] + 1} years of NOAA records`;
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 64px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 64);
       ctx.fillText(label, W / 2, cardY + 120);
       if (at !== 'hook') {
         ctx.fillStyle = at === 'greater' ? hz.colors.greater : hz.colors.typical;
@@ -72,17 +72,17 @@ export function buildMonthRisk(clim, summary, hazardId, month, states, opts = {}
     } else if (at === 'stats') {
       const local = seg.local(t, 'stats');
       ctx.fillStyle = accent;
-      ctx.font = `800 130px ${FONT}`;
+      ctx.font = font(800, 130);
       ctx.fillText(fmt1(s.perYear * ease(clamp01(local / 1.2))), W / 2, cardY + 80);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = `600 46px ${FONT}`;
+      ctx.fillStyle = S.sub;
+      ctx.font = font(600, 46);
       ctx.fillText(`${hz.noun} in an average ${name}`, W / 2, cardY + 145);
       top.forEach((st, i) => {
         const a = ease(clamp01((local - 1 - i * 0.3) / 0.6));
         ctx.globalAlpha = a;
         ctx.textAlign = 'left';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `700 46px ${FONT}`;
+        ctx.fillStyle = S.text;
+        ctx.font = font(700, 46);
         ctx.fillText(st.name, 150, cardY + 212 + i * 54);
         ctx.textAlign = 'right';
         ctx.fillStyle = accent;
@@ -141,11 +141,11 @@ export function buildSeasonSweep(clim, summary, hazardId, states, opts = {}) {
     const cardY = CARD_Y;
     ctx.textAlign = 'center';
     if (i >= 0 && at !== 'end') {
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 110px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 110);
       ctx.fillText(MONTHS[i], W / 2, cardY + 110);
       ctx.fillStyle = accent;
-      ctx.font = `700 52px ${FONT}`;
+      ctx.font = font(700, 52);
       ctx.fillText(`${fmt1(sums[i].perYear)} ${hz.noun} a year`, W / 2, cardY + 190);
       // Month strip.
       for (let k = 0; k < 12; k++) {
@@ -158,11 +158,11 @@ export function buildSeasonSweep(clim, summary, hazardId, states, opts = {}) {
     if (at === 'end') {
       // The peak month, to close.
       ctx.globalAlpha = ease(clamp01(seg.local(t, 'end') / 0.6));
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 64px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 64);
       ctx.fillText(`Peak: ${MONTHS[peak]}`, W / 2, cardY + 110);
       ctx.fillStyle = accent;
-      ctx.font = `700 52px ${FONT}`;
+      ctx.font = font(700, 52);
       ctx.fillText(`${fmt1(sums[peak].perYear)} ${hz.noun} a year`, W / 2, cardY + 190);
       ctx.globalAlpha = 1;
     }

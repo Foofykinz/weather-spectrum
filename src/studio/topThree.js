@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
-  W, FONT, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
-  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT,
+  W, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
+  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT, font, S,
 } from './canvas';
 
 // "Top 3 tornado-warned states" short: a countdown over the map, and the
@@ -67,10 +67,10 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
     ctx.textAlign = 'center';
     if (name === 'hook') {
       ctx.fillStyle = accent;
-      ctx.font = `800 150px ${FONT}`;
+      ctx.font = font(800, 150);
       ctx.fillText(fmt(total * ease(clamp01((t - 0.3) / 2.6))), W / 2, cardY + 150);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = `600 52px ${FONT}`;
+      ctx.fillStyle = S.sub;
+      ctx.font = font(600, 52);
       ctx.fillText(`tornado warnings ${phrase}`, W / 2, cardY + 240);
     } else if (focus) {
       const rank = name === 's3' ? 3 : name === 's2' ? 2 : 1;
@@ -78,13 +78,13 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
       const pop = ease(clamp01(local / 0.5));
       ctx.globalAlpha = pop;
       ctx.fillStyle = accent;
-      ctx.font = `900 ${Math.round(130 + 30 * (1 - pop))}px ${FONT}`;
+      ctx.font = font(900, 130 + 30 * (1 - pop));
       ctx.fillText(`#${rank}`, W / 2, cardY + 110);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 96px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 96);
       ctx.fillText(focus.name, W / 2, cardY + 220);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = `600 58px ${FONT}`;
+      ctx.fillStyle = S.sub;
+      ctx.font = font(600, 58);
       ctx.fillText(`${fmt(focus.n * ease(clamp01((local - 0.4) / 1.4)))} tornado warnings`, W / 2, cardY + 310);
       ctx.globalAlpha = 1;
     } else if (name === 'recap') {
@@ -95,18 +95,18 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
         ctx.globalAlpha = a;
         ctx.textAlign = 'left';
         ctx.fillStyle = accent;
-        ctx.font = `800 56px ${FONT}`;
+        ctx.font = font(800, 56);
         ctx.fillText(`#${i + 1}`, 80, y + 70);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `700 52px ${FONT}`;
+        ctx.fillStyle = S.text;
+        ctx.font = font(700, 52);
         ctx.fillText(st.name, 180, y + 70);
         ctx.fillStyle = 'rgba(239,68,68,0.85)';
         ctx.beginPath();
         ctx.roundRect(180, y + 88, Math.max(8, 520 * (st.n / top[0].n) * a), 14, 7);
         ctx.fill();
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = `700 52px ${FONT}`;
+        ctx.fillStyle = S.sub;
+        ctx.font = font(700, 52);
         ctx.fillText(fmt(st.n), SAFE_RIGHT, y + 70);
         ctx.globalAlpha = 1;
       });

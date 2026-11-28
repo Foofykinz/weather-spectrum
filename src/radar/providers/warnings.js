@@ -125,7 +125,7 @@ async function getJson(url, signal, get = fetch) {
 
 const sortWarnings = (list) => list.sort((a, b) => b.type.rank - a.type.rank); // least urgent first = drawn under
 
-async function fetchLiveWarnings(signal) {
+export async function fetchLiveWarnings(signal) {
   const events = WARNING_TYPES.map((t) => t.event).join(',');
   const json = await getJson(`${NWS}/active?status=actual&event=${encodeURIComponent(events)}`, signal);
   const now = Date.now();

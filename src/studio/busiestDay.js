@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
-  W, FONT, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
-  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT,
+  W, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
+  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT, font, S,
 } from './canvas';
 
 // "Busiest tornado warning day" short: the day of the period with the most
@@ -64,35 +64,35 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
     if (name === 'hook') {
       const a = ease(clamp01((t - 0.3) / 0.6));
       ctx.globalAlpha = a;
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 76px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 76);
       ctx.fillText(first.toLocaleDateString('en-US', { timeZone: CT, month: 'long', day: 'numeric' }), W / 2, cardY + 120);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = `600 52px ${FONT}`;
+      ctx.fillStyle = S.sub;
+      ctx.font = font(600, 52);
       ctx.fillText(`${first.toLocaleDateString('en-US', { timeZone: CT, weekday: 'long' })}, ${first.toLocaleDateString('en-US', { timeZone: CT, year: 'numeric' })}`, W / 2, cardY + 200);
       ctx.globalAlpha = 1;
     } else if (name === 'play') {
       ctx.fillStyle = accent;
-      ctx.font = `800 120px ${FONT}`;
+      ctx.font = font(800, 120);
       ctx.fillText(clock(now2), W / 2, cardY + 110);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 70px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 70);
       ctx.fillText(`${fmt(shown)} tornado warnings`, W / 2, cardY + 210);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = `600 40px ${FONT}`;
+      ctx.fillStyle = S.muted;
+      ctx.font = font(600, 40);
       ctx.fillText('Central Time', W / 2, cardY + 275);
     } else {
       const local = seg.local(t, 'states');
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 64px ${FONT}`;
+      ctx.fillStyle = S.text;
+      ctx.font = font(800, 64);
       ctx.fillText(`${fmt(n)} warnings that day`, W / 2, cardY + 40);
       top.forEach((st, i) => {
         const a = ease(clamp01((local - 0.3 - i * 0.25) / 0.6));
         const y = cardY + 70 + i * 84;
         ctx.globalAlpha = a;
         ctx.textAlign = 'left';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `700 52px ${FONT}`;
+        ctx.fillStyle = S.text;
+        ctx.font = font(700, 52);
         ctx.fillText(st.name, 120, y + 60);
         ctx.textAlign = 'right';
         ctx.fillStyle = accent;
