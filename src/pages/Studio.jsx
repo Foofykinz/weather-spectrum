@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { buildTopThree, stamp, W, H } from '../studio/topThree';
+import { W, H, stamp, MONTHS } from '../studio/canvas';
+import { buildTopThree } from '../studio/topThree';
+import { buildBusiestDay } from '../studio/busiestDay';
+import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
+import { buildYearVsYear } from '../studio/yearVsYear';
+import SUMMARY from '../seo/climatology-summary.json';
 import { recordAnimation, renderMp4 } from '../studio/record';
 import { useBrand, postTheme } from '../brand/brand';
 import BrandPanel from '../components/BrandPanel';
@@ -10,9 +15,30 @@ import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 // voiceover script. Not linked anywhere and kept out of search engines
 // (seo/meta.js, robots.txt); lock it with Cloudflare Access.
 //
-// Templates: "Top 3 tornado-warned states" (studio/topThree.js).
+// Templates (src/studio): Top 3 tornado-warned states, Busiest tornado
+// warning day, Where tornadoes happen in a month, Season month by month, and
+// This year vs last year.
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const TEMPLATES = [
+  { id: 'top3', label: 'Top 3 tornado-warned states', uses: 'period' },
+  { id: 'busiest', label: 'Busiest tornado warning day', uses: 'period' },
+  { id: 'month', label: 'Where they happen in a month', uses: 'climo-month' },
+  { id: 'sweep', label: 'Season month by month', uses: 'climo' },
+  { id: 'yoy', label: 'This year vs last year', uses: 'yoy' },
+];
+
+const climCache = new Map();
+const loadClim = (hazard) => {
+  if (!climCache.has(hazard))
+    climCache.set(
+      hazard,
+      fetch(`/data/climatology/${hazard}.json`).then((r) => {
+        if (!r.ok) throw new Error(`Climatology returned ${r.status}`);
+        return r.json();
+      })
+    );
+  return climCache.get(hazard);
+};
 
 let statesPromise = null;
 const loadStates = () =>
@@ -23,6 +49,8 @@ const loadStates = () =>
 
 export default function Studio() {
   const now = useMemo(() => new Date(), []);
+  const [template, setTemplate] = useState('top3');
+  const [hazard, setHazard] = useState('tornado');
   const [kind, setKind] = useState('year');
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
@@ -36,30 +64,45 @@ export default function Studio() {
   const playing = useRef(null);
   const [time, setTime] = useState(0);
 
+  const uses = TEMPLATES.find((x) => x.id === template).uses;
   const period = kind === 'year' ? { kind: 'year', year } : { kind: 'month', year, month };
-  const periodKey = JSON.stringify(period);
+  const loadKey = JSON.stringify(uses === 'period' ? ['p', period] : uses === 'yoy' ? ['y', year] : ['c', hazard]);
 
-  // Load the warnings and the state outlines for the period.
+  // Load what the template needs, and the state outlines.
   useEffect(() => {
     let alive = true;
     setData({ status: 'loading' });
-    Promise.all([loadTornadoWarnings(period, now), loadStates()])
-      .then(([list, states]) => alive && setData({ status: 'ok', list, states }))
+    const job =
+      uses === 'period'
+        ? loadTornadoWarnings(period, now).then((list) => ({ list }))
+        : uses === 'yoy'
+          ? Promise.all([loadTornadoWarnings({ kind: 'year', year }, now), loadTornadoWarnings({ kind: 'year', year: year - 1 }, now)]).then(([list, prev]) => ({ list, prev }))
+          : loadClim(hazard).then((clim) => ({ clim }));
+    Promise.all([job, loadStates()])
+      .then(([d, states]) => alive && setData({ status: 'ok', ...d, states, key: loadKey }))
       .catch((err) => alive && setData({ status: 'error', error: err.message }));
     return () => {
       alive = false;
     };
-  }, [periodKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const T = postTheme(brand, logoImg);
   const video = useMemo(() => {
     if (data.status !== 'ok') return null;
     try {
-      return buildTopThree(data.list, period, data.states, { hook: hook.trim() || null, accent: T.accentSolid, footer: T.footName, logo: T.logo }, now);
+      if (data.key !== loadKey) return null;
+      const o = { hook: hook.trim() || null, accent: T.accentSolid, footer: T.footName, logo: T.logo };
+      if (template === 'top3') return buildTopThree(data.list, period, data.states, o, now);
+      if (template === 'busiest') return buildBusiestDay(data.list, period, data.states, o, now);
+      if (template === 'month') return buildMonthRisk(data.clim, SUMMARY, hazard, month - 1, data.states, o);
+      if (template === 'sweep') return buildSeasonSweep(data.clim, SUMMARY, hazard, data.states, o);
+      return buildYearVsYear(data.list, data.prev, year, o, now);
     } catch (err) {
       return { error: err.message };
     }
-  }, [data, hook, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, template, month, hook, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new template or topic starts the preview from the beginning.
+  useEffect(() => setTime(0), [template, loadKey, month]);
 
   const drawAt = (t) => {
     const c = canvas.current;
@@ -90,7 +133,8 @@ export default function Studio() {
   };
   useEffect(() => stop, []);
 
-  const fileName = (ext) => `top-3-tornado-warned-states-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}.${ext}`;
+  const fileName = (ext) =>
+    `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : uses === 'yoy' || template === 'sweep' ? '' : ''}.${ext}`;
   const save = async () => {
     stop();
     setMessage(null);
@@ -180,37 +224,57 @@ export default function Studio() {
             <div>
               <span className={label}>Template</span>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={chip(true)}>Top 3 tornado-warned states</button>
+                {TEMPLATES.map((x) => (
+                  <button key={x.id} type="button" className={chip(template === x.id)} onClick={() => setTemplate(x.id)}>
+                    {x.label}
+                  </button>
+                ))}
               </div>
             </div>
-            <div>
-              <span className={label}>Period</span>
-              <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={chip(kind === 'year')} onClick={() => setKind('year')}>Year</button>
-                <button type="button" className={chip(kind === 'month')} onClick={() => setKind('month')}>Month</button>
+            {uses === 'period' && (
+              <div>
+                <span className={label}>Period</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" className={chip(kind === 'year')} onClick={() => setKind('year')}>Year</button>
+                  <button type="button" className={chip(kind === 'month')} onClick={() => setKind('month')}>Month</button>
+                </div>
               </div>
-              <div className="mt-2 flex gap-2">
-                <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm">
-                  {years.map((y) => (
-                    <option key={y} value={y}>{y}</option>
-                  ))}
-                </select>
-                {kind === 'month' && (
-                  <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm">
+            )}
+            {(uses === 'period' || uses === 'yoy' || uses === 'climo-month') && (
+              <div className="flex flex-wrap gap-2">
+                {uses !== 'climo-month' && (
+                  <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Year">
+                    {years.filter((y) => uses !== 'yoy' || y > FIRST_YEAR).map((y) => (
+                      <option key={y} value={y}>{uses === 'yoy' ? `${y} vs ${y - 1}` : y}</option>
+                    ))}
+                  </select>
+                )}
+                {((uses === 'period' && kind === 'month') || uses === 'climo-month') && (
+                  <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Month">
                     {MONTHS.map((m, i) => (
-                      <option key={m} value={i + 1} disabled={year === now.getFullYear() && i > now.getMonth()}>{m}</option>
+                      <option key={m} value={i + 1} disabled={uses === 'period' && year === now.getFullYear() && i > now.getMonth()}>{m}</option>
                     ))}
                   </select>
                 )}
               </div>
-            </div>
+            )}
+            {(uses === 'climo' || uses === 'climo-month') && (
+              <div>
+                <span className={label}>Hazard</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(HAZARDS).map(([id, h]) => (
+                    <button key={id} type="button" className={chip(hazard === id)} onClick={() => setHazard(id)}>{h.label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             <label className="block">
               <span className={label}>Hook (top text)</span>
               <input
                 value={hook}
                 onChange={(e) => setHook(e.target.value)}
                 maxLength={90}
-                placeholder={video?.phrase ? `The 3 states with the most tornado warnings ${video.phrase}` : ''}
+                placeholder="Leave empty for the standard title"
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
               />
             </label>
@@ -227,9 +291,11 @@ export default function Studio() {
                   ))}
                 </ol>
                 <button type="button" className={`${chip(false)} mt-2`} onClick={copyScript}>Copy script</button>
-                <p className="mt-2 text-[11px] leading-snug text-slate-500">
-                  Counts include every warning that covered part of a state, so a warning across a state line counts for both states (as on the tornado warnings page).
-                </p>
+                {(template === 'top3' || template === 'busiest') && (
+                  <p className="mt-2 text-[11px] leading-snug text-slate-500">
+                    State counts include every warning that covered part of a state, so a warning across a state line counts for both (as on the tornado warnings page).
+                  </p>
+                )}
               </div>
             )}
 
