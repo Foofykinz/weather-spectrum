@@ -11,8 +11,8 @@ import {
 // center falls inside a warning polygon.
 
 const CREDIT = 'Data: NOAA/NWS active warnings.';
-const listNames = (a) => (a.length > 2 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a.join(' and '));
-const plural = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+export const listNames = (a) => (a.length > 2 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a.join(' and '));
+export const plural = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 
 // Time zone for the times shown: the one most of the warned states use.
 const ZONES = {
@@ -33,17 +33,19 @@ const areasOf = (w) =>
     .map((m) => ({ name: m[1], st: m[2] }));
 const statesOf = (w) => [...new Set(areasOf(w).map((a) => a.st))];
 
-function zoneFor(warnings) {
+// codes: state codes, repeated as often as they count.
+export function zoneForStates(codes) {
   const n = new Map();
-  for (const w of warnings) for (const st of statesOf(w)) if (ZONE_OF[st]) n.set(ZONE_OF[st], (n.get(ZONE_OF[st]) || 0) + 1);
+  for (const st of codes) if (ZONE_OF[st]) n.set(ZONE_OF[st], (n.get(ZONE_OF[st]) || 0) + 1);
   return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'America/Chicago';
 }
+const zoneFor = (warnings) => zoneForStates(warnings.flatMap(statesOf));
 // A warning's end (or any time) in the time zone of its area, for the picker.
 export const warningTime = (w, d = w.ends) => timeIn(zoneFor([w]))(d);
-const timeIn = (zone) => (d) => new Date(d).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+export const timeIn = (zone) => (d) => new Date(d).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // Point in polygon (lon/lat), even-odd over all rings.
-function inside(rings, lon, lat) {
+export function inside(rings, lon, lat) {
   let hit = false;
   for (const ring of rings) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -96,7 +98,7 @@ const warningLayer = (items, fade = () => false) => ({
   stroke: (w) => `${w.type.color}${fade(w) ? '55' : 'ff'}`,
 });
 
-function cardRows(ctx, rows, y0, step = 84) {
+export function cardRows(ctx, rows, y0, step = 84) {
   rows.forEach((r, i) => {
     const y = y0 + i * step;
     ctx.globalAlpha = r.a ?? 1;

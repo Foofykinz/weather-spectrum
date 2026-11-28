@@ -22,6 +22,9 @@ const STATE_CODES = {
   Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY',
 };
 
+// Spelling fixes for names Natural Earth has wrong.
+const FIX = { Barlett: 'Bartlett' };
+
 const out = [];
 for (const f of geo.features) {
   const p = f.properties;
@@ -30,8 +33,17 @@ for (const f of geo.features) {
   if (!st) continue; // Alaska, Hawaii, territories
   const pop = Math.max(p.pop_max || 0, p.pop_min || 0);
   if (pop < 20000) continue;
-  out.push([p.nameascii || p.name, st, Math.round(p.longitude * 1000) / 1000, Math.round(p.latitude * 1000) / 1000, pop]);
+  const name = p.nameascii || p.name;
+  out.push([FIX[name] || name, st, Math.round(p.longitude * 1000) / 1000, Math.round(p.latitude * 1000) / 1000, pop, p.pop_min || 0]);
 }
+// Natural Earth sometimes gives a suburb its whole metro area's population
+// (Irvine gets Los Angeles's). When a place's metro figure is more than 4
+// times its own and a bigger city is within about 40 miles, rank it by its own.
+const near = (a, b) => Math.abs(a[2] - b[2]) < 0.75 && Math.abs(a[3] - b[3]) < 0.6;
+for (const c of out) {
+  if (c[4] > 4 * c[5] && c[5] > 0 && out.some((o) => o !== c && o[4] >= c[4] && near(o, c) && o[5] > c[5])) c[4] = c[5];
+}
+out.forEach((c) => c.pop());
 out.sort((a, b) => b[4] - a[4]);
 writeFileSync('public/data/cities.json', JSON.stringify(out));
 console.log(`cities.json: ${out.length} places`);

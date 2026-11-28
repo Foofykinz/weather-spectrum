@@ -112,5 +112,6 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
     drawFooter(ctx, opts, CREDIT);
   }
 
-  return { script, duration: SEG.totals[1], draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
+  // Captions between the totals and the footer (there's no map here).
+  return { script, duration: SEG.totals[1], captionY: 1328, draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
 }

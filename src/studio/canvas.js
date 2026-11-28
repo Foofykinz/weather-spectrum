@@ -5,7 +5,9 @@ import { periodRange, periodLabel } from '../warnings/history';
 // (so recording stays smooth), and the header and footer every template uses.
 
 export const W = 1080;
-export const H = 1920;
+export let H = 1920; // the frame height: 1920 for videos, 1350 for feed posts (setFrame)
+let FOOT_Y = 1400; // baseline of the name in the footer
+let CREDIT_W = 720; // how wide the credit may run
 export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 // Layout for phone apps: TikTok, Reels and Shorts cover about the bottom
 // quarter (captions, username, sound) and a strip on the right (like,
@@ -15,6 +17,20 @@ export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 export const SAFE_BOTTOM = 1500;
 export const SAFE_RIGHT = 900;
 export const MAP = { x: 40, y: 370, w: 1000, h: 600 };
+// Videos (1080 x 1920) or feed posts (1080 x 1350, 4:5). Set before building
+// and before drawing; the map area and footer move with it.
+const FRAMES = {
+  video: { h: 1920, map: { y: 370, h: 600 }, foot: 1400, creditW: 720 }, // clear of the apps' buttons
+  post: { h: 1350, map: { y: 250, h: 700 }, foot: 1262, creditW: 1000 },
+};
+export function setFrame(kind) {
+  const f = FRAMES[kind] || FRAMES.video;
+  H = f.h;
+  MAP.y = f.map.y;
+  MAP.h = f.map.h;
+  FOOT_Y = f.foot;
+  CREDIT_W = f.creditW;
+}
 export const CARD_Y = 1010; // where each template's numbers start
 export const LOWER_48 = { w: -125, e: -66.9, s: 24.4, n: 49.4 };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -27,11 +43,13 @@ const hexRgb = (hex) => {
 };
 const fade = (hex, a) => `rgba(${hexRgb(hex).join(',')},${a})`;
 export const DEFAULT_STYLE = { font: 'inter', title: '#ffffff', text: '#ffffff', accent: null, bg: '#0b1220', titleScale: 1, textScale: 1 };
-export const S = { head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
+// captionY: the center of the caption box when captions are on (city names stay out of it).
+export const S = { captionY: null, head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
 // style: DEFAULT_STYLE's fields; fontDef: an entry of FONTS (radar/post.js).
-export function setStyle(style, fontDef) {
+export function setStyle(style, fontDef, captionY = null) {
   const st = { ...DEFAULT_STYLE, ...style };
   Object.assign(S, {
+    captionY,
     head: fontDef ? `${fontDef.head}, ${FONT}` : FONT,
     body: fontDef ? `${fontDef.body}, ${FONT}` : FONT,
     headWeight: fontDef?.headWeight === 400 ? 400 : null,
@@ -230,6 +248,7 @@ function drawCities(ctx, cam, px) {
     if (cam.k < c.minK) continue;
     const [mx, my] = px([c.x, c.y]);
     if (mx < 8 || my < 22 || mx + c.w > MAP.w - 8 || my > MAP.h - 22) continue;
+    if (S.captionY != null && Math.abs(MAP.y + my - S.captionY) < 62) continue;
     const x = MAP.x + mx;
     const y = MAP.y + my;
     ctx.beginPath();
@@ -294,7 +313,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
   };
 
-  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true } = {}) {
+  // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
+  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [] } = {}) {
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
     const key = `${camKey}|${focus || ''}`;
@@ -446,6 +466,30 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     v.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = v;
     ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h);
+    for (const tr of tracks) {
+      const [x0, y0] = px(tr.from);
+      const [x1, y1] = px(tr.to);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = tr.width + 6;
+      ctx.beginPath();
+      ctx.moveTo(MAP.x + x0, MAP.y + y0);
+      ctx.lineTo(MAP.x + x1, MAP.y + y1);
+      ctx.stroke();
+      ctx.strokeStyle = tr.color;
+      ctx.lineWidth = tr.width;
+      ctx.stroke();
+    }
+    for (const pt of points) {
+      const [x, y] = px(pt.at);
+      ctx.beginPath();
+      ctx.arc(MAP.x + x, MAP.y + y, pt.r || 9, 0, Math.PI * 2);
+      ctx.fillStyle = pt.color;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+      ctx.stroke();
+    }
     if (cityLabels) drawCities(ctx, cam, px);
     ctx.restore();
     ctx.lineWidth = 2;
@@ -494,11 +538,11 @@ export function drawFooter(ctx, opts, credit) {
   if (opts.logo) {
     const lh = 70;
     const lw = (opts.logo.naturalWidth / opts.logo.naturalHeight) * lh;
-    ctx.drawImage(opts.logo, W / 2 - lw / 2, 1345, lw, lh);
+    ctx.drawImage(opts.logo, W / 2 - lw / 2, FOOT_Y - 55, lw, lh);
   } else {
     ctx.fillStyle = S.sub;
     ctx.font = font(700, 36);
-    ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, 1400);
+    ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, FOOT_Y);
   }
   ctx.fillStyle = S.muted;
   ctx.font = `500 24px ${S.body}`;
@@ -506,10 +550,10 @@ export function drawFooter(ctx, opts, credit) {
   const lines = [];
   for (const word of credit.split(' ')) {
     const cur = lines[lines.length - 1];
-    if (cur != null && ctx.measureText(`${cur} ${word}`).width <= SAFE_RIGHT - 180) lines[lines.length - 1] = `${cur} ${word}`;
+    if (cur != null && ctx.measureText(`${cur} ${word}`).width <= CREDIT_W) lines[lines.length - 1] = `${cur} ${word}`;
     else lines.push(word);
   }
-  lines.forEach((line, i) => ctx.fillText(line, W / 2, 1438 + i * 29));
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, FOOT_Y + 38 + i * 29));
 }
 
 // Segment helpers: segs = { name: [start, end] } in order.

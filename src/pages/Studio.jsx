@@ -1,9 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, DEFAULT_STYLE } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, DEFAULT_STYLE } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
-import { fetchLiveWarnings } from '../radar/providers/warnings';
+import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
+import { fetchOutlook } from '../broadcast/spc';
+import { buildOutlook } from '../studio/outlook';
+import { buildReports, loadStormReports, stormDay } from '../studio/reports';
+import { buildOnThisDay } from '../studio/history';
+import { historyOn, buildEpisodeDay, buildLandfall } from '../studio/weatherHistory';
+import { drawCaptions, CAPTION_Y } from '../studio/captions';
+import {
+  loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
+} from '../studio/posts';
 import { buildTopThree } from '../studio/topThree';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
@@ -18,22 +27,34 @@ import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 // voiceover script. Not linked anywhere and kept out of search engines
 // (seo/meta.js, robots.txt); lock it with Cloudflare Access.
 //
-// Templates (src/studio): Warnings right now and One warning (live NWS
-// warnings), Top 3 tornado-warned states, Busiest tornado warning day, Where
-// tornadoes happen in a month, Season month by month, and This year vs last year.
+// Templates (src/studio). Live: Warnings right now, One warning, Severe risk
+// outlook, Storm reports. Content: On this day, Top 3 tornado-warned states,
+// Busiest tornado warning day, Where tornadoes happen in a month, Season month
+// by month, This year vs last year.
 
 const TEMPLATES = [
   { id: 'live', label: 'Warnings right now', uses: 'live', group: 'live' },
   { id: 'liveOne', label: 'One warning', uses: 'live', group: 'live' },
+  { id: 'outlook', label: 'Severe risk outlook', uses: 'outlook', group: 'live' },
+  { id: 'reports', label: 'Storm reports', uses: 'reports', group: 'live' },
+  { id: 'onthisday', label: 'This day in weather history', uses: 'history', group: 'content' },
   { id: 'top3', label: 'Top 3 tornado-warned states', uses: 'period', group: 'content' },
   { id: 'busiest', label: 'Busiest tornado warning day', uses: 'period', group: 'content' },
   { id: 'month', label: 'Where they happen in a month', uses: 'climo-month', group: 'content' },
   { id: 'sweep', label: 'Season month by month', uses: 'climo', group: 'content' },
   { id: 'yoy', label: 'This year vs last year', uses: 'yoy', group: 'content' },
+  { id: 'pSevere', label: 'Severe risk', uses: 'post', group: 'posts' },
+  { id: 'pRain', label: 'Rain totals', uses: 'post', group: 'posts' },
+  { id: 'pFlood', label: 'Flooding rain risk', uses: 'post', group: 'posts' },
+  { id: 'pSnow', label: 'Snow and ice chances', uses: 'post', group: 'posts' },
+  { id: 'pTemps', label: 'Highs and lows', uses: 'post', group: 'posts' },
 ];
+// Days each forecast post offers.
+const POST_DAYS = { pSevere: 8, pFlood: 5, pSnow: 3 };
 const GROUPS = [
-  { id: 'live', label: 'Live warnings' },
+  { id: 'live', label: 'Live' },
   { id: 'content', label: 'Content' },
+  { id: 'posts', label: 'Posts' },
 ];
 const SIZES = [
   { label: 'Small', title: 0.85, text: 0.9 },
@@ -136,6 +157,22 @@ export default function Studio() {
   const [hook, setHook] = useState('');
   const [liveTick, setLiveTick] = useState(0); // Refresh
   const [liveKey, setLiveKey] = useState(null); // the warning picked for One warning
+  const [outlookDay, setOutlookDay] = useState(1);
+  const [reportsBack, setReportsBack] = useState(0); // 0 = today's storm day, 1 = yesterday's
+  const [histMo, setHistMo] = useState(now.getMonth() + 1);
+  const [histDy, setHistDy] = useState(now.getDate());
+  const [histKey, setHistKey] = useState(null); // the tornado picked for On this day
+  const [postDay, setPostDay] = useState(1);
+  const [rainLayer, setRainLayer] = useState(9);
+  const [rainZoom, setRainZoom] = useState(false);
+  const [snowKind, setSnowKind] = useState(4);
+  const [tempWhich, setTempWhich] = useState('high');
+  const [tempOffset, setTempOffset] = useState(1);
+  const [captions, setCaptionsState] = useState(() => remembered('ws.studio.captions', true));
+  const setCaptions = (v) => {
+    setCaptionsState(v);
+    remember('ws.studio.captions', v);
+  };
   const [data, setData] = useState({ status: 'idle' });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
@@ -147,7 +184,26 @@ export default function Studio() {
 
   const uses = TEMPLATES.find((x) => x.id === template).uses;
   const period = kind === 'year' ? { kind: 'year', year } : { kind: 'month', year, month };
-  const loadKey = JSON.stringify(uses === 'period' ? ['p', period] : uses === 'yoy' ? ['y', year] : uses === 'live' ? ['l', liveTick] : ['c', hazard]);
+  const loadKey = JSON.stringify(
+    uses === 'period'
+      ? ['p', period]
+      : uses === 'yoy'
+        ? ['y', year]
+        : uses === 'live'
+          ? ['l', liveTick]
+          : uses === 'outlook'
+            ? ['o', outlookDay, liveTick]
+            : uses === 'reports'
+              ? ['r', reportsBack, liveTick]
+              : uses === 'history'
+                ? ['h', histMo, histDy]
+                : uses === 'post'
+                  ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick]
+                  : ['c', hazard]
+  );
+  const isPost = group === 'posts';
+  const postDayN = Math.min(postDay, POST_DAYS[template] || 1);
+  const isLive = uses === 'live' || uses === 'outlook' || uses === 'reports';
 
   // Load what the template needs, and the state outlines.
   useEffect(() => {
@@ -156,6 +212,28 @@ export default function Studio() {
     const job =
       uses === 'live'
         ? Promise.all([fetchLiveWarnings(), loadCities()]).then(([live]) => ({ live, asOf: new Date() }))
+        : uses === 'outlook'
+        ? Promise.all([fetchOutlook(outlookDay), loadCities()]).then(([outlook]) => ({ outlook, asOf: new Date() }))
+        : uses === 'reports'
+        ? (() => {
+            const day = stormDay(new Date(), reportsBack);
+            return Promise.all([loadStormReports(day), loadCities()]).then(([reports]) => ({ reports, day, asOf: new Date() }));
+          })()
+        : uses === 'history'
+        ? Promise.all([historyOn(histMo, histDy), loadCities(), loadShapes().catch(() => null)]).then(([histItems, , shapes]) => ({ histItems, shapes }))
+        : uses === 'post'
+        ? Promise.all([
+            template === 'pSevere'
+              ? loadSevere(postDayN)
+              : template === 'pRain'
+                ? loadRain(rainLayer)
+                : template === 'pFlood'
+                  ? loadFlood(postDayN)
+                  : template === 'pSnow'
+                    ? loadSnow(postDayN, snowKind)
+                    : loadTemps(),
+            loadCities(),
+          ]).then(([post]) => ({ post, asOf: new Date() }))
         : uses === 'period'
         ? loadTornadoWarnings(period, now).then((list) => ({ list }))
         : uses === 'yoy'
@@ -175,13 +253,32 @@ export default function Studio() {
     () => (data.live ? data.live.slice().sort((a, b) => a.type.rank - b.type.rank || Date.parse(b.sent) - Date.parse(a.sent)) : []),
     [data.live]
   );
+  const histList = data.histItems || [];
   const video = useMemo(() => {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
       const o = { hook: hook.trim() || null, accent: style.accent || T.accentSolid, footer: T.footName, logo: T.logo, backdrop };
+      setFrame(isPost ? 'post' : 'video');
+      if (isPost) {
+        const po = { ...o, states: data.states };
+        if (template === 'pSevere') return buildSeverePost(data.post, po);
+        if (template === 'pRain') return buildRainPost(data.post, po, rainZoom);
+        if (template === 'pFlood') return buildFloodPost(data.post, po);
+        if (template === 'pSnow') return buildSnowPost(data.post, po);
+        return buildTempsPost(data.post, tempWhich, tempOffset, po);
+      }
       if (template === 'live') return buildLiveNow(data.live.filter((w) => !LIVE_SKIP.has(w.type.event)), data.states, o, data.asOf);
       if (template === 'liveOne') return buildLiveOne(liveList.find((w) => w.key === liveKey) || liveList[0], data.states, o, data.asOf);
+      if (template === 'outlook') return buildOutlook(data.outlook, outlookDay, data.states, o);
+      if (template === 'reports') return buildReports(data.reports, data.day, data.states, o, reportsBack === 0);
+      if (template === 'onthisday') {
+        const it = histList.find((x) => x.key === histKey) || histList[0];
+        if (!it) throw new Error('Nothing notable on record for this date. Try another date.');
+        if (it.type === 'tornado') return buildOnThisDay(it.item, it.dayCount, data.states, o);
+        if (it.type === 'hurricane') return buildLandfall(it.item, data.states, o);
+        return buildEpisodeDay(it.item, data.shapes, data.states, o);
+      }
       if (template === 'top3') return buildTopThree(data.list, period, data.states, o, now);
       if (template === 'busiest') return buildBusiestDay(data.list, period, data.states, o, now);
       if (template === 'month') return buildMonthRisk(data.clim, SUMMARY, hazard, month - 1, data.states, o);
@@ -190,7 +287,7 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  }, [data, template, month, hook, backdrop, liveKey, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
   // Download the map imagery the video uses, then draw it.
   useEffect(() => {
     let alive = true;
@@ -211,10 +308,13 @@ export default function Studio() {
   const drawAt = (t) => {
     const c = canvas.current;
     if (!c || !video?.draw) return;
-    setStyle(style, fontDef);
-    video.draw(c.getContext('2d'), t);
+    setFrame(video.still ? 'post' : 'video');
+    setStyle(style, fontDef, captions && !video.still ? video.captionY || CAPTION_Y : null);
+    const ctx = c.getContext('2d');
+    video.draw(ctx, t);
+    if (captions && !video.still) drawCaptions(ctx, video.script, t, video.captionY);
   };
-  useEffect(() => drawAt(time), [video, time, style, fontReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => drawAt(time), [video, time, style, fontReady, captions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -239,14 +339,40 @@ export default function Studio() {
   useEffect(() => stop, []);
 
   const fileName = (ext) =>
-    uses === 'live' ? `${video.fileBase}.${ext}` : `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : uses === 'yoy' || template === 'sweep' ? '' : ''}.${ext}`;
+    `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}.${ext}`;
+  const saveImage = async () => {
+    setMessage(null);
+    try {
+      drawAt(0);
+      const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
+      const name = `${video.fileBase}.png`;
+      const file = new File([blob], name, { type: 'image/png' });
+      if (isPhone() && navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+        } catch {
+          // closed the share sheet
+        }
+      } else {
+        saveFile(blob, name);
+        setMessage(savedMessage('Image'));
+      }
+    } catch (err) {
+      setMessage(err.message);
+    }
+  };
   const save = async () => {
     stop();
     setMessage(null);
     setRecording(0);
     try {
-      setStyle(style, fontDef);
-      const drawFrame = (t) => video.draw(canvas.current.getContext('2d'), t);
+      setFrame('video');
+      setStyle(style, fontDef, captions ? video.captionY || CAPTION_Y : null);
+      const drawFrame = (t) => {
+        const ctx = canvas.current.getContext('2d');
+        video.draw(ctx, t);
+        if (captions) drawCaptions(ctx, video.script, t, video.captionY);
+      };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       const made = (await renderMp4(canvas.current, drawFrame, video.duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, video.duration, { onProgress: setRecording }));
       const { blob, ext } = made;
@@ -295,26 +421,29 @@ export default function Studio() {
           <div>
             <div className="mx-auto w-full max-w-[360px]">
               <div className="relative overflow-hidden rounded-[28px] border border-slate-700 bg-black shadow-2xl">
-                <canvas ref={canvas} width={W} height={H} className="block h-auto w-full" />
-                {showSafe && (
+                <canvas ref={canvas} width={W} height={isPost ? 1350 : 1920} className="block h-auto w-full" />
+                {showSafe && !isPost && (
                   // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
                   <div className="pointer-events-none absolute inset-0">
                     <div className="absolute inset-x-0 bottom-0 border-t border-dashed border-amber-300 bg-amber-400/25" style={{ top: `${(SAFE_BOTTOM / H) * 100}%` }} />
                     <div className="absolute right-0 border-l border-dashed border-amber-300 bg-amber-400/15" style={{ left: `${(SAFE_RIGHT / W) * 100}%`, top: '45%', bottom: `${100 - (SAFE_BOTTOM / H) * 100}%` }} />
                   </div>
                 )}
-                {data.status === 'loading' && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">Loading warnings...</div>}
+                {data.status === 'loading' && <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-sm text-slate-300">Loading...</div>}
                 {(data.status === 'error' || video?.error) && (
                   <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>
                 )}
               </div>
-              {video?.draw && (
+              {video?.draw && !video.still && (
                 <div className="mt-3 flex items-center gap-2">
                   <button type="button" className={chip(true)} onClick={() => (playing.current ? stop() : play())} disabled={recording != null}>
                     {playing.current ? 'Pause' : 'Play'}
                   </button>
                   <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
                     Safe zone
+                  </button>
+                  <button type="button" className={chip(captions)} onClick={() => setCaptions(!captions)} title="Captions from the script, burned into the video">
+                    Captions
                   </button>
                   <input
                     type="range"
@@ -359,15 +488,156 @@ export default function Studio() {
                 ))}
               </div>
             </div>
-            {uses === 'live' && (
-              <div>
-                <span className={label}>Live warnings</span>
+            {isPost && (
+              <div className="space-y-3">
+                {POST_DAYS[template] && (
+                  <div>
+                    <span className={label}>Day</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.from({ length: POST_DAYS[template] }, (_, i) => i + 1).map((d) => (
+                        <button key={d} type="button" className={chip(postDayN === d)} onClick={() => setPostDay(d)}>
+                          {d === 1 ? 'Today' : d === 2 ? 'Tomorrow' : `Day ${d}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {template === 'pRain' && (
+                  <div>
+                    <span className={label}>Period</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {RAIN_PERIODS.map((r) => (
+                        <button key={r.id} type="button" className={chip(rainLayer === r.id)} onClick={() => setRainLayer(r.id)}>
+                          {r.label}
+                        </button>
+                      ))}
+                      <button type="button" className={chip(rainZoom)} onClick={() => setRainZoom(!rainZoom)}>
+                        Zoom to heaviest rain
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {template === 'pSnow' && (
+                  <div>
+                    <span className={label}>Amount</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SNOW_KINDS.map((k) => (
+                        <button key={k.id} type="button" className={chip(snowKind === k.id)} onClick={() => setSnowKind(k.id)}>
+                          {k.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {template === 'pTemps' && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      ['high', 'Highs'],
+                      ['low', 'Lows'],
+                    ].map(([v, l]) => (
+                      <button key={v} type="button" className={chip(tempWhich === v)} onClick={() => setTempWhich(v)}>
+                        {l}
+                      </button>
+                    ))}
+                    <span className="w-2" />
+                    {[
+                      [0, tempWhich === 'high' ? 'Today' : 'Tonight'],
+                      [1, 'Tomorrow'],
+                      [2, 'Day 3'],
+                    ].map(([v, l]) => (
+                      <button key={v} type="button" className={chip(tempOffset === v)} onClick={() => setTempOffset(v)}>
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className={chip(false)} onClick={() => setLiveTick((n) => n + 1)} disabled={data.status === 'loading'}>
                     Refresh
                   </button>
                   <span className="text-xs text-slate-400">
-                    {data.status === 'loading' ? 'Loading...' : data.asOf ? `As of ${data.asOf.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}: ${liveList.length} in effect` : ''}
+                    {data.status === 'loading' ? 'Loading...' : data.asOf ? `Loaded ${data.asOf.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}
+                  </span>
+                </div>
+              </div>
+            )}
+            {uses === 'outlook' && (
+              <div>
+                <span className={label}>Outlook</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    [1, 'Today'],
+                    [2, 'Tomorrow'],
+                    [3, 'Day 3'],
+                  ].map(([d, l]) => (
+                    <button key={d} type="button" className={chip(outlookDay === d)} onClick={() => setOutlookDay(d)}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {uses === 'reports' && (
+              <div>
+                <span className={label}>Storm day (6 AM to 6 AM Central)</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    [0, 'Today'],
+                    [1, 'Yesterday'],
+                  ].map(([b, l]) => (
+                    <button key={b} type="button" className={chip(reportsBack === b)} onClick={() => setReportsBack(b)}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {uses === 'history' && (
+              <div>
+                <span className={label}>Date</span>
+                <div className="flex flex-wrap gap-2">
+                  <select value={histMo} onChange={(e) => setHistMo(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Month">
+                    {MONTHS.map((m, i) => (
+                      <option key={m} value={i + 1}>{m}</option>
+                    ))}
+                  </select>
+                  <select value={histDy} onChange={(e) => setHistDy(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Day">
+                    {Array.from({ length: [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][histMo - 1] }, (_, i) => (
+                      <option key={i} value={i + 1}>{i + 1}</option>
+                    ))}
+                  </select>
+                </div>
+                {histList.length > 0 ? (
+                  <select
+                    value={histKey && histList.some((x) => x.key === histKey) ? histKey : histList[0].key}
+                    onChange={(e) => setHistKey(e.target.value)}
+                    className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
+                    aria-label="Event"
+                  >
+                    {histList.map((x) => (
+                      <option key={x.key} value={x.key}>
+                        {`${x.year}: ${x.label}${x.deaths ? `, ${x.deaths} ${x.deaths === 1 ? 'death' : 'deaths'}` : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  data.histItems && <p className="mt-1.5 text-[11px] text-slate-500">Nothing notable on record for this date.</p>
+                )}
+              </div>
+            )}
+            {isLive && (
+              <div>
+                <span className={label}>{uses === 'live' ? 'Live warnings' : 'Latest data'}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className={chip(false)} onClick={() => setLiveTick((n) => n + 1)} disabled={data.status === 'loading'}>
+                    Refresh
+                  </button>
+                  <span className="text-xs text-slate-400">
+                    {data.status === 'loading'
+                      ? 'Loading...'
+                      : data.asOf
+                        ? `As of ${data.asOf.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${uses === 'live' ? `: ${liveList.length} in effect` : uses === 'reports' && data.reports ? `: ${data.reports.length} reports` : ''}`
+                        : ''}
                   </span>
                 </div>
                 {template === 'live' && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">River flood and marine warnings are left out.</p>}
@@ -434,6 +704,7 @@ export default function Studio() {
                 </div>
               </div>
             )}
+            {!isPost && (
             <label className="block">
               <span className={label}>Hook (top text)</span>
               <input
@@ -444,6 +715,7 @@ export default function Studio() {
                 className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
               />
             </label>
+            )}
 
             {video?.script && (
               <div>
@@ -512,7 +784,12 @@ export default function Studio() {
 
             <BrandPanel brandState={brandState} />
 
-            {video?.draw && (
+            {video?.draw && video.still && (
+              <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
+                {!fontReady ? 'Loading font...' : imageryReady ? 'Save image' : 'Loading map imagery...'}
+              </button>
+            )}
+            {video?.draw && !video.still && (
               <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
                 {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
