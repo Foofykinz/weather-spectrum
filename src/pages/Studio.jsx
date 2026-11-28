@@ -49,6 +49,7 @@ const TEMPLATES = [
   { id: 'pSnow', label: 'Snow and ice chances', uses: 'post', group: 'posts' },
   { id: 'pTemps', label: 'Highs and lows', uses: 'post', group: 'posts' },
 ];
+const NO_ITEMS = [];
 // Days each forecast post offers.
 const POST_DAYS = { pSevere: 8, pFlood: 5, pSnow: 3 };
 const GROUPS = [
@@ -253,7 +254,8 @@ export default function Studio() {
     () => (data.live ? data.live.slice().sort((a, b) => a.type.rank - b.type.rank || Date.parse(b.sent) - Date.parse(a.sent)) : []),
     [data.live]
   );
-  const histList = data.histItems || [];
+  // Stable when there's no list: a new [] each render would rebuild the video every render (and run the browser out of memory).
+  const histList = data.histItems || NO_ITEMS;
   const video = useMemo(() => {
     if (data.status !== 'ok') return null;
     try {
@@ -596,7 +598,13 @@ export default function Studio() {
               <div>
                 <span className={label}>Date</span>
                 <div className="flex flex-wrap gap-2">
-                  <select value={histMo} onChange={(e) => setHistMo(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Month">
+                  <select
+                    value={histMo}
+                    onChange={(e) => {
+                      const m = Number(e.target.value);
+                      setHistMo(m);
+                      setHistDy((d) => Math.min(d, [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])); // no February 31
+                    }} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Month">
                     {MONTHS.map((m, i) => (
                       <option key={m} value={i + 1}>{m}</option>
                     ))}

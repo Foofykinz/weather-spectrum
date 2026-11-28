@@ -108,6 +108,13 @@ export async function historyOn(mo, dy) {
     if (md(h.d) === target) out.push({ key: `h:${h.id}:${h.time}`, type: 'hurricane', year: +h.d.slice(0, 4), deaths: 0, damage: 0, label: `${h.name ? `Hurricane ${h.name}` : 'Hurricane'} landfall, Cat ${h.cat}, ${h.state}`, item: h });
   }
   // Biggest first: deaths, then damage, then hurricanes and stronger tornadoes.
+  // Keys unique, so picking one never selects another with the same summary.
+  const seen = new Map();
+  for (const x of out) {
+    const n = seen.get(x.key) || 0;
+    seen.set(x.key, n + 1);
+    if (n) x.key = `${x.key}#${n}`;
+  }
   const weight = (x) => x.deaths * 1e12 + x.damage + (x.type === 'hurricane' ? 5e9 + x.item.cat * 1e9 : 0) + (x.type === 'tornado' ? x.item.mag * 1e8 : 0);
   return out.sort((a, b) => weight(b) - weight(a) || b.year - a.year);
 }

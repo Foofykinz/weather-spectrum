@@ -160,23 +160,36 @@ function loadCounties() {
   }
   return countyLoad;
 }
-const tileImages = new Map(); // url -> Promise<Image|null>, and .img once loaded
+// url -> { img, done, ready }. Most recently used last; the oldest are let go
+// past MAX_TILES so a long session doesn't keep every tile it ever showed
+// (each one is about 256 KB once decoded).
+const tileImages = new Map();
+const MAX_TILES = 240;
 function tile(url) {
   let t = tileImages.get(url);
-  if (!t) {
-    t = { img: null };
-    t.ready = new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        t.img = img;
-        resolve(img);
-      };
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
+  if (t) {
+    tileImages.delete(url); // move to the end: recently used
     tileImages.set(url, t);
+    return t;
   }
+  t = { img: null, done: false };
+  t.ready = new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      t.img = img;
+      t.done = true;
+      resolve(img);
+    };
+    // A tile that fails is done too (drawn without it), so the map doesn't keep redrawing waiting for it.
+    img.onerror = () => {
+      t.done = true;
+      resolve(null);
+    };
+    img.src = url;
+  });
+  tileImages.set(url, t);
+  while (tileImages.size > MAX_TILES) tileImages.delete(tileImages.keys().next().value);
   return t;
 }
 const zoomFor = (cam, max) => Math.max(2, Math.min(max, Math.ceil(Math.log2((cam.k * 360) / 256))));
@@ -301,6 +314,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const imagery = canvasOf();
   const layerCache = new Map(); // id -> { c, ctx, key, shown }
   let baseKey = null;
+  let lastCam = null; // the previous frame's camera, to tell a glide from a still view
   const trace = (c, rings, px) => {
     c.beginPath();
     for (const ring of rings) {
@@ -317,6 +331,10 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [] } = {}) {
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
+    // While the camera moves, draw with tiles already here and download none:
+    // a glide would otherwise ask for every zoom level it passes through.
+    const moving = camKey !== lastCam;
+    lastCam = camKey;
     const key = `${camKey}|${focus || ''}`;
     if (key !== baseKey) {
       const b = base.ctx;
@@ -329,11 +347,18 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         const im = imagery.ctx;
         im.clearRect(0, 0, MAP.w, MAP.h);
         const zTop = zoomFor(cam, bd.maxZoom);
-        for (const z of [Math.max(2, zTop - 2), zTop]) {
+        // Still: the right level, with a coarser one under it. Moving: every
+        // level already downloaded, coarse first and finer on top (one level
+        // finer than needed too, as the end of a glide is often preloaded).
+        const levels = moving
+          ? Array.from({ length: Math.min(bd.maxZoom, zTop + 1) - 1 }, (_, i) => i + 2)
+          : [Math.max(2, zTop - 2), zTop];
+        for (const z of levels) {
           for (const t of tilesFor(cam, z)) {
-            const tl = tile(tileUrl(bd, t));
+            const url = tileUrl(bd, t);
+            const tl = moving ? tileImages.get(url) || { img: null, done: false } : tile(url);
             if (!tl.img) {
-              if (z === zTop) complete = false;
+              if (z === zTop && !tl.done) complete = false;
               continue;
             }
             const n = 2 ** z;
