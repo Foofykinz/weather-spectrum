@@ -40,9 +40,9 @@ for (const f of geo.features) {
 // (Irvine gets Los Angeles's). When a place's metro figure is more than 4
 // times its own and a bigger city is within about 40 miles, rank it by its own.
 const near = (a, b) => Math.abs(a[2] - b[2]) < 0.75 && Math.abs(a[3] - b[3]) < 0.6;
-for (const c of out) {
-  if (c[4] > 4 * c[5] && c[5] > 0 && out.some((o) => o !== c && o[4] >= c[4] && near(o, c) && o[5] > c[5])) c[4] = c[5];
-}
+// Decided from the original figures, then applied, so file order doesn't matter.
+const own = out.filter((c) => c[4] > 4 * c[5] && c[5] > 0 && out.some((o) => o !== c && o[4] >= c[4] && near(o, c) && o[5] > c[5]));
+for (const c of own) c[4] = c[5];
 out.forEach((c) => c.pop());
 out.sort((a, b) => b[4] - a[4]);
 writeFileSync('public/data/cities.json', JSON.stringify(out));

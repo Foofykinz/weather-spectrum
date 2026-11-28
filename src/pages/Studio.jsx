@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, DEFAULT_STYLE } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, DEFAULT_STYLE } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -184,6 +184,12 @@ export default function Studio() {
   const [time, setTime] = useState(0);
 
   const uses = TEMPLATES.find((x) => x.id === template).uses;
+  // The year vs last year picker starts the year after the first one; a period
+  // in the current year can't be in a future month.
+  useEffect(() => {
+    if (uses === 'yoy' && year <= FIRST_YEAR) setYear(FIRST_YEAR + 1);
+    if (uses === 'period' && kind === 'month' && year === now.getFullYear() && month > now.getMonth() + 1) setMonth(now.getMonth() + 1);
+  }, [uses, kind, year, month]); // eslint-disable-line react-hooks/exhaustive-deps
   const period = kind === 'year' ? { kind: 'year', year } : { kind: 'month', year, month };
   const loadKey = JSON.stringify(
     uses === 'period'
@@ -316,7 +322,22 @@ export default function Studio() {
     video.draw(ctx, t);
     if (captions && !video.still) drawCaptions(ctx, video.script, t, video.captionY);
   };
-  useEffect(() => drawAt(time), [video, time, style, fontReady, captions]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    drawAt(time);
+    if (playing.current) return undefined;
+    // Paused or scrubbed: a second draw at the same spot counts as a still
+    // camera, which downloads the sharp tiles for it; draw again when they arrive.
+    let alive = true;
+    const raf = requestAnimationFrame(() => {
+      if (!alive) return;
+      drawAt(time);
+      tilesSettled().then(() => alive && !playing.current && drawAt(time));
+    });
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+    };
+  }, [video, time, style, fontReady, captions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -324,7 +345,8 @@ export default function Studio() {
   };
   const play = () => {
     stop();
-    const start = performance.now() - time * 1000;
+    const from = time >= video.duration ? 0 : time; // at the end: start over
+    const start = performance.now() - from * 1000;
     const tick = (n) => {
       const t = (n - start) / 1000;
       if (t >= video.duration) {
@@ -335,7 +357,7 @@ export default function Studio() {
       setTime(t);
       playing.current = requestAnimationFrame(tick);
     };
-    if (time >= video.duration) setTime(0);
+    setTime(from);
     playing.current = requestAnimationFrame(tick);
   };
   useEffect(() => stop, []);
@@ -468,7 +490,7 @@ export default function Studio() {
           </div>
 
           <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1">
               {GROUPS.map((g) => (
                 <button
                   key={g.id}
@@ -581,7 +603,7 @@ export default function Studio() {
             )}
             {uses === 'reports' && (
               <div>
-                <span className={label}>Storm day (6 AM to 6 AM Central)</span>
+                <span className={label}>Storm day (from 6 AM CST / 7 AM CDT)</span>
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     [0, 'Today'],

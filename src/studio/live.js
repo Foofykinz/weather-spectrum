@@ -303,8 +303,16 @@ export function buildLiveOne(w, states, opts = {}, asOf = new Date()) {
   none.key = '';
 
   const script = [
-    { at: SEG.hook, text: `${office} has issued a ${ev.toLowerCase()}${countyPhrase ? ` for ${countyPhrase}` : ''}, until ${at(w.ends)}.` },
-    { at: SEG.places, text: cities.length ? `It includes ${listNames(cities.map((c) => c.name))}.` : `It covers parts of ${countyPhrase || listNames([...byState.keys()].map((st) => STATES[st] || st))}.` },
+    { at: SEG.hook, text: `${office} has issued ${/^[AEIOU]/i.test(ev) ? 'an' : 'a'} ${ev.toLowerCase()}${countyPhrase ? ` for ${countyPhrase}` : ''}, until ${at(w.ends)}.` },
+    {
+      at: SEG.places,
+      // Marine and some other warnings list areas without counties; then the area as the NWS wrote it.
+      text: cities.length
+        ? `It includes ${listNames(cities.map((c) => c.name))}.`
+        : countyPhrase || byState.size
+          ? `It covers parts of ${countyPhrase || listNames([...byState.keys()].map((st) => STATES[st] || st))}.`
+          : `It covers ${(w.area || 'the warned area').split(';').map((x) => x.trim()).slice(0, 2).join(' and ')}.`,
+    },
   ];
   if (SEG.threats) script.push({ at: SEG.threats, text: tags.map((g) => g.say).join(' ') });
 
@@ -335,7 +343,7 @@ export function buildLiveOne(w, states, opts = {}, asOf = new Date()) {
       ctx.font = font(600, 40);
       ctx.fillText('Includes', W / 2, cardY + 50);
       const areaName = (a) => `${a.name}${/(City|County|Parish)/.test(a.name) ? '' : ` ${unit(a.st, true)}`}, ${a.st}`;
-      const rows = (cities.length ? cities.map((c) => `${c.name}, ${c.st}`) : areas.slice(0, 4).map(areaName)).map((left, i) => ({ left, a: ease(clamp01((local - 0.2 - i * 0.25) / 0.5)) }));
+      const rows = (cities.length ? cities.map((c) => `${c.name}, ${c.st}`) : areas.length ? areas.slice(0, 4).map(areaName) : (w.area || '').split(';').map((x) => x.trim()).filter(Boolean).slice(0, 3)).map((left, i) => ({ left, a: ease(clamp01((local - 0.2 - i * 0.25) / 0.5)) }));
       cardRows(ctx, rows, cardY + 122, 64);
     } else if (name === 'threats') {
       const local = seg.local(t, 'threats');

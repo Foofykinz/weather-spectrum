@@ -165,13 +165,28 @@ function loadCounties() {
 // (each one is about 256 KB once decoded).
 const tileImages = new Map();
 const MAX_TILES = 240;
-function tile(url) {
-  let t = tileImages.get(url);
+let pinned = new Set(); // the current video's preloaded tiles: never let go while it's open
+const pending = new Set(); // tiles still downloading (their ready promises)
+function touch(url) {
+  const t = tileImages.get(url);
   if (t) {
     tileImages.delete(url); // move to the end: recently used
     tileImages.set(url, t);
-    return t;
   }
+  return t;
+}
+function evict() {
+  if (tileImages.size <= MAX_TILES + pinned.size) return;
+  for (const url of tileImages.keys()) {
+    if (tileImages.size <= MAX_TILES + pinned.size) break;
+    if (!pinned.has(url)) tileImages.delete(url);
+  }
+}
+// Resolves when every tile requested so far has arrived (or failed).
+export const tilesSettled = () => Promise.all([...pending]);
+function tile(url) {
+  let t = touch(url);
+  if (t) return t;
   t = { img: null, done: false };
   t.ready = new Promise((resolve) => {
     const img = new Image();
@@ -188,8 +203,10 @@ function tile(url) {
     };
     img.src = url;
   });
+  pending.add(t.ready);
+  t.ready.then(() => pending.delete(t.ready));
   tileImages.set(url, t);
-  while (tileImages.size > MAX_TILES) tileImages.delete(tileImages.keys().next().value);
+  evict();
   return t;
 }
 const zoomFor = (cam, max) => Math.max(2, Math.min(max, Math.ceil(Math.log2((cam.k * 360) / 256))));
@@ -286,10 +303,13 @@ export function preloadBackdrop(backdrop, cams) {
   const bd = BACKDROPS[backdrop];
   if (!bd?.url) return loadCities();
   const jobs = [loadCities(), ...(bd.counties ? [loadCounties()] : [])];
+  const urls = new Set();
   for (const cam of cams) {
     const z = zoomFor(cam, bd.maxZoom);
-    for (const zz of new Set([z, Math.max(2, z - 2)])) for (const t of tilesFor(cam, zz)) jobs.push(tile(tileUrl(bd, t)).ready);
+    for (const zz of new Set([z, Math.max(2, z - 2)])) for (const t of tilesFor(cam, zz)) urls.add(tileUrl(bd, t));
   }
+  pinned = urls; // this video's tiles stay until another video preloads
+  for (const url of urls) jobs.push(tile(url).ready);
   return Promise.all(jobs);
 }
 
@@ -347,16 +367,17 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         const im = imagery.ctx;
         im.clearRect(0, 0, MAP.w, MAP.h);
         const zTop = zoomFor(cam, bd.maxZoom);
-        // Still: the right level, with a coarser one under it. Moving: every
-        // level already downloaded, coarse first and finer on top (one level
-        // finer than needed too, as the end of a glide is often preloaded).
-        const levels = moving
-          ? Array.from({ length: Math.min(bd.maxZoom, zTop + 1) - 1 }, (_, i) => i + 2)
-          : [Math.max(2, zTop - 2), zTop];
+        // Every level already downloaded, coarse first and finer on top (one
+        // level finer than needed too, as the end of a glide is often
+        // preloaded). A still camera also downloads its own level and the one
+        // two coarser; a moving one downloads nothing (a glide would otherwise
+        // ask for every level it passes).
+        const want = moving ? [] : [Math.max(2, zTop - 2), zTop];
+        const levels = Array.from({ length: Math.min(bd.maxZoom, zTop + 1) - 1 }, (_, i) => i + 2);
         for (const z of levels) {
           for (const t of tilesFor(cam, z)) {
             const url = tileUrl(bd, t);
-            const tl = moving ? tileImages.get(url) || { img: null, done: false } : tile(url);
+            const tl = want.includes(z) ? tile(url) : touch(url) || { img: null, done: false };
             if (!tl.img) {
               if (z === zTop && !tl.done) complete = false;
               continue;
