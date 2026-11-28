@@ -121,9 +121,11 @@ export async function historyOn(mo, dy) {
 
 // Nearest city (20,000+ people) and which way the point lies from it: "60 miles southeast of New Orleans".
 const DIRS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+// Only well-known cities (100,000+, ranked by metro area) as reference points.
 function fromCity(lon, lat, maxMiles = 120) {
   let best = null;
-  for (const [name, st, clon, clat] of cityList() || []) {
+  for (const [name, st, clon, clat, pop] of cityList() || []) {
+    if (pop < 100000) continue;
     const kx = 69.17 * Math.cos(((lat + clat) / 2) * (Math.PI / 180));
     const dx = (lon - clon) * kx;
     const dy = (lat - clat) * 69.17;

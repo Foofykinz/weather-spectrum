@@ -16,18 +16,19 @@ export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 // buttons.
 export const SAFE_BOTTOM = 1500;
 export const SAFE_RIGHT = 900;
-export const MAP = { x: 40, y: 370, w: 1000, h: 600 };
+export const MAP = { x: 40, y: 370, w: 1000, h: 600, r: 28 };
 // Videos (1080 x 1920) or feed posts (1080 x 1350, 4:5). Set before building
 // and before drawing; the map area and footer move with it.
 const FRAMES = {
-  video: { h: 1920, map: { y: 370, h: 600 }, foot: 1400, creditW: 720 }, // clear of the apps' buttons
-  post: { h: 1350, map: { y: 250, h: 700 }, foot: 1262, creditW: 1000 },
+  video: { h: 1920, map: { x: 40, y: 370, w: 1000, h: 600, r: 28 }, foot: 1400, creditW: 720 }, // clear of the apps' buttons
+  post: { h: 1350, map: { x: 40, y: 250, w: 1000, h: 700, r: 28 }, foot: 1262, creditW: 1000 },
+  // Forecast briefings: the map edge to edge between the header band and the facts strip.
+  briefing: { h: 1350, map: { x: 0, y: 196, w: 1080, h: 880, r: 0 }, foot: 1268, creditW: 1020 },
 };
 export function setFrame(kind) {
   const f = FRAMES[kind] || FRAMES.video;
   H = f.h;
-  MAP.y = f.map.y;
-  MAP.h = f.map.h;
+  Object.assign(MAP, f.map);
   FOOT_Y = f.foot;
   CREDIT_W = f.creditW;
 }
@@ -72,7 +73,17 @@ export const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export const fmt1 = (n) => (n >= 100 ? fmt(n) : String(Math.round(n * 10) / 10));
 const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
 export const toWorld = ([lon, lat]) => [lon, (mercY(lat) * 180) / Math.PI];
-export const ringsOf = (geometry) => (geometry.type === 'Polygon' ? geometry.coordinates : geometry.type === 'MultiPolygon' ? geometry.coordinates.flat() : []);
+// The same array for the same shape every time (so its bounding box can be cached).
+const ringsCache = new WeakMap();
+export const ringsOf = (geometry) => {
+  if (!geometry) return [];
+  let r = ringsCache.get(geometry);
+  if (!r) {
+    r = geometry.type === 'Polygon' ? geometry.coordinates : geometry.type === 'MultiPolygon' ? geometry.coordinates.flat() : [];
+    ringsCache.set(geometry, r);
+  }
+  return r;
+};
 
 // "0:03.5" style stamps for scripts.
 export const stamp = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(s % 1 ? 1 : 0).padStart(s % 1 ? 4 : 2, '0')}`;
@@ -133,6 +144,17 @@ export function wrapText(ctx, text, maxW) {
 // State outlines ({ code: lon/lat rings }) in world coordinates.
 export const worldStates = (states) => Object.fromEntries(Object.entries(states).map(([code, rings]) => [code, rings.map((r) => r.map(toWorld))]));
 
+// State names as the Associated Press writes them (the style TV and papers use on maps).
+const AP_STATE = {
+  AL: 'ALA.', AZ: 'ARIZ.', AR: 'ARK.', CA: 'CALIF.', CO: 'COLO.', CT: 'CONN.', DE: 'DEL.', FL: 'FLA.', GA: 'GA.', ID: 'IDAHO', IL: 'ILL.', IN: 'IND.',
+  IA: 'IOWA', KS: 'KAN.', KY: 'KY.', LA: 'LA.', ME: 'MAINE', MD: 'MD.', MA: 'MASS.', MI: 'MICH.', MN: 'MINN.', MS: 'MISS.', MO: 'MO.', MT: 'MONT.',
+  NE: 'NEB.', NV: 'NEV.', NH: 'N.H.', NJ: 'N.J.', NM: 'N.M.', NY: 'N.Y.', NC: 'N.C.', ND: 'N.D.', OH: 'OHIO', OK: 'OKLA.', OR: 'ORE.', PA: 'PA.',
+  RI: 'R.I.', SC: 'S.C.', SD: 'S.D.', TN: 'TENN.', TX: 'TEXAS', UT: 'UTAH', VT: 'VT.', VA: 'VA.', WA: 'WASH.', WV: 'W.VA.', WI: 'WIS.', WY: 'WYO.', DC: 'D.C.',
+};
+const SMALL_STATES = new Set(['NH', 'VT', 'MA', 'RI', 'CT', 'NJ', 'DE', 'MD', 'DC']);
+// Label spots set by hand where the middle of the shape reads badly ([lon, lat]).
+const LABEL_AT = { FL: [-81.7, 28.4], MI: [-84.8, 43.7], LA: [-92.4, 31.1], ID: [-114.7, 44.2], CA: [-119.8, 37.3], KY: [-85.2, 37.5], TN: [-86.4, 35.85], VA: [-78.6, 37.6], MD: [-76.8, 39.1], NY: [-75.2, 42.9], TX: [-99.2, 31.3], OK: [-97.3, 35.5], MN: [-94.4, 46.2], WV: [-80.6, 38.7] };
+
 // Imagery under the map (free, no key, cross-site use allowed so frames can
 // be encoded): NASA's Black Marble night lights or USGS satellite. Web
 // Mercator tiles line up with this map's projection (x = longitude, y =
@@ -142,11 +164,16 @@ export const worldStates = (states) => Object.fromEntries(Object.entries(states)
 // with the Census county lines (public/data/county-lines.json) in dark gray.
 // dim: how dark everything outside the lower 48 is; tint: a wash over the states.
 export const BACKDROPS = {
-  terrain: { label: 'Terrain', url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', maxZoom: 11, credit: 'USGS. County lines: US Census Bureau', dim: 0.4, tint: 0, counties: true },
+  terrain: { label: 'Terrain', url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', maxZoom: 11, credit: 'USGS; county lines: US Census', dim: 0.4, tint: 0, counties: true },
   night: { label: 'Night', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxZoom: 8, credit: 'NASA Black Marble', dim: 0.62, tint: 0.18 },
   plain: { label: 'Plain', url: null, maxZoom: 0, credit: '' },
 };
 export const DEFAULT_BACKDROP = 'terrain';
+// Adds a backdrop made at run time (a satellite picture for one time); returns its key.
+export function registerBackdrop(key, def) {
+  BACKDROPS[key] = { dim: 0.2, tint: 0, ...def };
+  return key;
+}
 let countyLines = null; // world-coordinate lines, once loaded
 let countyLoad = null;
 function loadCounties() {
@@ -250,7 +277,7 @@ export function loadCities() {
           const [x, y] = toWorld([lon, lat]);
           const w = m.measureText(name).width + 18; // dot and gap
           // Population sets the first zoom; the whole lower 48 is about k 15.
-          let minK = pop >= 2e6 ? 0 : pop >= 7e5 ? 22 : pop >= 2.5e5 ? 32 : pop >= 1e5 ? 46 : 70;
+          let minK = pop >= 2e6 ? 0 : pop >= 7e5 ? 22 : pop >= 2.5e5 ? 32 : pop >= 1e5 ? 46 : pop >= 5e4 ? 70 : pop >= 2e4 ? 105 : 150;
           // Then zoom in until this label clears every bigger city's label (both
           // drawn to the right of their dots, 34 px tall).
           for (const c of placed) {
@@ -347,8 +374,72 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
   };
 
+  // Where each state's name goes: the middle of its largest piece (a few set by hand).
+  let labelAt = null;
+  const stateLabelPoints = () => {
+    if (labelAt) return labelAt;
+    labelAt = {};
+    for (const [code, rings] of Object.entries(stateShapes)) {
+      if (LABEL_AT[code]) {
+        labelAt[code] = toWorld(LABEL_AT[code]);
+        continue;
+      }
+      let best = null;
+      let bestA = 0;
+      for (const ring of rings) {
+        let a = 0;
+        let cx = 0;
+        let cy = 0;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const f = ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+          a += f;
+          cx += (ring[j][0] + ring[i][0]) * f;
+          cy += (ring[j][1] + ring[i][1]) * f;
+        }
+        if (Math.abs(a) > bestA) {
+          bestA = Math.abs(a);
+          best = [cx / (3 * a), cy / (3 * a)];
+        }
+      }
+      if (best) labelAt[code] = best;
+    }
+    return labelAt;
+  };
+  function drawStateLabels(ctx, cam, px) {
+    // Only once the map is close enough for the names to fit.
+    if (cam.k < 26) return;
+    const size = Math.round(Math.max(24, Math.min(40, cam.k * 0.42)));
+    ctx.font = `800 ${size}px ${S.body}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+    for (const [code, at] of Object.entries(stateLabelPoints())) {
+      if (SMALL_STATES.has(code) && cam.k < 70) continue;
+      const [x, y] = px(at);
+      if (x < 40 || y < 30 || x > MAP.w - 40 || y > MAP.h - 30) continue;
+      const name = AP_STATE[code] || code;
+      // Not where a city name is shown.
+      const half = ctx.measureText(name).width / 2 + 6;
+      const hit = (cities || []).some((c) => {
+        if (cam.k < c.minK) return false;
+        const [cx, cy] = px([c.x, c.y]);
+        return cx - 8 < x + half && cx + c.w > x - half && Math.abs(cy - y) < size * 0.5 + 18;
+      });
+      if (hit) continue;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.strokeText(name, MAP.x + x, MAP.y + y);
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillText(name, MAP.x + x, MAP.y + y);
+    }
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    ctx.textBaseline = 'alphabetic';
+  }
+
   // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
-  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [] } = {}) {
+  // paths: [{ pts: world [x, y][], color, width (px) }] (surveyed tornado paths).
+  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], stateLabels = false } = {}) {
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
     // While the camera moves, draw with tiles already here and download none:
@@ -471,7 +562,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, 28);
+    ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
     ctx.clip();
     ctx.drawImage(base.c, MAP.x, MAP.y);
     for (const layer of layers) {
@@ -481,6 +572,43 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         layerCache.set(layer.id, c);
       }
       const lk = `${key}|${layer.key || ''}`;
+      // merge: one area of one color, drawn as a single fill with one outer
+      // edge (no lines between the zones it's made of).
+      if (layer.merge) {
+        if (lk !== c.key) {
+          c.key = lk;
+          c.edge ||= canvasOf();
+          const f = c.ctx;
+          const e = c.edge.ctx;
+          f.clearRect(0, 0, MAP.w, MAP.h);
+          e.clearRect(0, 0, MAP.w, MAP.h);
+          for (const item of layer.items) {
+            trace(f, item.rings, px);
+            f.fillStyle = layer.solid(item);
+            f.fill('nonzero');
+          }
+          e.lineJoin = 'round';
+          for (const item of layer.items) {
+            trace(e, item.rings, px);
+            e.strokeStyle = layer.stroke(item);
+            e.lineWidth = (layer.lineWidth || 3) * 2;
+            e.stroke();
+          }
+          e.globalCompositeOperation = 'destination-out'; // keep only the part outside the area
+          for (const item of layer.items) {
+            trace(e, item.rings, px);
+            e.fill('nonzero');
+          }
+          e.globalCompositeOperation = 'source-over';
+        }
+        const a = layer.alpha ?? 1;
+        ctx.globalAlpha = a * (layer.fillAlpha ?? 0.55);
+        ctx.drawImage(c.c, MAP.x, MAP.y);
+        ctx.globalAlpha = a;
+        ctx.drawImage(c.edge.c, MAP.x, MAP.y);
+        ctx.globalAlpha = 1;
+        continue;
+      }
       const shown = layer.shown ?? layer.items.length;
       if (lk !== c.key || shown < c.shown) {
         c.ctx.clearRect(0, 0, MAP.w, MAP.h);
@@ -512,6 +640,22 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     v.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = v;
     ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h);
+    // Paths: all dark outlines first, then the colors, so crossings stay clean.
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const pass of [0, 1]) {
+      for (const p of paths) {
+        ctx.beginPath();
+        p.pts.forEach((pt, i) => {
+          const [x, y] = px(pt);
+          if (i) ctx.lineTo(MAP.x + x, MAP.y + y);
+          else ctx.moveTo(MAP.x + x, MAP.y + y);
+        });
+        ctx.strokeStyle = pass ? p.color : 'rgba(0,0,0,0.6)';
+        ctx.lineWidth = pass ? p.width : p.width + 5;
+        ctx.stroke();
+      }
+    }
     for (const tr of tracks) {
       const [x0, y0] = px(tr.from);
       const [x1, y1] = px(tr.to);
@@ -536,12 +680,13 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.stroke();
     }
+    if (stateLabels) drawStateLabels(ctx, cam, px);
     if (cityLabels) drawCities(ctx, cam, px);
     ctx.restore();
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath();
-    ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, 28);
+    ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
     ctx.stroke();
   };
 }

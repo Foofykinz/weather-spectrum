@@ -11,11 +11,15 @@
 //   no end point; len in miles, wid in yards. Ratings are F-scale before
 //   February 2007 and EF-scale after.
 //
+// Also builds public/data/tornadoes/YYYY.json for the tornado tracks posts and
+// videos: every tornado of the year, [mo, dy, time, tz, states, mag, inj, fat,
+// slat, slon, elat, elon, len, wid] (same fields as above, without the year).
+//
 // Usage: node scripts/build-tornadoes.mjs <path to the csv>
 // Output: { source, tornadoes: [[yr, mo, dy, time, tz, states, mag, inj, fat,
 //   slat, slon, elat, elon, len, wid]], dayCounts: { 'YYYY-MM-DD': n } }
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
 const src = process.argv[2];
 if (!src) throw new Error('Pass the path to the SPC tornado csv');
@@ -60,3 +64,22 @@ writeFileSync(
   JSON.stringify({ source: 'NOAA/NWS Storm Prediction Center Severe Weather Database, 1950-2025', tornadoes: out, dayCounts: needed })
 );
 console.log(`tornadoes-notable.json: ${out.length} tornadoes, ${Object.keys(needed).length} days`);
+
+// Every tornado, one file per year.
+const byYear = new Map();
+for (const v of whole) {
+  const get = (k) => v[col[k]];
+  const key = `${get('yr')}|${get('om')}`;
+  const states = [...new Set([get('st'), ...(pieces.get(key) || [])])].join(',');
+  const n = (k) => Math.round(Number(get(k)) * 1000) / 1000;
+  const yr = +get('yr');
+  if (!byYear.has(yr)) byYear.set(yr, []);
+  byYear.get(yr).push([+get('mo'), +get('dy'), get('time').slice(0, 5), +get('tz'), states, +get('mag'), +get('inj'), +get('fat'), n('slat'), n('slon'), n('elat'), n('elon'), n('len'), +get('wid')]);
+}
+mkdirSync('public/data/tornadoes', { recursive: true });
+let total = 0;
+for (const [yr, list] of byYear) {
+  writeFileSync(`public/data/tornadoes/${yr}.json`, JSON.stringify({ source: 'NOAA/NWS Storm Prediction Center Severe Weather Database', year: yr, tornadoes: list }));
+  total += list.length;
+}
+console.log(`tornadoes/: ${byYear.size} years, ${total} tornadoes, last year ${Math.max(...byYear.keys())}`);

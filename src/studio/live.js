@@ -45,7 +45,22 @@ export const warningTime = (w, d = w.ends) => timeIn(zoneFor([w]))(d);
 export const timeIn = (zone) => (d) => new Date(d).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // Point in polygon (lon/lat), even-odd over all rings.
+// (Each shape's bounding box is cached, so points far from it are ruled out at once.)
+const boxes = new WeakMap();
 export function inside(rings, lon, lat) {
+  let b = boxes.get(rings);
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const ring of rings)
+      for (const [x, y] of ring) {
+        if (x < b[0]) b[0] = x;
+        if (y < b[1]) b[1] = y;
+        if (x > b[2]) b[2] = x;
+        if (y > b[3]) b[3] = y;
+      }
+    boxes.set(rings, b);
+  }
+  if (lon < b[0] || lon > b[2] || lat < b[1] || lat > b[3]) return false;
   let hit = false;
   for (const ring of rings) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

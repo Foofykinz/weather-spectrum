@@ -1,18 +1,70 @@
-// Builds public/data/cities.json: towns and cities of the lower 48 for the
-// studio video maps, from Natural Earth's populated places (public domain).
+// Builds public/data/cities.json: the towns and cities of the lower 48 used for
+// map labels and for "near ..." / "includes ..." wording in the studio.
 //
-// Source: ne_10m_populated_places_simple.geojson, natural-earth-vector v5.1.2
-// https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places_simple.geojson
+// Sources (all public domain):
+//   US Census Bureau 2025 Gazetteer, places: official names and locations
+//     https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_place_national.zip
+//   US Census Bureau Vintage 2025 population estimates, cities and towns
+//     https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/cities/totals/sub-est2025.csv
+//   Natural Earth populated places (metro-area populations, used only to
+//     rank big cities by their metro area, so Atlanta and Miami outrank
+//     larger-by-city-limits places on the zoomed-out map; and for a few large
+//     unincorporated places the Census estimates don't cover)
+//     https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places_simple.geojson
 //
-// Usage: node scripts/build-cities.mjs <path to that file>
-// Output: [[name, state, lon, lat, population], ...], largest first.
+// Every incorporated place of 10,000 people or more (2025 estimate) is kept.
+//
+// Usage: node scripts/build-cities.mjs <gazetteer .txt> <sub-est2025.csv> <natural earth .geojson>
+// Output: [[name, state, lon, lat, rank population], ...], largest first.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const src = process.argv[2];
-if (!src) throw new Error('Pass the path to ne_10m_populated_places_simple.geojson');
-const geo = JSON.parse(readFileSync(src, 'utf8'));
+const [gazPath, popPath, nePath] = process.argv.slice(2);
+if (!gazPath || !popPath || !nePath) throw new Error('Usage: node scripts/build-cities.mjs <gazetteer txt> <sub-est csv> <natural earth geojson>');
 
+const FAR = new Set(['AK', 'HI', 'PR']);
+const MIN_POP = 10000;
+
+// "Moore city" -> "Moore"; "Nashville-Davidson metropolitan government (balance)" -> "Nashville";
+// "San Buenaventura (Ventura) city" -> "Ventura"; "Boise City city" -> "Boise".
+function cleanName(raw) {
+  let n = raw.replace(/ \(balance\)$/, '');
+  const alias = /^.*? \(([^)]+)\)/.exec(n);
+  if (alias) n = alias[1];
+  const consolidated = /(government|urban county|county|\(balance\))/i.test(raw) && /[-/]/.test(n);
+  n = n.replace(/ (city and borough|consolidated government|metropolitan government|metro government|unified government|urban county|county|city|town|village|borough|municipality|plantation|corporation)$/i, '');
+  if (consolidated) n = n.split(/[-/]/)[0];
+  return { 'Boise City': 'Boise' }[n] || n;
+}
+
+// Population estimates (Latin-1): place totals are SUMLEV 162.
+const popLines = readFileSync(popPath, 'latin1').split(/\r?\n/);
+const head = popLines[0].split(',');
+const ix = Object.fromEntries(head.map((h, i) => [h, i]));
+const popOf = new Map();
+for (const line of popLines.slice(1)) {
+  if (!line.startsWith('162,')) continue;
+  // Names can hold commas inside quotes.
+  const v = line.match(/("([^"]*)"|[^,]*)(,|$)/g).map((s) => s.replace(/,$/, '').replace(/^"|"$/g, ''));
+  popOf.set(`${v[ix.STATE]}${v[ix.PLACE]}`, +v[ix.POPESTIMATE2025]);
+}
+
+// Gazetteer: names and locations, joined by GEOID (state + place code).
+const places = [];
+const gaz = readFileSync(gazPath, 'utf8').split(/\r?\n/);
+const gh = gaz[0].split('|').map((s) => s.trim());
+const gi = Object.fromEntries(gh.map((h, i) => [h, i]));
+for (const line of gaz.slice(1)) {
+  if (!line.trim()) continue;
+  const v = line.split('|').map((s) => s.trim());
+  const st = v[gi.USPS];
+  if (FAR.has(st)) continue;
+  const pop = popOf.get(v[gi.GEOID]);
+  if (!pop || pop < MIN_POP) continue;
+  places.push({ name: cleanName(v[gi.NAME]), st, lon: Math.round(+v[gi.INTPTLONG] * 1000) / 1000, lat: Math.round(+v[gi.INTPTLAT] * 1000) / 1000, pop, rank: pop });
+}
+
+// Natural Earth: metro populations for ranking, matched by name and state.
 const STATE_CODES = {
   Alabama: 'AL', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT', Delaware: 'DE', 'District of Columbia': 'DC',
   Florida: 'FL', Georgia: 'GA', Idaho: 'ID', Illinois: 'IL', Indiana: 'IN', Iowa: 'IA', Kansas: 'KS', Kentucky: 'KY', Louisiana: 'LA', Maine: 'ME',
@@ -21,29 +73,41 @@ const STATE_CODES = {
   Oregon: 'OR', Pennsylvania: 'PA', 'Rhode Island': 'RI', 'South Carolina': 'SC', 'South Dakota': 'SD', Tennessee: 'TN', Texas: 'TX', Utah: 'UT',
   Vermont: 'VT', Virginia: 'VA', Washington: 'WA', 'West Virginia': 'WV', Wisconsin: 'WI', Wyoming: 'WY',
 };
-
-// Spelling fixes for names Natural Earth has wrong.
-const FIX = { Barlett: 'Bartlett' };
-
-const out = [];
-for (const f of geo.features) {
+const norm = (s) =>
+  s
+    .toLowerCase()
+    .replace(/, d\.c\.$/, '')
+    .replace(/^ft\.? /, 'fort ')
+    .replace(/^st\.? /, 'saint ')
+    .replace(/[^a-z]/g, '');
+const ne = [];
+for (const f of JSON.parse(readFileSync(nePath, 'utf8')).features) {
   const p = f.properties;
   if (p.adm0_a3 !== 'USA' && p.sov_a3 !== 'US1') continue;
   const st = STATE_CODES[p.adm1name];
-  if (!st) continue; // Alaska, Hawaii, territories
-  const pop = Math.max(p.pop_max || 0, p.pop_min || 0);
-  if (pop < 20000) continue;
-  const name = p.nameascii || p.name;
-  out.push([FIX[name] || name, st, Math.round(p.longitude * 1000) / 1000, Math.round(p.latitude * 1000) / 1000, pop, p.pop_min || 0]);
+  if (!st) continue;
+  ne.push({ name: p.nameascii || p.name, st, lon: p.longitude, lat: p.latitude, max: Math.max(p.pop_max || 0, p.pop_min || 0), min: p.pop_min || 0 });
 }
-// Natural Earth sometimes gives a suburb its whole metro area's population
-// (Irvine gets Los Angeles's). When a place's metro figure is more than 4
-// times its own and a bigger city is within about 40 miles, rank it by its own.
-const near = (a, b) => Math.abs(a[2] - b[2]) < 0.75 && Math.abs(a[3] - b[3]) < 0.6;
-// Decided from the original figures, then applied, so file order doesn't matter.
-const own = out.filter((c) => c[4] > 4 * c[5] && c[5] > 0 && out.some((o) => o !== c && o[4] >= c[4] && near(o, c) && o[5] > c[5]));
-for (const c of own) c[4] = c[5];
-out.forEach((c) => c.pop());
-out.sort((a, b) => b[4] - a[4]);
-writeFileSync('public/data/cities.json', JSON.stringify(out));
-console.log(`cities.json: ${out.length} places`);
+// A suburb Natural Earth gives its whole metro's population (Irvine gets Los
+// Angeles's) ranks by its own: decided from the original figures.
+const nearNE = (a, b) => Math.abs(a.lon - b.lon) < 0.75 && Math.abs(a.lat - b.lat) < 0.6;
+const suburbs = new Set(ne.filter((c) => c.max > 4 * c.min && c.min > 0 && ne.some((o) => o !== c && o.max >= c.max && nearNE(o, c) && o.min > c.min)));
+const byKey = new Map(places.map((p) => [`${norm(p.name)}|${p.st}`, p]));
+let matched = 0;
+let added = 0;
+for (const c of ne) {
+  const metro = suburbs.has(c) ? c.min : c.max;
+  const hit = byKey.get(`${norm(c.name)}|${c.st}`);
+  if (hit) {
+    hit.rank = Math.max(hit.rank, metro);
+    matched++;
+  } else if (metro >= 20000 && !places.some((p) => p.st === c.st && Math.abs(p.lon - c.lon) < 0.05 && Math.abs(p.lat - c.lat) < 0.05)) {
+    // Not an incorporated place (e.g. Metairie): kept from Natural Earth.
+    places.push({ name: c.name, st: c.st, lon: Math.round(c.lon * 1000) / 1000, lat: Math.round(c.lat * 1000) / 1000, pop: c.min || metro, rank: metro });
+    added++;
+  }
+}
+
+places.sort((a, b) => b.rank - a.rank);
+writeFileSync('public/data/cities.json', JSON.stringify(places.map((p) => [p.name, p.st, p.lon, p.lat, p.rank])));
+console.log(`cities.json: ${places.length} places (${matched} ranked by metro area, ${added} from Natural Earth only)`);
