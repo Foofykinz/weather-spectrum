@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
   W, FONT, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
-  createMapRenderer, drawBackground, drawHeader, drawFooter, drawEndCard, segmenter,
+  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT,
 } from './canvas';
 
 // "Top 3 tornado-warned states" short: a countdown over the map, and the
@@ -9,7 +9,7 @@ import {
 // given (the same NWS warnings as /tornado-warnings). A warning that covered
 // parts of two states counts for both, as on that page.
 
-const SEG = { hook: [0, 3.5], s3: [3.5, 9], s2: [9, 14.5], s1: [14.5, 21.5], recap: [21.5, 26], end: [26, 29] };
+const SEG = { hook: [0, 3.5], s3: [3.5, 9], s2: [9, 14.5], s1: [14.5, 21.5], recap: [21.5, 27] };
 const CREDIT = 'Data: NWS tornado warnings via Iowa Environmental Mesonet';
 
 // list: tornado warnings ({ states, geometry }); states: { code: rings } from
@@ -24,7 +24,7 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
   const accent = opts.accent || '#38bdf8';
   const hook = opts.hook || `The 3 states with the most tornado warnings ${phrase}`;
 
-  const drawMap = createMapRenderer(worldStates(states), accent);
+  const drawMap = createMapRenderer(worldStates(states), accent, opts.backdrop);
   const warnings = list.map((w) => ({ states: w.states, rings: ringsOf(w.geometry).map((r) => r.map(toWorld)) }));
   const seg = segmenter(SEG);
   const focusOf = { s3: top[2], s2: top[1], s1: top[0] };
@@ -42,14 +42,13 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
     { at: SEG.s2, text: `Number 2: ${top[1].name}, with ${fmt(top[1].n)}.` },
     { at: SEG.s1, text: `And number 1: ${top[0].name}, with ${fmt(top[0].n)} tornado warnings.` },
     { at: SEG.recap, text: `Nationwide, the National Weather Service issued ${fmt(total)} tornado warnings ${phrase}.` },
-    { at: SEG.end, text: 'See every one of them on a map at The Weather Spectrum dot com.' },
   ];
 
   function draw(ctx, t) {
     const name = seg.at(t);
     const focus = focusOf[name];
     drawBackground(ctx);
-    drawHeader(ctx, name === 'recap' || name === 'end' ? `Most tornado warnings ${phrase}` : hook, clamp01(t / 0.5));
+    drawHeader(ctx, name === 'recap' ? `Most tornado warnings ${phrase}` : hook, clamp01(t / 0.5));
     const shown = name === 'hook' ? Math.floor(warnings.length * ease(clamp01((t - 0.3) / 2.6))) : warnings.length;
     drawMap(ctx, camera(t), {
       focus: focus?.code || null,
@@ -64,7 +63,7 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
       ],
     });
 
-    const cardY = 1400;
+    const cardY = CARD_Y;
     ctx.textAlign = 'center';
     if (name === 'hook') {
       ctx.fillStyle = accent;
@@ -92,7 +91,7 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
       const local = seg.local(t, 'recap');
       top.forEach((st, i) => {
         const a = ease(clamp01((local - i * 0.25) / 0.6));
-        const y = cardY - 40 + i * 108; // clear of the footer
+        const y = cardY - 40 + i * 108;
         ctx.globalAlpha = a;
         ctx.textAlign = 'left';
         ctx.fillStyle = accent;
@@ -103,19 +102,18 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
         ctx.fillText(st.name, 180, y + 70);
         ctx.fillStyle = 'rgba(239,68,68,0.85)';
         ctx.beginPath();
-        ctx.roundRect(180, y + 88, Math.max(8, 560 * (st.n / top[0].n) * a), 14, 7);
+        ctx.roundRect(180, y + 88, Math.max(8, 520 * (st.n / top[0].n) * a), 14, 7);
         ctx.fill();
         ctx.textAlign = 'right';
         ctx.fillStyle = '#cbd5e1';
         ctx.font = `700 52px ${FONT}`;
-        ctx.fillText(fmt(st.n), 1000, y + 70);
+        ctx.fillText(fmt(st.n), SAFE_RIGHT, y + 70);
         ctx.globalAlpha = 1;
       });
-    } else {
-      drawEndCard(ctx, 'See every tornado warning', accent, ease(clamp01(seg.local(t, 'end') / 0.6)));
     }
-    drawFooter(ctx, opts, CREDIT);
+    drawFooter(ctx, opts, withImagery(CREDIT, opts.backdrop));
   }
 
-  return { phrase, script, duration: SEG.end[1], draw, fileBase: 'top-3-tornado-warned-states' };
+  const cams = [US_CAMERA, ...top.map((st) => cameraFor(boxOf(states[st.code])))];
+  return { phrase, script, duration: SEG.recap[1], draw, fileBase: 'top-3-tornado-warned-states', preload: () => preloadBackdrop(opts.backdrop, cams) };
 }

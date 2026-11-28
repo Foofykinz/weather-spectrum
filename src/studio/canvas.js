@@ -7,7 +7,15 @@ import { periodRange, periodLabel } from '../warnings/history';
 export const W = 1080;
 export const H = 1920;
 export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
-export const MAP = { x: 40, y: 560, w: 1000, h: 760 };
+// Layout for phone apps: TikTok, Reels and Shorts cover about the bottom
+// quarter (captions, username, sound) and a strip on the right (like,
+// comment, share), so everything that matters sits above SAFE_BOTTOM and
+// numbers stay left of SAFE_RIGHT. The map is background and may run under the
+// buttons.
+export const SAFE_BOTTOM = 1500;
+export const SAFE_RIGHT = 900;
+export const MAP = { x: 40, y: 370, w: 1000, h: 600 };
+export const CARD_Y = 1010; // where each template's numbers start
 export const LOWER_48 = { w: -125, e: -66.9, s: 24.4, n: 49.4 };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -78,6 +86,149 @@ export function wrapText(ctx, text, maxW) {
 // State outlines ({ code: lon/lat rings }) in world coordinates.
 export const worldStates = (states) => Object.fromEntries(Object.entries(states).map(([code, rings]) => [code, rings.map((r) => r.map(toWorld))]));
 
+// Imagery under the map (free, no key, cross-site use allowed so frames can
+// be encoded): NASA's Black Marble night lights or USGS satellite. Web
+// Mercator tiles line up with this map's projection (x = longitude, y =
+// Mercator latitude), so tile (z, x, y) covers world x from -180 + x*360/2^z
+// and world y from 180*(1 - 2(y+1)/2^z) to 180*(1 - 2y/2^z).
+// Terrain matches the radar page's Terrain map: the same USGS imagery, bright,
+// with the Census county lines (public/data/county-lines.json) in dark gray.
+// dim: how dark everything outside the lower 48 is; tint: a wash over the states.
+export const BACKDROPS = {
+  terrain: { label: 'Terrain', url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', maxZoom: 9, credit: 'USGS. County lines: US Census Bureau', dim: 0.4, tint: 0, counties: true },
+  night: { label: 'Night', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxZoom: 8, credit: 'NASA Black Marble', dim: 0.62, tint: 0.18 },
+  plain: { label: 'Plain', url: null, maxZoom: 0, credit: '' },
+};
+export const DEFAULT_BACKDROP = 'terrain';
+let countyLines = null; // world-coordinate lines, once loaded
+let countyLoad = null;
+function loadCounties() {
+  if (!countyLoad) {
+    countyLoad = fetch('/data/county-lines.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((g) => {
+        if (g) countyLines = g.geometry.coordinates.filter((l) => l.length > 1).map((l) => l.map(toWorld));
+      })
+      .catch(() => {});
+  }
+  return countyLoad;
+}
+const tileImages = new Map(); // url -> Promise<Image|null>, and .img once loaded
+function tile(url) {
+  let t = tileImages.get(url);
+  if (!t) {
+    t = { img: null };
+    t.ready = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        t.img = img;
+        resolve(img);
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+    tileImages.set(url, t);
+  }
+  return t;
+}
+const zoomFor = (cam, max) => Math.max(2, Math.min(max, Math.ceil(Math.log2((cam.k * 360) / 256))));
+function tilesFor(cam, z) {
+  const n = 2 ** z;
+  const size = 360 / n;
+  const halfW = MAP.w / 2 / cam.k;
+  const halfH = MAP.h / 2 / cam.k;
+  const x0 = Math.floor((cam.cx - halfW + 180) / size);
+  const x1 = Math.floor((cam.cx + halfW + 180) / size);
+  const y0 = Math.floor(((180 - (cam.cy + halfH)) / 360) * n);
+  const y1 = Math.floor(((180 - (cam.cy - halfH)) / 360) * n);
+  const out = [];
+  for (let x = Math.max(0, x0); x <= Math.min(n - 1, x1); x++) for (let y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) out.push({ z, x, y });
+  return out;
+}
+const tileUrl = (bd, { z, x, y }) => bd.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+
+// City names (public/data/cities.json, scripts/build-cities.mjs: Natural
+// Earth, public domain). Each city gets the zoom (camera k) at which it first
+// shows: big metros on the whole-country view, smaller towns as the camera
+// moves in, and never where its label would hit a bigger city's. Once shown,
+// a label stays while zooming further in, so nothing flickers.
+const CITY_FONT = `600 30px ${FONT}`;
+const CITY_PAD = 10;
+let cities = null; // [{ name, x, y, w, minK }]
+let cityLoad = null;
+function loadCities() {
+  if (!cityLoad) {
+    cityLoad = fetch('/data/cities.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        if (!list) return;
+        const m = document.createElement('canvas').getContext('2d');
+        m.font = CITY_FONT;
+        const placed = [];
+        for (const [name, , lon, lat, pop] of list) {
+          const [x, y] = toWorld([lon, lat]);
+          const w = m.measureText(name).width + 18; // dot and gap
+          // Population sets the first zoom; the whole lower 48 is about k 15.
+          let minK = pop >= 2e6 ? 0 : pop >= 7e5 ? 22 : pop >= 2.5e5 ? 32 : pop >= 1e5 ? 46 : 70;
+          // Then zoom in until this label clears every bigger city's label (both
+          // drawn to the right of their dots, 34 px tall).
+          for (const c of placed) {
+            const dx = x - c.x;
+            const dy = y - c.y;
+            const needX = dx > 0 ? (c.w + CITY_PAD) / dx : (w + CITY_PAD) / -dx;
+            const needY = (34 + CITY_PAD) / Math.abs(dy);
+            minK = Math.max(minK, Math.min(needX, needY));
+          }
+          if (minK < 400) placed.push({ name, x, y, w, minK });
+        }
+        cities = placed;
+      })
+      .catch(() => {});
+  }
+  return cityLoad;
+}
+function drawCities(ctx, cam, px) {
+  if (!cities) return;
+  ctx.font = CITY_FONT;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const c of cities) {
+    if (cam.k < c.minK) continue;
+    const [mx, my] = px([c.x, c.y]);
+    if (mx < 8 || my < 22 || mx + c.w > MAP.w - 8 || my > MAP.h - 22) continue;
+    const x = MAP.x + mx;
+    const y = MAP.y + my;
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.stroke();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+    ctx.strokeText(c.name, x + 13, y);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(c.name, x + 13, y);
+  }
+  ctx.textBaseline = 'alphabetic';
+}
+
+// Downloads the imagery for these camera positions (and a coarser level for
+// the glides between them), so a recording never shows a missing tile.
+export function preloadBackdrop(backdrop, cams) {
+  const bd = BACKDROPS[backdrop];
+  if (!bd?.url) return loadCities();
+  const jobs = [loadCities(), ...(bd.counties ? [loadCounties()] : [])];
+  for (const cam of cams) {
+    const z = zoomFor(cam, bd.maxZoom);
+    for (const zz of new Set([z, Math.max(2, z - 2)])) for (const t of tilesFor(cam, zz)) jobs.push(tile(tileUrl(bd, t)).ready);
+  }
+  return Promise.all(jobs);
+}
+
 // The map: state fills, any number of shape layers, state lines on top. Each
 // is a cached image the size of the map area, redrawn only when the camera,
 // the highlighted state or the layer itself changes; a layer can also grow
@@ -85,7 +236,9 @@ export const worldStates = (states) => Object.fromEntries(Object.entries(states)
 //
 // drawMap(ctx, cam, { focus: 'OK' | null, layers: [{ id, key, items, fill(item), shown, alpha }] })
 // items: [{ rings (world) , ... }]; key: changes when the layer's look changes.
-export function createMapRenderer(stateShapes, accent) {
+// backdrop: a BACKDROPS key (Terrain by default).
+export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDROP) {
+  const bd = BACKDROPS[backdrop] || BACKDROPS[DEFAULT_BACKDROP];
   const canvasOf = () => {
     const c = document.createElement('canvas');
     c.width = MAP.w;
@@ -94,6 +247,7 @@ export function createMapRenderer(stateShapes, accent) {
   };
   const base = canvasOf();
   const lines = canvasOf();
+  const imagery = canvasOf();
   const layerCache = new Map(); // id -> { c, ctx, key, shown }
   let baseKey = null;
   const trace = (c, rings, px) => {
@@ -108,30 +262,114 @@ export function createMapRenderer(stateShapes, accent) {
     }
   };
 
-  return function drawMap(ctx, cam, { focus = null, layers = [] } = {}) {
+  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true } = {}) {
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
     const key = `${camKey}|${focus || ''}`;
     if (key !== baseKey) {
       const b = base.ctx;
       b.clearRect(0, 0, MAP.w, MAP.h);
-      b.fillStyle = '#0d1526';
+      b.fillStyle = '#070b14';
       b.fillRect(0, 0, MAP.w, MAP.h);
-      for (const [code, rings] of Object.entries(stateShapes)) {
-        trace(b, rings, px);
-        b.fillStyle = focus === code ? 'rgba(56,189,248,0.16)' : '#162238';
+      // Imagery: the best loaded level, coarser levels underneath as a fallback.
+      let complete = true;
+      if (bd.url) {
+        const im = imagery.ctx;
+        im.clearRect(0, 0, MAP.w, MAP.h);
+        const zTop = zoomFor(cam, bd.maxZoom);
+        for (const z of [Math.max(2, zTop - 2), zTop]) {
+          for (const t of tilesFor(cam, z)) {
+            const tl = tile(tileUrl(bd, t));
+            if (!tl.img) {
+              if (z === zTop) complete = false;
+              continue;
+            }
+            const n = 2 ** z;
+            const wx0 = -180 + (t.x * 360) / n;
+            const wy0 = 180 * (1 - (2 * t.y) / n);
+            const [sx, sy] = px([wx0, wy0]);
+            const sizePx = (360 / n) * cam.k;
+            im.drawImage(tl.img, sx, sy, sizePx + 0.5, sizePx + 0.5);
+          }
+        }
+        // Everything outside the lower 48 dimmed; the states at full strength.
+        b.drawImage(imagery.c, 0, 0);
+        b.fillStyle = `rgba(5,9,18,${bd.dim})`;
+        b.fillRect(0, 0, MAP.w, MAP.h);
+        b.save();
+        b.beginPath();
+        for (const rings of Object.values(stateShapes)) {
+          for (const ring of rings) {
+            ring.forEach((p, j) => {
+              const [x, y] = px(p);
+              if (j) b.lineTo(x, y);
+              else b.moveTo(x, y);
+            });
+            b.closePath();
+          }
+        }
+        b.clip('evenodd');
+        b.drawImage(imagery.c, 0, 0);
+        if (bd.tint) {
+          b.fillStyle = `rgba(8,14,28,${bd.tint})`;
+          b.fillRect(0, 0, MAP.w, MAP.h);
+        }
+        if (bd.counties && countyLines) {
+          // Fainter when the whole country is on screen.
+          b.strokeStyle = `rgba(10,10,10,${Math.min(0.75, 0.25 + cam.k / 60)})`;
+          b.lineWidth = cam.k > 30 ? 1.1 : 0.7;
+          b.lineJoin = 'round';
+          b.beginPath();
+          for (const line of countyLines) {
+            line.forEach((p, j) => {
+              const [x, y] = px(p);
+              if (j) b.lineTo(x, y);
+              else b.moveTo(x, y);
+            });
+          }
+          b.stroke();
+        }
+        b.restore();
+      } else {
+        b.fillStyle = '#0d1526';
+        b.fillRect(0, 0, MAP.w, MAP.h);
+        for (const rings of Object.values(stateShapes)) {
+          trace(b, rings, px);
+          b.fillStyle = '#162238';
+          b.fill('evenodd');
+        }
+      }
+      if (focus && stateShapes[focus]) {
+        trace(b, stateShapes[focus], px);
+        b.fillStyle = 'rgba(56,189,248,0.14)';
         b.fill('evenodd');
       }
       const l = lines.ctx;
       l.clearRect(0, 0, MAP.w, MAP.h);
       l.lineJoin = 'round';
       for (const [code, rings] of Object.entries(stateShapes)) {
+        if (code === focus) continue;
         trace(l, rings, px);
-        l.strokeStyle = focus === code ? accent : 'rgba(148,163,184,0.45)';
-        l.lineWidth = focus === code ? 5 : 1.6;
+        l.strokeStyle = 'rgba(226,232,240,0.38)';
+        l.lineWidth = 1.4;
         l.stroke();
       }
-      baseKey = key;
+      if (focus && stateShapes[focus]) {
+        // The featured state: a soft glow, then a crisp line.
+        trace(l, stateShapes[focus], px);
+        l.save();
+        l.shadowColor = accent;
+        l.shadowBlur = 24;
+        l.strokeStyle = accent;
+        l.lineWidth = 5;
+        l.stroke();
+        l.restore();
+        l.strokeStyle = '#ffffff';
+        l.lineWidth = 1.5;
+        l.stroke();
+      }
+      // Imagery still arriving: draw again next frame.
+      baseKey = complete ? key : null;
     }
     ctx.save();
     ctx.beginPath();
@@ -165,6 +403,12 @@ export function createMapRenderer(stateShapes, accent) {
       }
     }
     ctx.drawImage(lines.c, MAP.x, MAP.y);
+    const v = ctx.createRadialGradient(MAP.x + MAP.w / 2, MAP.y + MAP.h / 2, MAP.h * 0.45, MAP.x + MAP.w / 2, MAP.y + MAP.h / 2, MAP.w * 0.72);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,0,0.45)');
+    ctx.fillStyle = v;
+    ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h);
+    if (cityLabels) drawCities(ctx, cam, px);
     ctx.restore();
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -185,7 +429,7 @@ export function drawBackground(ctx) {
 }
 
 // Big header text, up to 4 lines, centered around y.
-export function drawHeader(ctx, text, alpha = 1, y = 250) {
+export function drawHeader(ctx, text, alpha = 1, y = 230) {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = '#ffffff';
   ctx.font = `800 70px ${FONT}`;
@@ -196,33 +440,31 @@ export function drawHeader(ctx, text, alpha = 1, y = 250) {
   ctx.globalAlpha = 1;
 }
 
+// The data credit plus the imagery's, when there is imagery.
+export const withImagery = (credit, backdrop) => (BACKDROPS[backdrop]?.credit ? `${credit.replace(/\.?$/, '.')} Imagery: ${BACKDROPS[backdrop].credit}.` : credit);
+
 // Footer: the logo (or name) and the data credit. opts: { logo, footer }.
 export function drawFooter(ctx, opts, credit) {
   ctx.textAlign = 'center';
   if (opts.logo) {
-    const lh = 90;
+    const lh = 70;
     const lw = (opts.logo.naturalWidth / opts.logo.naturalHeight) * lh;
-    ctx.drawImage(opts.logo, W / 2 - lw / 2, 1735, lw, lh);
+    ctx.drawImage(opts.logo, W / 2 - lw / 2, 1345, lw, lh);
   } else {
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = `700 40px ${FONT}`;
-    ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, 1790);
+    ctx.font = `700 36px ${FONT}`;
+    ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, 1400);
   }
   ctx.fillStyle = 'rgba(148,163,184,0.8)';
-  ctx.font = `500 26px ${FONT}`;
-  ctx.fillText(credit, W / 2, 1870);
-}
-
-// End card: a line and the site address, fading in.
-export function drawEndCard(ctx, line, accent, alpha, y = 1400) {
-  ctx.globalAlpha = alpha;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `800 64px ${FONT}`;
-  ctx.fillText(line, W / 2, y + 110);
-  ctx.fillStyle = accent;
-  ctx.fillText('theweatherspectrum.com', W / 2, y + 200);
-  ctx.globalAlpha = 1;
+  ctx.font = `500 24px ${FONT}`;
+  // Wrapped under the name, clear of the right-side buttons.
+  const lines = [];
+  for (const word of credit.split(' ')) {
+    const cur = lines[lines.length - 1];
+    if (cur != null && ctx.measureText(`${cur} ${word}`).width <= SAFE_RIGHT - 180) lines[lines.length - 1] = `${cur} ${word}`;
+    else lines.push(word);
+  }
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, 1438 + i * 29));
 }
 
 // Segment helpers: segs = { name: [start, end] } in order.

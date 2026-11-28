@@ -1,14 +1,14 @@
 import { STATES } from '../warnings/history';
 import {
   W, FONT, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
-  createMapRenderer, drawBackground, drawHeader, drawFooter, drawEndCard, segmenter,
+  createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT,
 } from './canvas';
 
 // "Busiest tornado warning day" short: the day of the period with the most
 // tornado warnings (days in Central Time), replayed: each warning appears on
 // the map at its issue time while a clock runs, then the states with the most.
 
-const SEG = { hook: [0, 3.5], play: [3.5, 19.5], states: [19.5, 25], end: [25, 28] };
+const SEG = { hook: [0, 3.5], play: [3.5, 19.5], states: [19.5, 26] };
 const CREDIT = 'Data: NWS tornado warnings via Iowa Environmental Mesonet. Times in Central Time.';
 const CT = 'America/Chicago';
 const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: CT, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -36,7 +36,7 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
   for (const w of day) for (const s of w.states) if (STATES[s]) counts.set(s, (counts.get(s) || 0) + 1);
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([code, c]) => ({ code, name: STATES[code], n: c }));
 
-  const drawMap = createMapRenderer(worldStates(states), accent);
+  const drawMap = createMapRenderer(worldStates(states), accent, opts.backdrop);
   const warnings = day.map((w) => ({ issued: w.issued, rings: ringsOf(w.geometry).map((r) => r.map(toWorld)) }));
   const dayCam = cameraFor(boxOf(day.flatMap((w) => ringsOf(w.geometry)), 10, 7));
   const seg = segmenter(SEG);
@@ -48,7 +48,6 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
     { at: SEG.hook, text: `The busiest tornado warning day ${phrase}: ${longDate(first)}.` },
     { at: SEG.play, text: `From the first warning at ${clock(first)} to the last at ${clock(last)} Central Time, the National Weather Service issued ${fmt(n)} tornado warnings.` },
     { at: SEG.states, text: top.length ? `The most were in ${listNames(top.map((s) => `${s.name}, ${fmt(s.n)}`))}.` : '' },
-    { at: SEG.end, text: 'See every warning from that day at The Weather Spectrum dot com.' },
   ];
 
   function draw(ctx, t) {
@@ -60,7 +59,7 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
     if (now2) while (shown < n && warnings[shown].issued <= now2) shown++;
     drawMap(ctx, camera(t), { layers: [{ id: 'day', items: warnings, shown, fill: () => 'rgba(239,68,68,0.45)' }] });
 
-    const cardY = 1400;
+    const cardY = CARD_Y;
     ctx.textAlign = 'center';
     if (name === 'hook') {
       const a = ease(clamp01((t - 0.3) / 0.6));
@@ -82,14 +81,14 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
       ctx.fillStyle = '#94a3b8';
       ctx.font = `600 40px ${FONT}`;
       ctx.fillText('Central Time', W / 2, cardY + 275);
-    } else if (name === 'states') {
+    } else {
       const local = seg.local(t, 'states');
       ctx.fillStyle = '#ffffff';
       ctx.font = `800 64px ${FONT}`;
-      ctx.fillText(`${fmt(n)} warnings that day`, W / 2, cardY + 20);
+      ctx.fillText(`${fmt(n)} warnings that day`, W / 2, cardY + 40);
       top.forEach((st, i) => {
         const a = ease(clamp01((local - 0.3 - i * 0.25) / 0.6));
-        const y = cardY + 60 + i * 90;
+        const y = cardY + 70 + i * 84;
         ctx.globalAlpha = a;
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
@@ -97,14 +96,12 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
         ctx.fillText(st.name, 120, y + 60);
         ctx.textAlign = 'right';
         ctx.fillStyle = accent;
-        ctx.fillText(fmt(st.n), 960, y + 60);
+        ctx.fillText(fmt(st.n), SAFE_RIGHT, y + 60);
         ctx.globalAlpha = 1;
       });
-    } else {
-      drawEndCard(ctx, 'See every warning from that day', accent, ease(clamp01(seg.local(t, 'end') / 0.6)));
     }
-    drawFooter(ctx, opts, CREDIT);
+    drawFooter(ctx, opts, withImagery(CREDIT, opts.backdrop));
   }
 
-  return { phrase, script, duration: SEG.end[1], draw, fileBase: `busiest-tornado-warning-day-${dayKey(first)}` };
+  return { phrase, script, duration: SEG.states[1], draw, fileBase: `busiest-tornado-warning-day-${dayKey(first)}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, dayCam]) };
 }

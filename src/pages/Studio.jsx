@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT } from '../studio/canvas';
 import { buildTopThree } from '../studio/topThree';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
@@ -50,6 +50,23 @@ const loadStates = () =>
 export default function Studio() {
   const now = useMemo(() => new Date(), []);
   const [template, setTemplate] = useState('top3');
+  const [backdrop, setBackdropState] = useState(() => {
+    try {
+      return BACKDROPS[localStorage.getItem('ws.studio.backdrop')] ? localStorage.getItem('ws.studio.backdrop') : DEFAULT_BACKDROP;
+    } catch {
+      return DEFAULT_BACKDROP;
+    }
+  });
+  const setBackdrop = (b) => {
+    setBackdropState(b);
+    try {
+      localStorage.setItem('ws.studio.backdrop', b);
+    } catch {
+      // not remembered
+    }
+  };
+  const [imageryReady, setImageryReady] = useState(false);
+  const [showSafe, setShowSafe] = useState(false);
   const [hazard, setHazard] = useState('tornado');
   const [kind, setKind] = useState('year');
   const [year, setYear] = useState(now.getFullYear());
@@ -91,7 +108,7 @@ export default function Studio() {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
-      const o = { hook: hook.trim() || null, accent: T.accentSolid, footer: T.footName, logo: T.logo };
+      const o = { hook: hook.trim() || null, accent: T.accentSolid, footer: T.footName, logo: T.logo, backdrop };
       if (template === 'top3') return buildTopThree(data.list, period, data.states, o, now);
       if (template === 'busiest') return buildBusiestDay(data.list, period, data.states, o, now);
       if (template === 'month') return buildMonthRisk(data.clim, SUMMARY, hazard, month - 1, data.states, o);
@@ -100,7 +117,21 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  }, [data, template, month, hook, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, template, month, hook, backdrop, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Download the map imagery the video uses, then draw it.
+  useEffect(() => {
+    let alive = true;
+    setImageryReady(false);
+    if (!video?.draw) return undefined;
+    (video.preload ? video.preload() : Promise.resolve()).then(() => {
+      if (!alive) return;
+      setImageryReady(true);
+      setTime((t) => t + 1e-6); // redraw with the imagery in
+    });
+    return () => {
+      alive = false;
+    };
+  }, [video]);
   // A new template or topic starts the preview from the beginning.
   useEffect(() => setTime(0), [template, loadKey, month]);
 
@@ -190,6 +221,13 @@ export default function Studio() {
             <div className="mx-auto w-full max-w-[360px]">
               <div className="relative overflow-hidden rounded-[28px] border border-slate-700 bg-black shadow-2xl">
                 <canvas ref={canvas} width={W} height={H} className="block h-auto w-full" />
+                {showSafe && (
+                  // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
+                  <div className="pointer-events-none absolute inset-0">
+                    <div className="absolute inset-x-0 bottom-0 border-t border-dashed border-amber-300 bg-amber-400/25" style={{ top: `${(SAFE_BOTTOM / H) * 100}%` }} />
+                    <div className="absolute right-0 border-l border-dashed border-amber-300 bg-amber-400/15" style={{ left: `${(SAFE_RIGHT / W) * 100}%`, top: '45%', bottom: `${100 - (SAFE_BOTTOM / H) * 100}%` }} />
+                  </div>
+                )}
                 {data.status === 'loading' && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">Loading warnings...</div>}
                 {(data.status === 'error' || video?.error) && (
                   <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>
@@ -199,6 +237,9 @@ export default function Studio() {
                 <div className="mt-3 flex items-center gap-2">
                   <button type="button" className={chip(true)} onClick={() => (playing.current ? stop() : play())} disabled={recording != null}>
                     {playing.current ? 'Pause' : 'Play'}
+                  </button>
+                  <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
+                    Safe zone
                   </button>
                   <input
                     type="range"
@@ -258,6 +299,16 @@ export default function Studio() {
                 )}
               </div>
             )}
+            {uses !== 'yoy' && (
+              <div>
+                <span className={label}>Map</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(BACKDROPS).map(([id, b]) => (
+                    <button key={id} type="button" className={chip(backdrop === id)} onClick={() => setBackdrop(id)}>{b.label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             {(uses === 'climo' || uses === 'climo-month') && (
               <div>
                 <span className={label}>Hazard</span>
@@ -302,8 +353,8 @@ export default function Studio() {
             <BrandPanel brandState={brandState} />
 
             {video?.draw && (
-              <button type="button" onClick={save} disabled={recording != null} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
-                {recording != null ? `Making video... ${Math.round(recording * 100)}%` : 'Save video'}
+              <button type="button" onClick={save} disabled={recording != null || !imageryReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
+                {recording != null ? `Making video... ${Math.round(recording * 100)}%` : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
             )}
             {recording != null && <p className="text-xs text-slate-400">Keep this tab open until the video is made.</p>}

@@ -1,10 +1,10 @@
-import { W, FONT, MONTHS, clamp01, ease, fmt, drawBackground, drawHeader, drawFooter, drawEndCard, segmenter } from './canvas';
+import { W, FONT, MONTHS, clamp01, ease, fmt, drawBackground, drawHeader, drawFooter, segmenter, CARD_Y } from './canvas';
 
 // "This year vs last year" short: tornado warnings by month for a year and
 // the year before, side by side, then the totals. For the current year the
 // year before is cut at the same date, so the comparison is fair.
 
-const SEG = { hook: [0, 3], bars: [3, 16], totals: [16, 22], end: [22, 25] };
+const SEG = { hook: [0, 3], bars: [3, 16], totals: [16, 23] };
 const CREDIT = 'Data: NWS tornado warnings via Iowa Environmental Mesonet. Months in Central Time.';
 const CT = 'America/Chicago';
 const monthOf = (d) => Number(new Intl.DateTimeFormat('en-US', { timeZone: CT, month: 'numeric' }).format(d)) - 1;
@@ -42,7 +42,6 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
         ? `Through ${through}, ${year} has ${fmt(totalA)} tornado warnings, compared with ${fmt(totalB)} at the same point in ${year - 1}. ${diff === 0 ? 'Exactly the same.' : `That's ${fmt(Math.abs(diff))} ${diff > 0 ? 'more' : 'fewer'}${pct != null ? `, about ${pct} percent` : ''}.`}`
         : `In all, ${year} had ${fmt(totalA)} tornado warnings and ${year - 1} had ${fmt(totalB)}. ${diff === 0 ? 'Exactly the same.' : `That's ${fmt(Math.abs(diff))} ${diff > 0 ? 'more' : 'fewer'}${pct != null ? `, about ${pct} percent` : ''}.`}`,
     },
-    { at: SEG.end, text: 'See every warning at The Weather Spectrum dot com.' },
   ];
 
   function draw(ctx, t) {
@@ -53,19 +52,19 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
     ctx.textAlign = 'left';
     ctx.font = `700 40px ${FONT}`;
     ctx.fillStyle = accent;
-    ctx.fillRect(140, 470, 36, 36);
+    ctx.fillRect(140, 372, 36, 36);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(String(year), 190, 502);
+    ctx.fillText(String(year), 190, 404);
     ctx.fillStyle = '#64748b';
-    ctx.fillRect(420, 470, 36, 36);
+    ctx.fillRect(420, 372, 36, 36);
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(`${year - 1}${cut ? ' (same dates)' : ''}`, 470, 502);
+    ctx.fillText(`${year - 1}${cut ? ' (same dates)' : ''}`, 470, 404);
 
     // Bars: one row per month, growing in turn.
-    const top = 560;
-    const rowH = 64;
+    const top = 440;
+    const rowH = 48;
     const x0 = 210;
-    const maxW = 720;
+    const maxW = 600;
     const grow = (k) => ease(clamp01((t - SEG.bars[0] - k * 0.9) / 0.9));
     for (let k = 0; k < 12; k++) {
       const y = top + k * rowH;
@@ -73,47 +72,45 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
       ctx.textAlign = 'right';
       ctx.fillStyle = k > lastMonth ? '#475569' : '#cbd5e1';
       ctx.font = `600 34px ${FONT}`;
-      ctx.fillText(MONTHS[k].slice(0, 3), x0 - 20, y + 40);
+      ctx.fillText(MONTHS[k].slice(0, 3), x0 - 20, y + 32);
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.roundRect(x0, y + 8, Math.max(4, (A[k] / max) * maxW * g), 22, 6);
+      ctx.roundRect(x0, y + 4, Math.max(4, (A[k] / max) * maxW * g), 20, 6);
       ctx.fill();
       ctx.fillStyle = '#64748b';
       ctx.beginPath();
-      ctx.roundRect(x0, y + 34, Math.max(4, (B[k] / max) * maxW * g), 18, 6);
+      ctx.roundRect(x0, y + 26, Math.max(4, (B[k] / max) * maxW * g), 16, 6);
       ctx.fill();
       if (g > 0.9 && k <= lastMonth) {
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
         ctx.font = `700 26px ${FONT}`;
-        ctx.fillText(fmt(A[k]), x0 + (A[k] / max) * maxW + 10, y + 28);
+        ctx.fillText(fmt(A[k]), x0 + (A[k] / max) * maxW + 10, y + 23);
       }
     }
 
-    const cardY = 1400;
+    const cardY = CARD_Y;
     ctx.textAlign = 'center';
     if (at === 'totals') {
       const a = ease(clamp01(seg.local(t, 'totals') / 1.2));
       ctx.fillStyle = accent;
       ctx.font = `800 100px ${FONT}`;
-      ctx.fillText(fmt(totalA * a), W / 2 - 220, cardY + 110);
+      ctx.fillText(fmt(totalA * a), W / 2 - 200, cardY + 110);
       ctx.fillStyle = '#94a3b8';
-      ctx.fillText(fmt(totalB * a), W / 2 + 220, cardY + 110);
+      ctx.fillText(fmt(totalB * a), W / 2 + 160, cardY + 110);
       ctx.font = `600 40px ${FONT}`;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(String(year), W / 2 - 220, cardY + 165);
+      ctx.fillText(String(year), W / 2 - 200, cardY + 165);
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(String(year - 1), W / 2 + 220, cardY + 165);
+      ctx.fillText(String(year - 1), W / 2 + 160, cardY + 165);
       if (a > 0.95 && diff !== 0) {
         ctx.fillStyle = '#ffffff';
         ctx.font = `800 56px ${FONT}`;
         ctx.fillText(`${fmt(Math.abs(diff))} ${diff > 0 ? 'more' : 'fewer'}${pct != null ? ` (${pct}%)` : ''}`, W / 2, cardY + 260);
       }
-    } else if (at === 'end') {
-      drawEndCard(ctx, 'See every tornado warning', accent, ease(clamp01(seg.local(t, 'end') / 0.6)));
     }
     drawFooter(ctx, opts, CREDIT);
   }
 
-  return { script, duration: SEG.end[1], draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
+  return { script, duration: SEG.totals[1], draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
 }
