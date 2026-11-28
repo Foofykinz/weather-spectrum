@@ -1,3 +1,14 @@
+# Security headers for every page:
+#   - only this site may show its pages in a frame (stops "clickjacking")
+#   - browsers always use HTTPS for this site
+#   - no camera, microphone, payment or USB access (the site uses none)
+/*
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Permissions-Policy: camera=(), microphone=(), payment=(), usb=()
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
 /OneSignalSDKWorker.js
   Content-Type: application/javascript
 /data/ugc-shapes.json

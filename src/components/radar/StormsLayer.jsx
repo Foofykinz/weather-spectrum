@@ -44,11 +44,11 @@ const icons = Object.fromEntries(
 function popupHtml(s) {
   const rows = [];
   if (s.tvs) rows.push(`<b style="color:#f87171">${s.tvs === 'TVS' ? 'Tornado vortex signature (TVS)' : 'Elevated TVS'}</b>`);
-  if (s.meso != null) rows.push(`Mesocyclone: strength rank ${s.meso}`);
+  if (s.meso != null) rows.push(`Mesocyclone: strength rank ${esc(s.meso)}`);
   if (s.hail) rows.push(`Max hail size estimate: ${s.hail.toFixed(2)} in`);
-  if (s.posh || s.poh) rows.push(`Chance of hail: ${s.poh}% (severe hail: ${s.posh}%)`);
-  if (s.mph) rows.push(`Moving ${compassOf(s.toward)} at ${s.mph} mph${s.mph >= 5 && kindOf(s) !== 'hail' ? ' (line: projected 30-minute path from that motion)' : ''}`);
-  if (s.top) rows.push(`Storm top: ${Math.round(s.top)},000 ft &middot; Max ${s.maxDbz} dBZ`);
+  if (s.posh || s.poh) rows.push(`Chance of hail: ${esc(s.poh)}% (severe hail: ${esc(s.posh)}%)`);
+  if (s.mph) rows.push(`Moving ${esc(compassOf(s.toward))} at ${esc(s.mph)} mph${s.mph >= 5 && kindOf(s) !== 'hail' ? ' (line: projected 30-minute path from that motion)' : ''}`);
+  if (s.top) rows.push(`Storm top: ${Math.round(s.top)},000 ft &middot; Max ${esc(s.maxDbz)} dBZ`);
   const time = s.valid.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   return `<div style="font-size:12px;line-height:1.45">
     <div style="font-weight:600;margin-bottom:2px">Storm ${esc(s.id)} &middot; K${esc(s.radar)} at ${esc(time)}</div>

@@ -94,11 +94,11 @@ export default function TornadoWarnings() {
   const popupHtml = useCallback((w) => {
     const radar = radarLink(w);
     return `<div style="font:13px/1.4 system-ui,sans-serif">
-      <div style="font-weight:700;color:#b91c1c">Tornado Warning #${w.eventid}</div>
+      <div style="font-weight:700;color:#b91c1c">Tornado Warning #${esc(w.eventid)}</div>
       <div>NWS ${esc(office(w.wfo))}</div>
       <div style="margin-top:4px">${esc(w.locations)}</div>
       <div style="margin-top:4px;color:#475569">Issued ${esc(when(w.issued))}<br/>Until ${esc(clock(w.expires))}</div>
-      <div style="margin-top:6px">${radar ? `<a href="${radar}">Radar at this time</a> · ` : ''}<a href="${w.link}" target="_blank" rel="noopener">Warning text</a></div>
+      <div style="margin-top:6px">${radar ? `<a href="${radar}">Radar at this time</a> · ` : ''}${/^https:\/\//.test(w.link || '') ? `<a href="${esc(w.link)}" target="_blank" rel="noopener">Warning text</a>` : ''}</div>
     </div>`;
   }, []);
 

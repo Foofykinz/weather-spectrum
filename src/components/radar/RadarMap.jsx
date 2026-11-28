@@ -476,7 +476,7 @@ function warningHtml(w) {
 
 function watchHtml(w) {
   return `<div style="border-left:3px solid ${w.type.color};padding-left:6px;margin-bottom:6px">`
-    + `<b>${esc(w.type.event)} ${w.number || ''}</b> until ${esc(fmtTime(w.ends))}`
+    + `<b>${esc(w.type.event)} ${esc(w.number || '')}</b> until ${esc(fmtTime(w.ends))}`
     + `<br><span style="color:#94a3b8">${esc(w.office)}</span>`
     + fullText(w.text)
     + '</div>';
