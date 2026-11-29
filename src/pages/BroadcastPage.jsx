@@ -66,6 +66,8 @@ const LOOP_FRAMES = 8;
 const LOOP_MS = 500;
 const LOOP_HOLD = 4; // extra ticks on the newest image
 const RELOAD_MS = 6 * 3600e3; // fresh start every few hours keeps a 24/7 page healthy
+const MAX_RUN_MS = 12 * 3600e3; // even through a long warning event
+const STALL_MS = 3 * 60e3; // no tour progress this long (outside warnings): reload
 const START = Date.now();
 const KEY = 'ws-broadcast-city';
 const product = getProduct('mosaic-reflectivity');
@@ -270,18 +272,20 @@ function Crawl({ text }) {
   // The loading message is replaced right away; real text waits for the pass to end.
   if (shown !== text && /^Loading/.test(shown)) setShown(text);
   const ref = useRef(null);
-  const [dur, setDur] = useState(60);
+  const box = useRef(null);
+  const [run, setRun] = useState({ dur: 60, from: 1300, to: -2000 });
   useEffect(() => {
     const w = ref.current?.scrollWidth || 2000;
-    setDur((w + 1300) / 130); // 130 px per second
+    const room = box.current?.clientWidth || 1300;
+    setRun({ dur: (w + room) / 130, from: room, to: -w }); // 130 px per second
   }, [shown]);
   return (
-    <div className="relative h-full flex-1 overflow-hidden" style={{ background: '#0b1530' }}>
+    <div ref={box} className="relative h-full flex-1 overflow-hidden" style={{ background: '#0b1530' }}>
       <div
         key={shown}
         ref={ref}
-        className="ws-bc-crawl absolute top-1/2 whitespace-pre text-[40px] font-semibold text-sky-200"
-        style={{ animationDuration: `${dur}s`, ...shadow }}
+        className="ws-bc-crawl absolute left-0 top-1/2 whitespace-pre text-[40px] font-semibold text-sky-200"
+        style={{ animationDuration: `${run.dur}s`, '--from': `${run.from}px`, '--to': `${run.to}px`, ...shadow }}
         onAnimationIteration={() => latest.current !== shown && setShown(latest.current)}
       >
         {shown}
@@ -859,20 +863,45 @@ function BroadcastPage() {
     return () => clearTimeout(id);
   }, [segIdx, cityIdx, eventMode, outlook, checkin, zoneCheck]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Watchdog: the tour moves every few seconds, so if nothing has changed for
+  // 3 minutes outside warning mode, something is stuck: start fresh. And a
+  // page that warning mode has kept up past MAX_RUN_MS starts fresh between
+  // warnings, so the page never runs for days without a restart.
+  const progress = `${cityIdx}|${segIdx}|${checkin}|${zoneCheck}|${outlook}|${eventMode ? eventIdx : ''}`;
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (!eventMode) {
+        console.warn('Broadcast watchdog: no progress for 3 minutes, reloading');
+        window.location.reload();
+      }
+    }, STALL_MS);
+    if (eventMode && Date.now() - START > MAX_RUN_MS) {
+      try {
+        sessionStorage.setItem(KEY, String(cityIdx));
+      } catch {
+        // ignore
+      }
+      window.location.reload();
+    }
+    return () => clearTimeout(id);
+  }, [progress]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The map is rebuilt after a warning screen: no frame is up until it loads.
   useEffect(() => setShownTime(null), [!!current]); // eslint-disable-line react-hooks/exhaustive-deps
   const zoneTz = zoneGroup ? zoneForStation({ state: zoneGroup.top.states[0] }) || undefined : undefined;
   const tz = current ? eventTz : zoneGroup ? zoneTz : data && data !== 'error' ? data.tz : undefined;
   const latest = loop ? loop.times[loop.times.length - 1] : frame.status === 'ok' ? frame.validTime : null;
-  const radarTime = loop ? shownTime : latest;
+  // While a loop is loading the newest still image is on screen, so that's the time shown.
+  const radarTime = loop ? shownTime || (frame.status === 'ok' ? frame.validTime : null) : latest;
   const radarOld = latest && now - latest > 20 * 60e3;
   const dim = !outlook && !zoneGroup && (seg.id === 'now' || seg.id === 'forecast');
+  const crawl = useMemo(() => crawlText(warnState, zoneAll), [warnState, zoneAll]);
 
   return (
     <div className="fixed inset-0 z-[3000] overflow-hidden bg-black" style={{ fontFamily: FONT }}>
       <style>{`
-        .ws-bc-crawl { left: 100%; transform: translateY(-50%); animation-name: ws-bc-crawl; animation-timing-function: linear; animation-iteration-count: infinite; }
-        @keyframes ws-bc-crawl { from { left: 100%; transform: translate(0, -50%); } to { left: 0; transform: translate(-100%, -50%); } }
+        .ws-bc-crawl { transform: translate3d(var(--from), -50%, 0); will-change: transform; animation-name: ws-bc-crawl; animation-timing-function: linear; animation-iteration-count: infinite; }
+        @keyframes ws-bc-crawl { from { transform: translate3d(var(--from), -50%, 0); } to { transform: translate3d(var(--to), -50%, 0); } }
         .ws-bc-in { animation: ws-bc-in 0.6s ease-out both; }
         @keyframes ws-bc-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
         .ws-bc-line { animation: ws-bc-in 0.7s ease-out both; }
@@ -965,7 +994,7 @@ function BroadcastPage() {
                 <div className="text-[30px] font-bold uppercase leading-none text-sky-300">Spectrum</div>
               </div>
             </div>
-            <Crawl text={crawlText(warnState, zoneAll)} />
+            <Crawl text={crawl} />
             <div className="flex w-[300px] flex-col items-end justify-center px-6" style={{ background: '#12204f', ...shadow }}>
               <div className="text-[52px] font-bold leading-none">{fmt(now, tz, { hour: 'numeric', minute: '2-digit' })}</div>
               <div className="text-[24px] font-semibold text-sky-200">
