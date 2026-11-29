@@ -1,0 +1,124 @@
+# Weather Spectrum Studio: assessment and roadmap
+
+Working plan for turning Studio into a full creative platform. Updated as milestones land.
+
+## 1. What exists today
+
+**Rendering engine** (`src/studio/canvas.js`)
+- A shared Canvas 2D renderer: map camera with Mercator projection, tile backdrops (Terrain, Night, Plain) with an LRU tile cache and pinned preloads, state outlines, Census city labels, layers, points, tracks, tags, header, footer and brand badge.
+- Global frame and style state: `setFrame()` changes `H`, `MAP` and footer positions; `setStyle()` sets fonts, colors and sizes.
+
+**Templates** (`src/studio/*.js`): each returns `{ title, duration, draw(ctx, t), script, preload, fileBase }`.
+
+Videos (1080 x 1920):
+
+| Group | Templates |
+|---|---|
+| Live | Warnings right now, One warning, Severe risk outlook, Storm reports |
+| History | This day in weather history (tornadoes, Storm Events, hurricanes), Tornado tracks Reel |
+| Statistics | Top 3 states, Busiest day, Where they happen in a month, Season sweep, Year vs year |
+
+Graphics (1080 x 1350):
+- Briefings: Warnings & advisories, Severe threat, Satellite, Tornado tracks. These have draggable callouts.
+- Forecast posts: Severe risk, Rain totals, Flooding rain, Snow and ice, Highs and lows.
+
+YouTube thumbnail (1280 x 720): made from any video at a chosen moment.
+
+**Pipeline**
+- `pacing.js` stretches each part so its script line can be read.
+- `captions.js` splits lines into phrase captions with word-based timing.
+- `record.js` makes the video: frame-by-frame H.264 through WebCodecs, falling back to a real-time MediaRecorder recording.
+- `deliver()` saves on phones through the share sheet, with a "Save to phone" fallback.
+
+**Data adapters**
+- Live: NWS alerts, SPC outlooks, SPC storm reports, WPC products (NOAA map services), NWS point forecasts, GOES through NASA GIBS.
+- Records: SPC tornado record (per-year files) matched to NWS DAT survey paths, Storm Events, HURDAT2 landfalls, IEM tornado warning archive, climatology files.
+- Every template prints its source and issue time.
+
+**Branding**: one brand (name, link, logo, colors) in localStorage (`src/brand/brand.js`). Text style (font, sizes, colors) is remembered separately.
+
+## 2. Limits that block scale
+
+1. **Fixed geometry.** Templates hard-code 1080-wide positions, and frame size is global mutable state. Other aspect ratios need a layout object (named regions: header, map, panel, captions, safe areas) that templates read, instead of constants.
+2. **No scene model.** A video is one `draw(ctx, t)` with its parts inside. Reordering, duplicating, durations, transitions, intro and outro all need templates to return a list of scenes. `segmenter()` and `pacing.js` already work in parts, which is the starting point.
+3. **Camera baked in.** Camera moves are computed inside templates. Manual camera control needs the camera as data (start, end, keyframes, easing) with the template's moves as the default.
+4. **Monolithic page.** `Studio.jsx` holds about 50 pieces of state. Undo/redo and saved projects need one project state (a reducer) that is split into data choices, user wording, design and export settings.
+5. **Video only, no audio.** The encoder writes video only. Music and voiceover need WebCodecs `AudioEncoder` plus an audio track in `mp4-muxer`, mixed with `OfflineAudioContext`. Safari support must be tested, not assumed.
+6. **One brand, in localStorage.** Brand kits (several logos, fonts, handles, caption style) belong in IndexedDB, which also holds saved projects and uploaded media.
+
+## 3. Information architecture
+
+```
+Studio
+  Video                                    Graphics
+    History and engagement                   History and engagement
+    Current and breaking                     Current and breaking
+    Forecasts and briefings                  Forecasts and outlooks
+                                             YouTube thumbnails
+  Editor: library | preview + timeline | properties
+  Properties: Content, Script and captions, Map, Text style, Branding, Export
+```
+
+Future additions to the library:
+- My projects.
+- Brand kits.
+- Media (your clips, photos, music).
+
+## 4. Design system
+
+- Dark editor chrome (slate 950/900), sky accent for selection, the site spectrum gradient only on primary export buttons.
+- No decorative icons, eyebrow labels or gradient text.
+- One control vocabulary: chips for choices, selects for long lists, collapsible sections for progressive disclosure, a single primary action at the bottom of the properties panel.
+- The preview is always the largest thing on screen and fits the window height.
+- Data controls are separated from design controls, so a styling change can never alter what the map shows.
+
+## 5. Data integrity rules (non-negotiable)
+
+- Data, wording and design are kept apart in state. Your own wording (script edits, headlines, callouts) is marked as yours and is never saved as data.
+- Every frame carries its source and issue time. Preliminary, forecast and observed data are labeled as such.
+- Missing or stale data shows an error or a warning; nothing is filled in.
+- Captions made from the script are called that, never a transcription. Real transcription, if added, is labeled separately.
+- Camera and styling controls never change geometry, values, colors of risk categories or legends.
+
+## 6. Roadmap
+
+Each milestone is built, tested in headless Chrome against every template, previewed, then pushed with approval.
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Editor shell: Video and Graphics studios with categories, three-panel layout, collapsible properties, a timeline with script and caption tracks (click to jump), and caption files (.srt, .vtt) | In progress |
+| 2 | Project state: split Studio into modules, one project reducer, undo/redo, autosaved projects in IndexedDB, "My projects" | Planned |
+| 3 | Brand kits: several kits, primary and secondary logo, colors, fonts, handles, watermark, caption style, applied everywhere | Planned |
+| 4 | Captions editor: edit text and start/end times, per-caption on/off, styles (box, outline, shadow), position | Planned |
+| 5 | Audio: music and voiceover upload, microphone recording, volume, fades, mixed into the MP4; caption timing suggestions from narration length | Planned |
+| 6 | Scenes: templates return scenes; durations, reorder, duplicate, remove, intro/outro/title cards, transitions | Planned |
+| 7 | Camera: set start and end views by dragging and zooming the preview, easing, label toggles per project | Planned |
+| 8 | Layout engine and formats: 9:16, 4:5, 1:1, 16:9 with responsive regions; platform safe zones; templates migrated one at a time | Planned |
+| 9 | Graphics layers: text, shapes, arrows, images; drag, resize, snap, layer order; data layers locked | Planned |
+| 10 | Thumbnail creator 2: presets, outlines and shadows, photo stills, small-size readability preview | Planned |
+| 11 | Your footage: clip upload, trim, picture-in-picture, full-screen clip scenes (decoded in the browser) | Planned |
+| 12 | Batch and multi-export: one project to every platform; batch graphics (for example, every forecast post for today) | Planned |
+
+## 7. Dependencies and costs
+
+- All processing stays in the browser: no new servers, storage or paid services.
+- IndexedDB holds projects and media locally. Cloud sync is left for the account system in the paywall plan (R2 for media, D1 for project metadata), and costs will be estimated before anything is built.
+- Browser limits:
+  - WebCodecs H.264 encoding works in Chrome, Edge and recent Safari. Firefox falls back to WebM recording.
+  - Audio encoding support differs by browser and will be tested per browser.
+- In-browser speech transcription (a Whisper model) adds a download of 40 to 150 MB. It stays optional and is labeled when used.
+
+## 8. Regression testing
+
+- Headless Chrome (CDP) runs through every template:
+  - each loads without an error,
+  - frames are captured at fixed times,
+  - the script exists.
+- Live data uses fixture responses, so the results can be repeated.
+- Export checks:
+  - a short MP4 encode,
+  - PNG saves,
+  - the thumbnail,
+  - caption files.
+- Layout checks at desktop (1400 px) and phone (390 px) widths.
+- Each milestone gets a full build and a preview before it is pushed.

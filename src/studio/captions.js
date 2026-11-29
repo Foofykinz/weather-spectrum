@@ -84,6 +84,21 @@ function timeline(script) {
   return list;
 }
 
+// The caption cues (from the script, not a transcription): [{ from, to, text }] in seconds.
+export const captionCues = (script) => (script?.length ? timeline(script) : []);
+
+const clock = (s, sep) => {
+  const ms = Math.max(0, Math.round(s * 1000));
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`;
+};
+// Caption files for uploading alongside a video (YouTube, Facebook, editors).
+export function captionFile(script, kind = 'srt') {
+  const cues = captionCues(script);
+  if (kind === 'vtt') return `WEBVTT\n\n${cues.map((c) => `${clock(c.from, '.')} --> ${clock(c.to, '.')}\n${c.text}`).join('\n\n')}\n`;
+  return `${cues.map((c, i) => `${i + 1}\n${clock(c.from, ',')} --> ${clock(c.to, ',')}\n${c.text}`).join('\n\n')}\n`;
+}
+
 // Where captions sit: just above the bottom of the map.
 export const CAPTION_Y = 1022;
 
