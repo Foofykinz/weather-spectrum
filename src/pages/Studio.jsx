@@ -126,7 +126,11 @@ export default function Studio() {
     remember('ws.studio.template', t);
     remember(`ws.studio.last.${TEMPLATES.find((x) => x.id === t).group}`, t);
   };
-  const group = TEMPLATES.find((x) => x.id === template).group;
+  // YouTube thumbnail (a Posts item): made from one of the videos, so the
+  // template stays that video while the Posts tab is shown.
+  const [thumbMode, setThumbMode] = useState(false);
+  const tplGroup = TEMPLATES.find((x) => x.id === template).group;
+  const group = thumbMode ? 'posts' : tplGroup;
   const [style, setStyleState] = useState(() => ({ ...DEFAULT_STYLE, ...remembered('ws.studio.style', {}) }));
   const setTextStyle = (patch) =>
     setStyleState((st) => {
@@ -237,7 +241,7 @@ export default function Studio() {
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : 0]
                   : ['c', hazard]
   );
-  const isPost = group === 'posts';
+  const isPost = tplGroup === 'posts';
   const isBriefing = !!TEMPLATES.find((x) => x.id === template).briefing;
   const postDayN = Math.min(postDay, POST_DAYS[template] || 1);
   const isLive = uses === 'live' || uses === 'outlook' || uses === 'reports';
@@ -489,10 +493,14 @@ export default function Studio() {
     `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}.${ext}`;
   // Thumbnail (YouTube, 1280 x 720) from the moment the preview is on: null
   // when closed; the words are for this thumbnail only (never saved).
-  const [thumb, setThumb] = useState(null); // { headline, stat }
+  const [thumb, setThumb] = useState(null); // { headline, stat, edited }
   const [thumbUrl, setThumbUrl] = useState(null);
   const thumbCanvas = useRef(null);
-  useEffect(() => setThumb(null), [template]);
+  // The headline starts as the video's title (until you type your own).
+  useEffect(() => {
+    if (!thumbMode) setThumb(null);
+    else setThumb((t) => (t?.edited ? t : { headline: video?.title || '', stat: t?.stat || '', edited: false }));
+  }, [thumbMode, video?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderThumb = () => {
     if (!thumb || !video?.draw || video.still) return null;
     const frame = document.createElement('canvas');
@@ -666,7 +674,14 @@ export default function Studio() {
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <div>
             <div className="mx-auto w-full max-w-[360px]">
-              <div className="relative overflow-hidden rounded-[28px] border border-slate-700 bg-black shadow-2xl">
+              {thumbMode && (
+                <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
+                  {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
+                  {(data.status === 'loading' || !thumbUrl) && !video?.error && data.status !== 'error' && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-300">Loading...</div>}
+                  {(data.status === 'error' || video?.error) && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>}
+                </div>
+              )}
+              <div className={`relative overflow-hidden rounded-[28px] border border-slate-700 bg-black shadow-2xl ${thumbMode ? 'hidden' : ''}`}>
                 <canvas
                   ref={canvas}
                   width={W}
@@ -691,15 +706,21 @@ export default function Studio() {
               </div>
               {video?.draw && !video.still && (
                 <div className="mt-3 flex items-center gap-2">
-                  <button type="button" className={chip(true)} onClick={() => (playing.current ? stop() : play())} disabled={recording != null}>
-                    {playing.current ? 'Pause' : 'Play'}
-                  </button>
-                  <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
-                    Safe zone
-                  </button>
-                  <button type="button" className={chip(captions)} onClick={() => setCaptions(!captions)} title="Captions from the script, burned into the video">
-                    Captions
-                  </button>
+                  {thumbMode ? (
+                    <span className="text-xs font-semibold text-slate-400">Moment</span>
+                  ) : (
+                    <>
+                      <button type="button" className={chip(true)} onClick={() => (playing.current ? stop() : play())} disabled={recording != null}>
+                        {playing.current ? 'Pause' : 'Play'}
+                      </button>
+                      <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
+                        Safe zone
+                      </button>
+                      <button type="button" className={chip(captions)} onClick={() => setCaptions(!captions)} title="Captions from the script, burned into the video">
+                        Captions
+                      </button>
+                    </>
+                  )}
                   <input
                     type="range"
                     min="0"
@@ -716,7 +737,7 @@ export default function Studio() {
                   <span className="w-12 text-right text-xs tabular-nums text-slate-400">{stamp(Math.floor(time))}</span>
                 </div>
               )}
-              {current && <p className="mt-2 rounded-md bg-slate-900 px-3 py-2 text-sm text-slate-100">{current.text}</p>}
+              {current && !thumbMode && <p className="mt-2 rounded-md bg-slate-900 px-3 py-2 text-sm text-slate-100">{current.text}</p>}
             </div>
           </div>
 
@@ -727,7 +748,11 @@ export default function Studio() {
                   key={g.id}
                   type="button"
                   className={`rounded-md px-3 py-2 text-sm font-semibold ${group === g.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
-                  onClick={() => group !== g.id && setTemplate(remembered(`ws.studio.last.${g.id}`, null) || TEMPLATES.find((x) => x.group === g.id).id)}
+                  onClick={() => {
+                    if (group === g.id) return;
+                    setThumbMode(false);
+                    if (tplGroup !== g.id) setTemplate(remembered(`ws.studio.last.${g.id}`, null) || TEMPLATES.find((x) => x.group === g.id).id);
+                  }}
                 >
                   {g.label}
                 </button>
@@ -737,11 +762,52 @@ export default function Studio() {
               <span className={label}>Template</span>
               <div className="flex flex-wrap gap-1.5">
                 {TEMPLATES.filter((x) => x.group === group).map((x) => (
-                  <button key={x.id} type="button" className={chip(template === x.id)} onClick={() => setTemplate(x.id)}>
+                  <button
+                    key={x.id}
+                    type="button"
+                    className={chip(template === x.id && !thumbMode)}
+                    onClick={() => {
+                      setThumbMode(false);
+                      setTemplate(x.id);
+                    }}
+                  >
                     {x.label}
                   </button>
                 ))}
+                {group === 'posts' && (
+                  <button
+                    type="button"
+                    className={chip(thumbMode)}
+                    onClick={() => {
+                      setThumbMode(true);
+                      if (tplGroup === 'posts') {
+                        const last = remembered('ws.studio.last.content', null);
+                        setTemplate(TEMPLATES.some((x) => x.id === last) ? last : 'top3');
+                      }
+                    }}
+                  >
+                    YouTube thumbnail
+                  </button>
+                )}
               </div>
+              {thumbMode && (
+                <div className="mt-2">
+                  <span className={label}>Made from</span>
+                  <select
+                    value={template}
+                    onChange={(e) => setTemplate(e.target.value)}
+                    className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
+                    aria-label="Made from"
+                  >
+                    {TEMPLATES.filter((x) => x.group !== 'posts').map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500">Use the same settings as your video, then pick the moment under the preview.</p>
+                </div>
+              )}
             </div>
             {isPost && (
               <div className="space-y-3">
@@ -1091,7 +1157,7 @@ export default function Studio() {
             </label>
             )}
 
-            {video?.script && (
+            {video?.script && !thumbMode && (
               <div>
                 <span className={label}>Voiceover script</span>
                 <p className="mb-1.5 text-[11px] leading-snug text-slate-500">Edit any line: the captions follow. Clear a line to drop its caption.</p>
@@ -1177,29 +1243,18 @@ export default function Studio() {
                 {!fontReady ? 'Loading font...' : imageryReady ? 'Save image' : 'Loading map imagery...'}
               </button>
             )}
-            {video?.draw && !video.still && (
+            {video?.draw && !video.still && !thumbMode && (
               <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
                 {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
             )}
-            {video?.draw && !video.still && !thumb && (
-              <button
-                type="button"
-                onClick={() => setThumb({ headline: video.title || '', stat: '' })}
-                disabled={recording != null || !imageryReady}
-                className="w-full rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-800 disabled:opacity-60"
-              >
-                Thumbnail
-              </button>
-            )}
-            {thumb && video?.draw && !video.still && (
+            {thumbMode && thumb && video?.draw && !video.still && (
               <div className="space-y-2 rounded-lg border border-slate-700/80 p-3">
                 <span className={label}>YouTube thumbnail</span>
-                <p className="text-[11px] leading-snug text-slate-500">Made from the moment the preview is on: move the slider to pick the shot. Short headlines (3 to 5 words) read best.</p>
-                {thumbUrl && <img src={thumbUrl} alt="Thumbnail preview" className="w-full rounded-md border border-slate-700" />}
+                <p className="text-[11px] leading-snug text-slate-500">1280 x 720. Short headlines (3 to 5 words) read best.</p>
                 <input
                   value={thumb.headline}
-                  onChange={(e) => setThumb((t) => ({ ...t, headline: e.target.value }))}
+                  onChange={(e) => setThumb((t) => ({ ...t, headline: e.target.value, edited: true }))}
                   maxLength={60}
                   placeholder="Headline"
                   className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
@@ -1216,9 +1271,6 @@ export default function Studio() {
                 <div className="flex gap-2">
                   <button type="button" onClick={saveThumb} className="flex-1 rounded-lg ws-spectrum px-3 py-2 text-sm font-semibold text-slate-950">
                     Save thumbnail
-                  </button>
-                  <button type="button" onClick={() => setThumb(null)} className={chip(false)}>
-                    Close
                   </button>
                 </div>
               </div>
