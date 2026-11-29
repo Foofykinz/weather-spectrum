@@ -87,7 +87,7 @@ Each milestone is built, tested in headless Chrome against every template, previ
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Editor shell: Video and Graphics studios with categories, three-panel layout, collapsible properties, a timeline with script and caption tracks (click to jump), and caption files (.srt, .vtt) | Done, tested |
-| 2 | Project state: split Studio into modules, one project reducer, undo/redo, autosaved projects in IndexedDB, "My projects" | Planned |
+| 2 | Project state: split Studio into modules, one project reducer, undo/redo, autosaved projects in IndexedDB, "My projects" | Done, tested |
 | 3 | Brand kits: several kits, primary and secondary logo, colors, fonts, handles, watermark, caption style, applied everywhere | Planned |
 | 4 | Captions editor: edit text and start/end times, per-caption on/off, styles (box, outline, shadow), position | Planned |
 | 5 | Audio: music and voiceover upload, microphone recording, volume, fades, mixed into the MP4; caption timing suggestions from narration length | Planned |

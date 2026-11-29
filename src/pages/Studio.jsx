@@ -30,6 +30,12 @@ import { recordAnimation, renderMp4 } from '../studio/record';
 import { useBrand, postTheme } from '../brand/brand';
 import BrandPanel from '../components/BrandPanel';
 import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
+import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
+import { remembered, remember } from '../studio/remember';
+import Section from '../components/studio/Section';
+import Timeline from '../components/studio/Timeline';
+import ProjectsPanel from '../components/studio/ProjectsPanel';
+import { putProject, newProjectId, previewOf } from '../studio/projects';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
 // voiceover script. Not linked anywhere and kept out of search engines
@@ -40,68 +46,14 @@ import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 // Busiest tornado warning day, Where tornadoes happen in a month, Season month
 // by month, This year vs last year.
 
-const TEMPLATES = [
-  { id: 'live', label: 'Warnings right now', blurb: 'Every active NWS warning on one map', uses: 'live', group: 'live' },
-  { id: 'liveOne', label: 'One warning', blurb: 'One NWS warning up close, with its details', uses: 'live', group: 'live' },
-  { id: 'outlook', label: 'Severe risk outlook', blurb: "SPC's severe risk, today to day 3", uses: 'outlook', group: 'live' },
-  { id: 'reports', label: 'Storm reports', blurb: 'SPC storm reports, today or yesterday', uses: 'reports', group: 'live' },
-  { id: 'onthisday', label: 'This day in weather history', blurb: 'A notable tornado, storm or hurricane on this date', uses: 'history', group: 'content' },
-  { id: 'tracksReel', label: 'Tornado tracks', blurb: 'Surveyed paths drawing on, strongest up close', uses: 'tracks', group: 'content' },
-  { id: 'top3', label: 'Top 3 tornado-warned states', blurb: 'Most tornado warnings in a year or month', uses: 'period', group: 'content' },
-  { id: 'busiest', label: 'Busiest tornado warning day', blurb: 'The day with the most tornado warnings', uses: 'period', group: 'content' },
-  { id: 'month', label: 'Where they happen in a month', blurb: 'Tornado, hail or wind climatology for a month', uses: 'climo-month', group: 'content' },
-  { id: 'sweep', label: 'Season month by month', blurb: 'A hazard through the year, month by month', uses: 'climo', group: 'content' },
-  { id: 'yoy', label: 'This year vs last year', blurb: 'Tornado warnings, this year against last', uses: 'yoy', group: 'content' },
-  { id: 'bAlerts', label: 'Warnings & advisories', blurb: 'NWS alerts in NWS colors', uses: 'post', group: 'posts', briefing: true },
-  { id: 'bThreat', label: 'Severe threat', blurb: 'SPC tornado, wind or hail chances', uses: 'post', group: 'posts', briefing: true },
-  { id: 'bSat', label: 'Satellite', blurb: 'Latest GOES GeoColor image', uses: 'post', group: 'posts', briefing: true },
-  { id: 'bTracks', label: 'Tornado tracks', blurb: 'Tornado paths for a storm day', uses: 'post', group: 'posts', briefing: true },
-  { id: 'pSevere', label: 'Severe risk', blurb: 'SPC risk levels, today to day 8', uses: 'post', group: 'posts' },
-  { id: 'pRain', label: 'Rain totals', blurb: 'WPC rainfall forecast', uses: 'post', group: 'posts' },
-  { id: 'pFlood', label: 'Flooding rain risk', blurb: 'WPC excessive rainfall outlook', uses: 'post', group: 'posts' },
-  { id: 'pSnow', label: 'Snow and ice chances', blurb: 'WPC winter weather probabilities', uses: 'post', group: 'posts' },
-  { id: 'pTemps', label: 'Highs and lows', blurb: 'NWS forecast highs and lows', uses: 'post', group: 'posts' },
-];
-// The YouTube thumbnail is a graphic made from one of the videos.
-const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '1280 x 720, from any video' };
-const CATEGORIES = {
-  video: [
-    { id: 'history', label: 'History and engagement', ids: ['onthisday', 'tracksReel', 'top3', 'busiest', 'month', 'sweep', 'yoy'] },
-    { id: 'now', label: 'Current and breaking', ids: ['live', 'liveOne', 'reports'] },
-    { id: 'forecast', label: 'Forecasts and briefings', ids: ['outlook'] },
-  ],
-  graphics: [
-    { id: 'now', label: 'Current and breaking', ids: ['bAlerts', 'bSat'] },
-    { id: 'forecast', label: 'Forecasts and outlooks', ids: ['bThreat', 'pSevere', 'pRain', 'pFlood', 'pSnow', 'pTemps'] },
-    { id: 'history', label: 'History and engagement', ids: ['bTracks'] },
-    { id: 'youtube', label: 'YouTube', ids: ['thumb'] },
-  ],
-};
 const NO_ITEMS = [];
-// Days each forecast post offers.
-const POST_DAYS = { pSevere: 8, pFlood: 5, pSnow: 3 };
-const SIZES = [
-  { label: 'Small', title: 0.85, text: 0.9 },
-  { label: 'Medium', title: 1, text: 1 },
-  { label: 'Large', title: 1.15, text: 1.1 },
-];
-
-// Remembered in this browser: design settings only, never wording.
-const remembered = (key, fallback) => {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) || 'null');
-    return v ?? fallback;
-  } catch {
-    return fallback;
-  }
+// A briefing's callouts as built from the data: saved or carried-over callout
+// edits go back only onto the same data.
+const withCalloutBase = (v) => {
+  if (v?.callouts) v.calloutBase = JSON.stringify(v.callouts.map((c) => [c.text, c.at]));
+  return v;
 };
-const remember = (key, v) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    // not remembered
-  }
-};
+const freshHistory = () => ({ past: [], future: [], last: null, base: null, timer: 0, lastUserAt: 0 });
 // "Warnings right now" leaves out river flood and marine warnings, which can
 // run for days and would crowd out the storms.
 const LIVE_SKIP = new Set(['Flood Warning', 'Special Marine Warning']);
@@ -134,6 +86,7 @@ export default function Studio() {
   });
   const setTemplate = (t) => {
     setTemplateState(t);
+    setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     remember('ws.studio.template', t);
     remember(`ws.studio.last.${TEMPLATES.find((x) => x.id === t).group === 'posts' ? 'posts' : 'video'}`, t);
   };
@@ -211,6 +164,11 @@ export default function Studio() {
   const briefRef = useRef(brief);
   briefRef.current = brief;
   const [, setCalloutTick] = useState(0); // re-render the callout list after edits
+  const [rebuild, setRebuild] = useState(0); // New project: callouts back to the data's own
+  // Undo history (see "Projects and undo" below), and wording waiting for its
+  // data to load (a saved project or an undo): { edits, callouts, fresh }.
+  const hist = useRef(freshHistory());
+  const pending = useRef({ edits: null, callouts: null, fresh: false });
   const drag = useRef(null);
   const [captions, setCaptionsState] = useState(() => remembered('ws.studio.captions', true));
   const setCaptions = (v) => {
@@ -325,7 +283,7 @@ export default function Studio() {
   );
   // Stable when there's no list: a new [] each render would rebuild the video every render (and run the browser out of memory).
   const histList = data.histItems || NO_ITEMS;
-  const video = useMemo(() => {
+  const video = useMemo(() => withCalloutBase((() => {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
@@ -363,12 +321,24 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  }, [data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Your own wording for script lines (index -> text), for this video only; never saved.
+  })()), [rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Kept while the script's own words stay the same (a new title doesn't clear them); a different script starts fresh.
   const scriptKey = video?.script ? video.script.map((s) => s.text).join('|') : '';
-  useEffect(() => setEdits({}), [scriptKey]);
+  useEffect(() => {
+    const p = pending.current.edits;
+    if (p && scriptKey) {
+      pending.current.edits = null;
+      if (p.key === scriptKey) {
+        hist.current.lastUserAt = 0; // part of the restore, not a new change
+        setEdits(p.list);
+        return;
+      }
+      if (p.notify && Object.keys(p.list).length) setMessage('The data has changed since this project was saved, so your script edits were set aside.');
+    }
+    setEdits({});
+  }, [scriptKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const edited = useMemo(() => (video?.script ? video.script.map((s, i) => (edits[i] != null ? { ...s, text: edits[i] } : s)) : null), [video, edits]);
   // Timing fitted to the script (paced.js): parts hold until their line has been read.
   const timed = useMemo(() => (video?.draw && !video.still && edited ? paced(video, edited) : null), [video, edited]);
@@ -406,7 +376,6 @@ export default function Studio() {
       alive = false;
     };
   }, [template, trackDay]);
-  useEffect(() => setBrief((b) => ({ ...b, title: '', subtitle: '' })), [template]);
   useEffect(() => {
     if (video?.briefing) drawAt(0);
   }, [brief]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -436,6 +405,7 @@ export default function Studio() {
     drawAt(0);
   };
   const onPointerUp = () => {
+    if (drag.current) setCalloutTick((n) => n + 1); // a moved callout counts as a change
     drag.current = null;
   };
   const editCallout = (i, patch) => {
@@ -451,6 +421,28 @@ export default function Studio() {
     setCalloutTick((n) => n + 1);
     drawAt(0);
   };
+
+  const prevVideo = useRef(null);
+  useEffect(() => {
+    const prev = prevVideo.current;
+    prevVideo.current = video;
+    const fresh = pending.current.fresh && video;
+    if (fresh) pending.current.fresh = false;
+    if (!video?.callouts) return;
+    const p = pending.current.callouts;
+    let list = null;
+    if (fresh) list = null;
+    else if (p) {
+      pending.current.callouts = null;
+      if (p.base === video.calloutBase) list = p.list;
+      else if (p.notify) setMessage('The data has changed since this project was saved, so your callouts were set back to the data.');
+    } else if (prev?.callouts && prev !== video && prev.calloutBase === video.calloutBase) list = prev.callouts;
+    if (list) {
+      if (p) hist.current.lastUserAt = 0; // a restore; carrying edits over is part of your change
+      video.callouts.splice(0, video.callouts.length, ...list.map((c) => ({ ...c, box: c.box && { ...c.box } })));
+      setCalloutTick((n) => n + 1);
+    }
+  }, [video]);
 
   const drawAt = (t) => {
     const c = canvas.current;
@@ -639,7 +631,205 @@ export default function Studio() {
     }
   };
 
-  const chip = (on) => `rounded-md border px-2.5 py-1.5 text-xs font-semibold ${on ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : 'border-slate-700/80 text-slate-300 hover:bg-slate-800'}`;
+  // ---------- Projects and undo. The editor as one snapshot: data choices,
+  // your wording and design, kept apart. Playback, time and panels aren't in it.
+  const snapshot = {
+    v: 1,
+    template,
+    thumbMode,
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest },
+    words: {
+      hook,
+      edits: { key: scriptKey, list: edits },
+      title: brief.title,
+      subtitle: brief.subtitle,
+      thumb,
+      callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
+    },
+    design: { style, backdrop, headerStyle: brief.headerStyle, captions },
+  };
+  const snapJson = JSON.stringify(snapshot);
+  const applySnapshot = (st, notify = false) => {
+    setTemplateState(st.template);
+    remember('ws.studio.template', st.template);
+    setThumbMode(!!st.thumbMode);
+    const d = st.data || {};
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest };
+    Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
+    const w = st.words || {};
+    setHook(w.hook || '');
+    setBrief((b) => ({ ...b, title: w.title || '', subtitle: w.subtitle || '', headerStyle: st.design?.headerStyle || b.headerStyle }));
+    setThumb(w.thumb || null);
+    // Script edits and callouts belong to the data they were written for:
+    // back now if it's the same, or once it has loaded (and only if it matches).
+    const e = w.edits || { key: '', list: {} };
+    if (e.key && e.key === scriptKey) {
+      pending.current.edits = null;
+      setEdits(e.list);
+    } else pending.current.edits = e.key ? { ...e, notify } : null;
+    pending.current.fresh = false;
+    if (w.callouts && video?.callouts && w.callouts.base === video.calloutBase) {
+      pending.current.callouts = null;
+      video.callouts.splice(0, video.callouts.length, ...w.callouts.list.map((c) => ({ ...c, box: c.box && { ...c.box } })));
+      setCalloutTick((n) => n + 1);
+    } else pending.current.callouts = w.callouts ? { ...w.callouts, notify } : null;
+    const ds = st.design || {};
+    if (ds.style) {
+      setStyleState({ ...DEFAULT_STYLE, ...ds.style });
+      remember('ws.studio.style', { ...DEFAULT_STYLE, ...ds.style });
+    }
+    if (ds.backdrop && BACKDROPS[ds.backdrop]) setBackdrop(ds.backdrop);
+    if (typeof ds.captions === 'boolean') setCaptions(ds.captions);
+    hist.current.lastUserAt = 0; // what follows is the restore, not a new change
+  };
+
+  // Undo history: a change made within 1.5 s of a click or key press is
+  // yours; changes that follow on their own (data loading) aren't steps.
+  // Typing is grouped: one step per pause.
+  const [, setHistTick] = useState(0);
+  const markUser = () => {
+    hist.current.lastUserAt = performance.now();
+  };
+  const commit = () => {
+    const h = hist.current;
+    clearTimeout(h.timer);
+    h.timer = 0;
+    if (h.base != null && h.base !== h.last) {
+      h.past.push(h.base);
+      if (h.past.length > 100) h.past.shift();
+      h.future = [];
+      setHistTick((n) => n + 1);
+    }
+    h.base = null;
+  };
+  useEffect(() => {
+    const h = hist.current;
+    if (h.last !== null && snapJson !== h.last && performance.now() - h.lastUserAt < 1500) {
+      if (h.base == null) h.base = h.last;
+      clearTimeout(h.timer);
+      h.timer = setTimeout(commit, 600);
+      setHistTick((n) => n + 1);
+    }
+    h.last = snapJson;
+  }, [snapJson]); // eslint-disable-line react-hooks/exhaustive-deps
+  const step = (from, to) => {
+    commit();
+    const h = hist.current;
+    if (!h[from].length) return;
+    const st = h[from].pop();
+    h[to].push(h.last);
+    h.last = st;
+    applySnapshot(JSON.parse(st));
+    setHistTick((n) => n + 1);
+  };
+  const undo = () => step('past', 'future');
+  const redo = () => step('future', 'past');
+  const canUndo = hist.current.past.length > 0 || hist.current.base != null;
+  const canRedo = hist.current.future.length > 0;
+  const keys = useRef(null);
+  keys.current = { undo, redo };
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return; // the field's own undo
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        keys.current.undo();
+      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+        e.preventDefault();
+        keys.current.redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Saved projects (this browser). Untitled work isn't saved; once saved, every change is.
+  const [project, setProject] = useState(null); // { id, name, created }
+  const [showProjects, setShowProjects] = useState(false);
+  const [saveState, setSaveState] = useState(null); // 'saving' | 'saved' | an error
+  const labelNow = thumbMode ? THUMB_ITEM.label : TEMPLATES.find((x) => x.id === template).label;
+  const writeProject = (meta) =>
+    putProject({
+      ...meta,
+      updated: Date.now(),
+      template,
+      label: labelNow,
+      state: JSON.parse(snapJson),
+      preview: projectPreview(),
+    });
+  // The project's picture: the thumbnail, the graphic, or a video frame from
+  // well into the video (the start is mostly titles and counts at zero).
+  const projectPreview = () => {
+    if (thumbMode) return previewOf(thumbCanvas.current);
+    if (!video?.draw || video.still) return previewOf(canvas.current);
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = 1920;
+    setFrame('video');
+    setStyle(style, fontDef, null, T.accentSolid);
+    drawVideo(c.getContext('2d'), duration * 0.6);
+    drawAt(time); // the preview back as it was
+    return previewOf(c);
+  };
+  const saveAsProject = async () => {
+    const meta = { id: newProjectId(), name: `${labelNow}, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`, created: Date.now() };
+    setSaveState('saving');
+    try {
+      await writeProject(meta);
+      setProject(meta);
+      setSaveState('saved');
+    } catch (err) {
+      setSaveState(err.message);
+    }
+  };
+  const restoring = data.status === 'loading' || !!pending.current.edits || !!pending.current.callouts || (video?.draw && !imageryReady);
+  useEffect(() => {
+    if (!project || restoring) return undefined;
+    setSaveState('saving');
+    const id = setTimeout(
+      () =>
+        writeProject(project)
+          .then(() => setSaveState('saved'))
+          .catch((err) => setSaveState(err.message)),
+      1200
+    );
+    return () => clearTimeout(id);
+  }, [snapJson, project, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
+  const resetHistory = () => {
+    clearTimeout(hist.current.timer);
+    hist.current = freshHistory();
+    setHistTick((n) => n + 1);
+  };
+  const openProject = (p) => {
+    stop();
+    setShowProjects(false);
+    setMessage(null);
+    resetHistory();
+    applySnapshot(p.state, true);
+    setProject({ id: p.id, name: p.name, created: p.created });
+    setSaveState('saved');
+    setTime(0);
+  };
+  const duplicateProject = (p) => putProject({ ...p, id: newProjectId(), name: `${p.name} (copy)`, created: Date.now(), updated: Date.now() });
+  const newProject = () => {
+    stop();
+    setShowProjects(false);
+    setProject(null);
+    setSaveState(null);
+    setMessage(null);
+    setHook('');
+    setEdits({});
+    setBrief((b) => ({ ...b, title: '', subtitle: '' }));
+    setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
+    pending.current = { edits: null, callouts: null, fresh: true };
+    setRebuild((n) => n + 1);
+    resetHistory();
+  };
+
+  const chip = (on) => `rounded-md border px-2.5 py-1.5 text-xs font-semibold disabled:cursor-default disabled:opacity-40 ${on ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : 'border-slate-700/80 text-slate-300 hover:bg-slate-800'}`;
   const label = 'block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1.5';
   const years = [];
   for (let y = now.getFullYear(); y >= FIRST_YEAR; y--) years.push(y);
@@ -1241,9 +1431,16 @@ export default function Studio() {
   );
 
   return (
-    <div className="bg-slate-950 text-slate-200">
-      {/* Top bar: which studio. */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-4 py-2.5">
+    <div
+      className="bg-slate-950 text-slate-200"
+      onPointerDownCapture={markUser}
+      onPointerUpCapture={markUser}
+      onKeyDownCapture={markUser}
+      onInputCapture={markUser}
+      onChangeCapture={markUser}
+    >
+      {/* Top bar: studio, project, undo. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-4 py-2.5">
         <h1 className="text-lg font-bold text-white">Studio</h1>
         <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1" role="tablist" aria-label="Studio">
           {[
@@ -1262,7 +1459,38 @@ export default function Studio() {
             </button>
           ))}
         </div>
-        <p className="ml-auto hidden text-xs text-slate-500 md:block">Made from official NOAA and NWS data, in your browser.</p>
+        <div className="flex min-w-0 items-center gap-2">
+          {project ? (
+            <input
+              value={project.name}
+              onChange={(e) => setProject((pr) => ({ ...pr, name: e.target.value }))}
+              maxLength={80}
+              className="w-40 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-white hover:border-slate-700 focus:border-slate-600 focus:bg-slate-900 focus:outline-none sm:w-60"
+              aria-label="Project name"
+            />
+          ) : (
+            <span className="px-2 text-sm text-slate-400">Untitled</span>
+          )}
+          <span className={`text-xs ${saveState && saveState !== 'saving' && saveState !== 'saved' ? 'text-red-300' : 'text-slate-500'}`}>
+            {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : saveState || 'Not saved'}
+          </span>
+        </div>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" className={chip(false)} onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+            Undo
+          </button>
+          <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
+            Redo
+          </button>
+          <button type="button" className={chip(false)} onClick={() => setShowProjects(true)}>
+            Projects
+          </button>
+          {!project && (
+            <button type="button" className={chip(true)} onClick={saveAsProject}>
+              Save project
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid lg:h-[calc(100dvh-8rem)] lg:min-h-[640px] lg:grid-cols-[15.5rem_minmax(0,1fr)_23rem]">
@@ -1419,91 +1647,7 @@ export default function Studio() {
           <div className="border-t border-slate-800 bg-slate-950 px-4 py-3">{exportBlock}</div>
         </aside>
       </div>
-    </div>
-  );
-}
-
-// A collapsible group in the properties panel (open or closed is remembered).
-function Section({ id, title, aside, open: openDefault = true, children }) {
-  const [open, setOpen] = useState(() => remembered(`ws.studio.sec.${id}`, openDefault));
-  return (
-    <section className="border-b border-slate-800/80">
-      <button
-        type="button"
-        onClick={() =>
-          setOpen((o) => {
-            remember(`ws.studio.sec.${id}`, !o);
-            return !o;
-          })
-        }
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-slate-100 hover:bg-slate-900/60"
-      >
-        <span className="flex-1">{title}</span>
-        {aside && <span className="text-xs font-normal text-slate-500">{aside}</span>}
-        <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && <div className="space-y-3 px-4 pb-4">{children}</div>}
-    </section>
-  );
-}
-
-// The timeline: one block per script line (click to go there) and, with
-// captions on, one tick per caption. Drag anywhere on it to scrub.
-function Timeline({ script, cues, duration, time, onSeek, current }) {
-  const ref = useRef(null);
-  const dragging = useRef(false);
-  if (!duration) return null;
-  const pct = (s) => `${Math.max(0, Math.min(100, (s / duration) * 100))}%`;
-  const seekAt = (e) => {
-    const r = ref.current.getBoundingClientRect();
-    onSeek(Math.max(0, Math.min(duration, ((e.clientX - r.left) / r.width) * duration)));
-  };
-  const end = () => {
-    dragging.current = false;
-  };
-  return (
-    <div className="flex gap-2">
-      <div className="w-14 shrink-0 space-y-1 pt-0.5 text-[11px] text-slate-500">
-        <div className="flex h-9 items-center">Script</div>
-        {cues && <div className="flex h-3 items-center">Captions</div>}
-      </div>
-      <div
-        ref={ref}
-        className="relative flex-1 cursor-pointer touch-none select-none space-y-1"
-        onPointerDown={(e) => {
-          dragging.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          seekAt(e);
-        }}
-        onPointerMove={(e) => dragging.current && seekAt(e)}
-        onPointerUp={end}
-        onPointerCancel={end}
-        aria-hidden="true"
-      >
-        <div className="relative h-9 overflow-hidden rounded bg-slate-900">
-          {script?.map((s) => (
-            <div
-              key={s.at[0]}
-              className={`absolute inset-y-1 overflow-hidden rounded-sm border px-1.5 text-[11px] leading-7 ${
-                current === s ? 'border-sky-300/70 bg-sky-400/35 text-white' : s.text.trim() ? 'border-sky-400/25 bg-sky-400/15 text-slate-300' : 'border-slate-700 bg-transparent text-slate-600'
-              }`}
-              style={{ left: pct(s.at[0]), width: `calc(${pct(s.at[1] - s.at[0])} - 2px)` }}
-              title={s.text}
-            >
-              <span className="block truncate">{s.text.trim() || 'No line'}</span>
-            </div>
-          ))}
-        </div>
-        {cues && (
-          <div className="relative h-3 overflow-hidden rounded bg-slate-900">
-            {cues.map((c, i) => (
-              <div key={i} className={`absolute inset-y-0.5 rounded-sm ${time >= c.from && time < c.to ? 'bg-amber-300/80' : 'bg-slate-500/50'}`} style={{ left: pct(c.from), width: `calc(${pct(c.to - c.from)} - 1px)` }} title={c.text} />
-            ))}
-          </div>
-        )}
-        <div className="pointer-events-none absolute -bottom-0.5 -top-0.5 w-0.5 bg-amber-300" style={{ left: pct(time) }} />
-      </div>
+      {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}
     </div>
   );
 }
