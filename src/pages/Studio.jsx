@@ -27,8 +27,8 @@ import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
 import SUMMARY from '../seo/climatology-summary.json';
 import { recordAnimation, renderMp4 } from '../studio/record';
-import { useBrand, postTheme } from '../brand/brand';
-import BrandPanel from '../components/BrandPanel';
+import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
+import BrandKitEditor from '../components/studio/BrandKitEditor';
 import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
 import { remembered, remember } from '../studio/remember';
@@ -102,12 +102,44 @@ export default function Studio() {
       remember('ws.studio.style', next);
       return next;
     });
-  const fontDef = FONTS.find((f) => f.id === style.font) || FONTS[0];
+  // Brand kits (this browser). The active one brands everything; none = the Weather Spectrum look.
+  const [kits, setKits] = useState([]);
+  const [kitId, setKitIdState] = useState(() => remembered('ws.studio.kit', null));
+  const setKitId = (id) => {
+    setKitIdState(id);
+    remember('ws.studio.kit', id);
+  };
+  const [kitEditor, setKitEditor] = useState(null); // { kit, isNew }
+  const [kitError, setKitError] = useState(null);
+  const kit = kits.find((k) => k.id === kitId) || null;
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      let list = await listKits();
+      if (!list.length && !remembered('ws.studio.kitsMigrated', false)) {
+        // First time: the branding saved for the site's post makers becomes the first kit.
+        remember('ws.studio.kitsMigrated', true);
+        const m = await migrateOldBrand();
+        if (m) {
+          list = [m.kit];
+          if (m.enabled && alive) setKitId(m.kit.id);
+        }
+      }
+      if (alive) setKits(list);
+    })().catch((err) => alive && setKitError(err.message));
+    return () => {
+      alive = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const fontDef = useMemo(() => {
+    const own = kits.find((k) => k.font && kitFontId(k) === style.font);
+    return FONTS.find((f) => f.id === style.font) || (own ? kitFontDef(own) : null) || FONTS[0];
+  }, [style.font, kits]);
   const [fontReady, setFontReady] = useState(false);
   useEffect(() => {
     let alive = true;
     setFontReady(false);
-    loadFont(fontDef)
+    (fontDef.kit ? ensureKitFont(fontDef.kit) : loadFont(fontDef))
       .catch(() => false)
       .then(() => alive && setFontReady(true));
     return () => {
@@ -178,8 +210,9 @@ export default function Studio() {
   const [data, setData] = useState({ status: 'idle' });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
-  const brandState = useBrand();
-  const [brand, , { logoImg }] = brandState;
+  const logoImg = useImage(kit?.logo);
+  const markImg = useImage(kit?.mark);
+  const watermarkImg = useImage(kit?.watermark?.on ? (kit.watermark.source === 'upload' ? kit.watermark.image : kit.watermark.source === 'mark' ? kit.mark || kit.logo : kit.logo) : null);
   const canvas = useRef(null);
   const playing = useRef(null);
   const [time, setTime] = useState(0);
@@ -275,7 +308,8 @@ export default function Studio() {
     };
   }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const T = postTheme(brand, logoImg);
+  const T = kitTheme(kit, logoImg);
+  const badgeLogo = kit ? markImg || logoImg : null; // the badge on video maps: the small mark when there is one
   // Active warnings for the picker: most urgent first, newest first within a type.
   const liveList = useMemo(
     () => (data.live ? data.live.slice().sort((a, b) => a.type.rank - b.type.rank || Date.parse(b.sent) - Date.parse(a.sent)) : []),
@@ -287,7 +321,7 @@ export default function Studio() {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
-      const o = { hook: hook.trim() || null, accent: style.accent || T.accentSolid, footer: T.footName, logo: T.logo, backdrop };
+      const o = { hook: hook.trim() || null, accent: style.accent || T.accentSolid, footer: T.footName, logo: isPost ? T.logo : badgeLogo, branded: T.branded, backdrop };
       setFrame(isBriefing ? 'briefing' : isPost ? 'post' : 'video');
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => briefRef.current };
@@ -321,7 +355,7 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  })()), [rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  })()), [rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Kept while the script's own words stay the same (a new title doesn't clear them); a different script starts fresh.
@@ -451,6 +485,7 @@ export default function Studio() {
     setStyle(style, fontDef, captions && !video.still ? video.captionY || CAPTION_Y : null, T.accentSolid);
     const ctx = c.getContext('2d');
     drawVideo(ctx, t);
+    drawWatermark(ctx, watermarkImg, kit?.watermark);
     if (captions && !video.still) drawCaptions(ctx, script, t, video.captionY);
   };
   useEffect(() => {
@@ -468,7 +503,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, script]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, script, watermarkImg, kit?.watermark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -599,6 +634,7 @@ export default function Studio() {
       const drawFrame = (t) => {
         const ctx = canvas.current.getContext('2d');
         drawVideo(ctx, t);
+        drawWatermark(ctx, watermarkImg, kit?.watermark);
         if (captions) drawCaptions(ctx, script, t, video.captionY);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
@@ -631,6 +667,47 @@ export default function Studio() {
     }
   };
 
+  // ---------- Brand kits: picking one applies its look to this piece.
+  const applyKit = (k) => {
+    setKitId(k ? k.id : null);
+    const st = k ? { ...DEFAULT_STYLE, ...k.style } : DEFAULT_STYLE;
+    setStyleState(st);
+    remember('ws.studio.style', st);
+    const d = k?.defaults;
+    if (d) {
+      if (BACKDROPS[d.backdrop] && !BACKDROPS[d.backdrop].hidden) setBackdrop(d.backdrop);
+      setBrief((b) => ({ ...b, headerStyle: d.headerStyle || b.headerStyle }));
+      setCaptions(d.captions !== false);
+    }
+  };
+  const saveKit = async (k, apply = true) => {
+    try {
+      await putKit(k);
+      setKits(await listKits());
+      setKitEditor(null);
+      setKitError(null);
+      if (apply) applyKit(k);
+    } catch (err) {
+      setKitError(err.message);
+    }
+  };
+  const removeKit = async (k) => {
+    try {
+      await deleteKit(k.id);
+      setKits(await listKits());
+      setKitEditor(null);
+      if (kitId === k.id) applyKit(null);
+    } catch (err) {
+      setKitError(err.message);
+    }
+  };
+  // This piece's text style, map, header and captions saved into the active kit.
+  const styleIntoKit = () =>
+    kit &&
+    saveKit({ ...kit, style: { ...style }, defaults: { backdrop: BACKDROPS[backdrop]?.hidden ? kit.defaults.backdrop : backdrop, headerStyle: brief.headerStyle, captions } }, false).then(() =>
+      setMessage(`Saved this look to "${kit.kitName}".`)
+    );
+
   // ---------- Projects and undo. The editor as one snapshot: data choices,
   // your wording and design, kept apart. Playback, time and panels aren't in it.
   const snapshot = {
@@ -646,7 +723,7 @@ export default function Studio() {
       thumb,
       callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
     },
-    design: { style, backdrop, headerStyle: brief.headerStyle, captions },
+    design: { style, backdrop, headerStyle: brief.headerStyle, captions, kitId },
   };
   const snapJson = JSON.stringify(snapshot);
   const applySnapshot = (st, notify = false) => {
@@ -678,8 +755,13 @@ export default function Studio() {
       setStyleState({ ...DEFAULT_STYLE, ...ds.style });
       remember('ws.studio.style', { ...DEFAULT_STYLE, ...ds.style });
     }
-    if (ds.backdrop && BACKDROPS[ds.backdrop]) setBackdrop(ds.backdrop);
+    if (ds.backdrop && BACKDROPS[ds.backdrop] && !BACKDROPS[ds.backdrop].hidden) setBackdrop(ds.backdrop);
     if (typeof ds.captions === 'boolean') setCaptions(ds.captions);
+    if ('kitId' in ds) {
+      const found = ds.kitId && kits.some((k) => k.id === ds.kitId);
+      setKitId(found ? ds.kitId : null);
+      if (ds.kitId && !found && notify) setMessage('The brand kit this project used was deleted, so it shows the Weather Spectrum look.');
+    }
     hist.current.lastUserAt = 0; // what follows is the restore, not a new change
   };
 
@@ -1331,7 +1413,7 @@ export default function Studio() {
   const styleControls = (
     <div className="space-y-2.5">
       <div className="flex flex-wrap gap-1.5">
-        {FONTS.map((f) => (
+        {[...FONTS, ...(kit?.font ? [kitFontDef(kit)] : [])].map((f) => (
           <button key={f.id} type="button" className={chip(style.font === f.id)} onClick={() => setTextStyle({ font: f.id })}>
             {f.label}
           </button>
@@ -1629,7 +1711,7 @@ export default function Studio() {
             {uses !== 'yoy' && (
               <Section id="map" title="Map" aside={BACKDROPS[backdrop]?.label}>
                 <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(BACKDROPS).map(([id, b]) => (
+                  {Object.entries(BACKDROPS).filter(([, b]) => !b.hidden).map(([id, b]) => (
                     <button key={id} type="button" className={chip(backdrop === id)} onClick={() => setBackdrop(id)}>
                       {b.label}
                     </button>
@@ -1640,13 +1722,63 @@ export default function Studio() {
             <Section id="style" title="Text style" open={false}>
               {styleControls}
             </Section>
-            <Section id="brand" title="Branding" open={false} aside={brand.enabled ? 'On' : 'Off'}>
-              <BrandPanel brandState={brandState} />
+            <Section id="brand" title="Brand kit" aside={kit ? kit.kitName : 'Weather Spectrum'}>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className={chip(!kit)} onClick={() => applyKit(null)} title="The Weather Spectrum look">
+                  Weather Spectrum
+                </button>
+                {kits.map((k) => (
+                  <button key={k.id} type="button" className={chip(kit?.id === k.id)} onClick={() => applyKit(k)}>
+                    {k.kitName || 'Untitled kit'}
+                  </button>
+                ))}
+              </div>
+              {kit && (
+                <div className="flex items-center gap-3 rounded-lg border border-slate-800 p-2.5">
+                  <div className="flex h-10 w-16 shrink-0 items-center justify-center rounded bg-slate-800 p-1">
+                    {kit.mark || kit.logo ? <img src={kit.mark || kit.logo} alt="" className="max-h-full max-w-full object-contain" /> : <span className="h-4 w-4 rounded-full" style={{ background: kit.colors.accent }} />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-white">{[kit.brandName, kit.handle].filter(Boolean).join(' · ') || 'No name on content'}</p>
+                    <p className="truncate text-[11px] text-slate-500">
+                      {fontDef.label}
+                      {kit.watermark?.on ? ', watermark on' : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {kit && (
+                  <button type="button" className={chip(false)} onClick={() => setKitEditor({ kit, isNew: false })}>
+                    Edit kit
+                  </button>
+                )}
+                {kit && (
+                  <button type="button" className={chip(false)} onClick={styleIntoKit} title="Saves this piece's text style, map, header and captions setting into the kit">
+                    Save this look to kit
+                  </button>
+                )}
+                <button type="button" className={chip(false)} onClick={() => setKitEditor({ kit: newKit({ kitName: kits.length ? `Brand ${kits.length + 1}` : 'My brand', style: { ...style } }), isNew: true })}>
+                  New kit
+                </button>
+              </div>
+              {kitError && <p className="text-xs text-amber-300">{kitError}</p>}
+              <p className="text-[11px] leading-snug text-slate-500">Picking a kit applies its logo, name, colors, font and defaults. Kits are saved in this browser. Branding never changes the data or the source credit.</p>
             </Section>
           </div>
           <div className="border-t border-slate-800 bg-slate-950 px-4 py-3">{exportBlock}</div>
         </aside>
       </div>
+      {kitEditor && (
+        <BrandKitEditor
+          kit={kitEditor.kit}
+          isNew={kitEditor.isNew}
+          onSave={(k) => saveKit(k)}
+          onDelete={removeKit}
+          onDuplicate={(k) => saveKit({ ...k, id: newKit().id, created: Date.now(), kitName: `${k.kitName} (copy)` })}
+          onClose={() => setKitEditor(null)}
+        />
+      )}
       {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}
     </div>
   );

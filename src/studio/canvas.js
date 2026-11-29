@@ -181,7 +181,7 @@ export const BACKDROPS = {
 export const DEFAULT_BACKDROP = 'terrain';
 // Adds a backdrop made at run time (a satellite picture for one time); returns its key.
 export function registerBackdrop(key, def) {
-  BACKDROPS[key] = { dim: 0.2, tint: 0, ...def };
+  BACKDROPS[key] = { dim: 0.2, tint: 0, ...def, hidden: true }; // one picture for one post: not a map choice
   return key;
 }
 let countyLines = null; // world-coordinate lines, once loaded
@@ -811,8 +811,10 @@ export function drawFooter(ctx, opts, credit) {
   if (FOOT_IN_MAP && !opts.noMap) {
     // The brand: logo and name in a badge at the map's top left.
     ctx.save();
-    const logo = opts.logo || siteLogo;
+    // Your own branding shows only what you gave it (no Weather Spectrum logo in its place).
+    const logo = opts.logo || (opts.branded ? null : siteLogo);
     const name = opts.footer ?? 'theweatherspectrum.com';
+    const badge = !!(logo || name);
     const lh = name ? 56 : 76;
     const lw = logo ? (logo.naturalWidth / logo.naturalHeight) * lh : 0;
     ctx.font = `800 ${Math.round(30 * S.textScale)}px ${S.body}`;
@@ -821,6 +823,7 @@ export function drawFooter(ctx, opts, credit) {
     const bh = lh + 22;
     const bx = MAP.x + 18;
     const by = MAP.y + 18;
+    if (badge) {
     ctx.shadowColor = 'rgba(0,0,0,0.45)';
     ctx.shadowBlur = 14;
     ctx.fillStyle = 'rgba(8,12,22,0.8)';
@@ -839,6 +842,7 @@ export function drawFooter(ctx, opts, credit) {
       ctx.textBaseline = 'middle';
       ctx.fillText(name, bx + 22 + (logo ? lw + 16 : 0), by + bh / 2 + 1);
       ctx.textBaseline = 'alphabetic';
+    }
     }
     ctx.font = `500 21px ${S.body}`;
     const lines = [];
@@ -864,7 +868,7 @@ export function drawFooter(ctx, opts, credit) {
     const lh = 70;
     const lw = (opts.logo.naturalWidth / opts.logo.naturalHeight) * lh;
     ctx.drawImage(opts.logo, W / 2 - lw / 2, FOOT_Y - 55, lw, lh);
-  } else {
+  } else if (opts.footer || !opts.branded) {
     ctx.fillStyle = S.sub;
     ctx.font = font(700, 36);
     ctx.fillText(opts.footer || 'theweatherspectrum.com', W / 2, FOOT_Y);
