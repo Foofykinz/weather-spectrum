@@ -5,7 +5,8 @@ import React, { useRef } from 'react';
 // to move it, or its edge to change its length (onCueTime(cue, from, to)).
 // audio: [{ key, label, from, to, peaks, name, movable }] rows under the
 // captions; a movable clip drags along the timeline (onAudioMove(key, from)).
-export default function Timeline({ script, cues, duration, time, onSeek, current, onCueTime, activeCue, audio, onAudioMove }) {
+// scenes: the finished scene list ({ uid, type, start, len, transition, label }), a row on top.
+export default function Timeline({ script, cues, duration, time, onSeek, current, onCueTime, activeCue, audio, onAudioMove, scenes }) {
   const ref = useRef(null);
   const drag = useRef(null); // { mode: 'scrub' } | { mode: 'move' | 'start' | 'end', cue, x0, from0, to0 }
   if (!duration) return null;
@@ -58,6 +59,7 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
   return (
     <div className="flex gap-2">
       <div className="w-14 shrink-0 space-y-1 pt-0.5 text-[11px] text-slate-500">
+        {scenes && <div className="flex h-6 items-center">Scenes</div>}
         <div className="flex h-9 items-center">Script</div>
         {cues && <div className="flex h-6 items-center">Captions</div>}
         {audio?.map((a) => (
@@ -67,10 +69,25 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
         ))}
       </div>
       <div ref={ref} className="relative flex-1 cursor-pointer touch-none select-none space-y-1" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}>
+        {scenes && (
+          <div className="relative h-6 overflow-hidden rounded bg-slate-900">
+            {scenes.map((it, k) => (
+              <div
+                key={it.uid}
+                className={`absolute inset-y-0.5 overflow-hidden rounded-sm border px-1.5 text-[10px] leading-[1.15rem] ${it.type === 'card' ? 'border-amber-300/50 bg-amber-300/20 text-amber-100' : 'border-indigo-300/40 bg-indigo-400/20 text-slate-200'}`}
+                style={{ left: pct(it.start), width: `calc(${pct(it.len)} - 2px)` }}
+                title={it.label}
+              >
+                {k > 0 && it.transition !== 'cut' && <span className="absolute inset-y-0 left-0 w-1 bg-white/40" />}
+                <span className="block truncate">{`${k + 1}. ${it.label}`}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="relative h-9 overflow-hidden rounded bg-slate-900">
           {script?.map((s) => (
             <div
-              key={s.at[0]}
+              key={s.key ?? s.at[0]}
               className={`absolute inset-y-1 overflow-hidden rounded-sm border px-1.5 text-[11px] leading-7 ${
                 current === s ? 'border-sky-300/70 bg-sky-400/35 text-white' : s.text.trim() ? 'border-sky-400/25 bg-sky-400/15 text-slate-300' : 'border-slate-700 bg-transparent text-slate-600'
               }`}

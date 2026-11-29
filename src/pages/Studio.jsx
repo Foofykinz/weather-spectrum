@@ -14,6 +14,7 @@ import { drawCaptions, CAPTION_Y, CAPTION_TOP_Y, CAPTION_PRESETS, DEFAULT_CAPTIO
 import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
+import { baseScenes, defaultItems, compose, minLen, newUid, TRANSITIONS, CARD_KINDS } from '../studio/scenes';
 import { drawThumbnail, TW, TH } from '../studio/thumbnail';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
@@ -80,6 +81,7 @@ const loadStates = () =>
   }));
 
 export default function Studio() {
+  const renderAt = performance.now(); // when this update started (see the undo history)
   const now = useMemo(() => new Date(), []);
   const [template, setTemplateState] = useState(() => {
     const t = remembered('ws.studio.template', 'top3');
@@ -397,6 +399,7 @@ export default function Studio() {
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
   const [capEdits, setCapEdits] = useState({});
   const [capExtra, setCapExtra] = useState([]);
+  const [sceneItems, setSceneItems] = useState(null); // your scene list (scenes.js), or null
   const setCaps = (c) => {
     setCapEdits(c?.edits || {});
     setCapExtra(c?.extra || []);
@@ -411,20 +414,30 @@ export default function Studio() {
         hist.current.lastUserAt = 0; // part of the restore, not a new change
         setEdits(p.list);
         setCaps(p.caps);
+        setSceneItems(p.scenes || null);
         return;
       }
-      if (p.notify && (Object.keys(p.list).length || Object.keys(p.caps?.edits || {}).length || p.caps?.extra?.length))
-        setMessage('The data has changed since this project was saved, so your script and caption edits were set aside.');
+      if (p.notify && (Object.keys(p.list).length || Object.keys(p.caps?.edits || {}).length || p.caps?.extra?.length || p.scenes))
+        setMessage('The data has changed since this project was saved, so your script, caption and scene edits were set aside.');
     }
     setEdits({});
     setCaps(null);
+    setSceneItems(null);
   }, [scriptKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const edited = useMemo(() => (video?.script ? video.script.map((s, i) => (edits[i] != null ? { ...s, text: edits[i] } : s)) : null), [video, edits]);
+  const edited = useMemo(() => (video?.script ? video.script.map((s, i) => ({ ...(edits[i] != null ? { ...s, text: edits[i] } : s), src: i, key: String(i) })) : null), [video, edits]);
   // Timing fitted to the script (paced.js): parts hold until their line has been read.
   const timed = useMemo(() => (video?.draw && !video.still && edited ? paced(video, edited) : null), [video, edited]);
-  const script = timed ? timed.script : edited;
-  const duration = timed ? timed.duration : video?.duration || 0;
-  const drawVideo = (ctx, t) => (timed ? timed.draw(ctx, t) : video.draw(ctx, t));
+  // Scenes (scenes.js): the template's parts in your order, lengths and
+  // transitions, with your cards. null = the template as it comes.
+  const sceneList = useMemo(() => (timed ? baseScenes(timed) : []), [timed]);
+  const cardBrand = useMemo(
+    () => ({ logo: T.logo, siteLogo: !T.branded, name: kit ? kit.brandName : 'Weather Spectrum', handle: kit ? kit.handle : 'theweatherspectrum.com' }),
+    [T.logo, T.branded, kit] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const comp = useMemo(() => (timed ? compose(timed, sceneList, sceneItems || defaultItems(sceneList), cardBrand) : null), [timed, sceneList, sceneItems, cardBrand]);
+  const script = comp ? comp.script : edited;
+  const duration = comp ? comp.duration : video?.duration || 0;
+  const drawVideo = (ctx, t) => (comp ? comp.draw(ctx, t) : video.draw(ctx, t));
   const cues = useMemo(() => (script && video?.draw && !video.still ? buildCues(script, { edits: capEdits, extra: capExtra }, duration) : []), [script, video, capEdits, capExtra, duration]);
   // Where captions sit: a template's own spot, or the bottom (or top) of the map.
   const capY = video?.captionY || (capStyle.pos === 'top' ? CAPTION_TOP_Y : CAPTION_Y);
@@ -580,6 +593,19 @@ export default function Studio() {
     };
     setTime(from);
     playing.current = requestAnimationFrame(tick);
+  };
+  // Plays from..until (one scene), then stops there.
+  const playRange = (from, until) => {
+    play({ from });
+    const id = setInterval(() => {
+      if (!playing.current) return clearInterval(id);
+      if (performance.now() - started > (until - from) * 1000) {
+        clearInterval(id);
+        stop();
+        setTime(Math.max(from, until - 0.05));
+      }
+    }, 50);
+    const started = performance.now();
   };
   useEffect(() => stop, []);
   const seek = (t) => {
@@ -775,7 +801,7 @@ export default function Studio() {
     data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest },
     words: {
       hook,
-      edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra } },
+      edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
       title: brief.title,
       subtitle: brief.subtitle,
       thumb,
@@ -803,9 +829,13 @@ export default function Studio() {
       pending.current.edits = null;
       setEdits(e.list);
       setCaps(e.caps);
+      setSceneItems(e.scenes || null);
     } else {
       pending.current.edits = e.key ? { ...e, notify } : null;
-      if (!e.key) setCaps(null);
+      if (!e.key) {
+        setCaps(null);
+        setSceneItems(null);
+      }
     }
     pending.current.fresh = false;
     if (w.callouts && video?.callouts && w.callouts.base === video.calloutBase) {
@@ -832,10 +862,18 @@ export default function Studio() {
 
   // Undo history: a change made within 1.5 s of a click or key press is
   // yours; changes that follow on their own (data loading) aren't steps.
-  // Typing is grouped: one step per pause.
+  // Each click (or drag) is its own step; typing is grouped, one step per pause.
   const [, setHistTick] = useState(0);
-  const markUser = () => {
-    hist.current.lastUserAt = performance.now();
+  const markUser = (e) => {
+    const h = hist.current;
+    if (e?.type === 'pointerdown') {
+      h.gesture = (h.gesture || 0) + 1;
+      h.input = 'pointer';
+    } else if (e?.type === 'keydown' && h.input !== 'key') {
+      h.gesture = (h.gesture || 0) + 1;
+      h.input = 'key';
+    }
+    h.lastUserAt = performance.now();
   };
   const commit = () => {
     const h = hist.current;
@@ -849,10 +887,17 @@ export default function Studio() {
     }
     h.base = null;
   };
+  // Yours or not is judged from when this update started: rebuilding a
+  // template and drawing the frame can take a while on a slow device.
+  const byUser = renderAt - hist.current.lastUserAt < 1500;
   useEffect(() => {
     const h = hist.current;
-    if (h.last !== null && snapJson !== h.last && performance.now() - h.lastUserAt < 1500) {
-      if (h.base == null) h.base = h.last;
+    if (h.last !== null && snapJson !== h.last && byUser) {
+      if (h.base != null && h.baseGesture !== h.gesture) commit(); // a new click: a new step
+      if (h.base == null) {
+        h.base = h.last;
+        h.baseGesture = h.gesture;
+      }
       clearTimeout(h.timer);
       h.timer = setTimeout(commit, 600);
       setHistTick((n) => n + 1);
@@ -970,6 +1015,7 @@ export default function Studio() {
     setHook('');
     setEdits({});
     setCaps(null);
+    setSceneItems(null);
     setAudio(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
@@ -1353,16 +1399,16 @@ export default function Studio() {
       <span className={label}>Voiceover script</span>
       <p className="mb-1.5 text-[11px] leading-snug text-slate-500">Written from the data. Edit any line: the captions follow. Clear a line to drop its caption.</p>
       <ol className="space-y-1.5 text-sm">
-        {script.map((s, i) => (
-          <li key={s.at[0]} className={`rounded-md px-2 py-1 ${current === s ? 'bg-sky-400/15' : ''}`}>
+        {script.map((s) => (
+          <li key={s.key ?? s.at[0]} className={`rounded-md px-2 py-1 ${current === s ? 'bg-sky-400/15' : ''}`}>
             <div className="mb-0.5 flex items-center justify-between">
               <button type="button" className="text-xs tabular-nums text-slate-500 hover:text-sky-300" onClick={() => seek(s.at[0])} title="Go to this line">
                 {stamp(s.at[0])}
               </button>
-              {edits[i] != null && (
+              {edits[s.src] != null && (
                 <span className="flex items-center gap-2">
                   <span className="text-[11px] text-amber-300/80">Your wording</span>
-                  <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => setEdits(({ [i]: _, ...rest }) => rest)}>
+                  <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => setEdits(({ [s.src]: _, ...rest }) => rest)}>
                     Reset
                   </button>
                 </span>
@@ -1371,9 +1417,9 @@ export default function Studio() {
             <textarea
               value={s.text}
               rows={Math.min(5, Math.max(2, Math.ceil(s.text.length / 42)))}
-              onChange={(e) => setEdits((ed) => ({ ...ed, [i]: e.target.value }))}
+              onChange={(e) => setEdits((ed) => ({ ...ed, [s.src]: e.target.value }))}
               className={`w-full resize-y rounded border bg-slate-900 px-2 py-1 text-sm leading-snug ${current === s ? 'border-sky-400/50 text-sky-100' : 'border-slate-700 text-slate-200'}`}
-              aria-label={`Script line ${i + 1}`}
+              aria-label={`Script line ${s.src + 1}`}
             />
           </li>
         ))}
@@ -1666,8 +1712,8 @@ export default function Studio() {
     const vb = audio?.voice && bufs[audio.voice.mediaId]?.buffer;
     if (!vb || !script) return;
     const lines = [];
-    script.forEach((_, i) => {
-      const cs = cues.filter((c) => c.kind !== 'yours' && c.key.startsWith(`${i}:`));
+    script.forEach((ln) => {
+      const cs = cues.filter((c) => c.kind !== 'yours' && c.key.startsWith(`${ln.key}:`));
       if (cs.length) lines.push(cs);
     });
     const found = speechParts(vb);
@@ -1800,6 +1846,164 @@ export default function Studio() {
       </div>
       {audioMsg && <p className={`text-xs ${audioMsg.ok ? 'text-emerald-300' : 'text-amber-300'}`}>{audioMsg.text || audioMsg}</p>}
       <p className="text-[11px] leading-snug text-slate-500">Use music you have the rights to: platforms can mute videos with copyrighted songs. Your audio stays in this browser.</p>
+    </div>
+  );
+
+  // ---------- Scenes.
+  const editItems = (fn) => setSceneItems(fn((sceneItems || defaultItems(sceneList)).map((x) => ({ ...x }))));
+  const idxOf = (list, uid) => list.findIndex((x) => x.uid === uid);
+  const moveItem = (uid, dir) =>
+    editItems((l) => {
+      const k = idxOf(l, uid);
+      const j = k + dir;
+      if (k < 0 || j < 0 || j >= l.length) return l;
+      [l[k], l[j]] = [l[j], l[k]];
+      return l;
+    });
+  const copyItem = (uid) =>
+    editItems((l) => {
+      const k = idxOf(l, uid);
+      if (k >= 0) l.splice(k + 1, 0, { ...l[k], uid: newUid() });
+      return l;
+    });
+  const removeItem = (uid) => editItems((l) => (l.length > 1 ? l.filter((x) => x.uid !== uid) : l));
+  const setItem = (uid, patch) => editItems((l) => l.map((x) => (x.uid === uid ? { ...x, ...patch } : x)));
+  const addCard = (kind) =>
+    editItems((l) => {
+      const card = { uid: newUid(), type: 'card', kind, title: kind === 'intro' ? video?.title || '' : kind === 'outro' ? cardBrand.name : 'Your title', sub: '', len: kind === 'title' ? 2.5 : 3, transition: 'fade' };
+      if (kind === 'intro') return [card, ...l];
+      if (kind === 'outro') return [...l, card];
+      const at = comp?.items.find((x) => time < x.start + x.len);
+      const k = at ? idxOf(l, at.uid) : l.length - 1;
+      l.splice(k + 1, 0, card);
+      return l;
+    });
+  // Small pictures of each scene (from well into it).
+  const [sceneThumbs, setSceneThumbs] = useState({});
+  useEffect(() => {
+    if (!comp || !imageryReady || !fontReady || thumbMode) return undefined;
+    const id = setTimeout(() => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = 1920;
+      setFrame('video');
+      setStyle(style, fontDef, null, T.accentSolid);
+      const out = {};
+      for (const it of comp.items) {
+        comp.draw(c.getContext('2d'), it.start + it.len * 0.6);
+        out[it.uid] = previewOf(c, 72);
+      }
+      drawAt(time); // the preview back as it was
+      setSceneThumbs(out);
+    }, 500);
+    return () => clearTimeout(id);
+  }, [comp, imageryReady, fontReady, style, thumbMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const smallBtn = 'rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-30';
+  const sceneControls = comp && (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" className={chip(false)} onClick={() => addCard('intro')}>
+          Add intro
+        </button>
+        <button type="button" className={chip(false)} onClick={() => addCard('title')} title="Added after the scene the preview is on">
+          Add title card
+        </button>
+        <button type="button" className={chip(false)} onClick={() => addCard('outro')}>
+          Add outro
+        </button>
+        {sceneItems && (
+          <button type="button" className={chip(false)} onClick={() => setSceneItems(null)}>
+            Reset scenes
+          </button>
+        )}
+      </div>
+      <ol className="space-y-2" aria-label="Scenes">
+        {comp.items.map((it, k) => {
+          const on = time >= it.start && time < it.start + it.len;
+          const sc = it.scene;
+          const min = sc ? minLen(sc, timed.script) : 1;
+          return (
+            <li key={it.uid} className={`rounded-md border p-2 ${on ? 'border-sky-400/50 bg-sky-400/5' : 'border-slate-800'}`}>
+              <div className="flex gap-2.5">
+                <button type="button" className="h-16 w-9 shrink-0 overflow-hidden rounded bg-black" onClick={() => seek(it.start + 0.01)} aria-label={`Go to scene ${k + 1}`}>
+                  {sceneThumbs[it.uid] && <img src={sceneThumbs[it.uid]} alt="" className="h-full w-full object-cover" />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-slate-100" title={sc ? sc.label : it.title}>
+                    {k + 1}. {sc ? sc.label : CARD_KINDS[it.kind]}
+                  </p>
+                  <p className="text-[11px] tabular-nums text-slate-500">
+                    {stamp(Math.floor(it.start))} to {stamp(Math.floor(it.start + it.len))}, {it.len.toFixed(1)} s{sc && it.speed !== 1 ? `, ${it.speed > 1 ? 'faster' : 'slower'} than the template` : ''}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <button type="button" className={smallBtn} onClick={() => moveItem(it.uid, -1)} disabled={k === 0}>
+                      Up
+                    </button>
+                    <button type="button" className={smallBtn} onClick={() => moveItem(it.uid, 1)} disabled={k === comp.items.length - 1}>
+                      Down
+                    </button>
+                    <button type="button" className={smallBtn} onClick={() => copyItem(it.uid)}>
+                      Copy
+                    </button>
+                    <button type="button" className={smallBtn} onClick={() => removeItem(it.uid)} disabled={comp.items.length < 2}>
+                      Remove
+                    </button>
+                    <button type="button" className={smallBtn} onClick={() => playRange(it.start, it.start + it.len)} disabled={recording != null || !!micRec}>
+                      Play
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <label className="mt-2 flex items-center gap-2 text-xs text-slate-300">
+                <span className="w-12 shrink-0">Length</span>
+                <input
+                  type="range"
+                  min={Math.round(min * 10) / 10}
+                  max={sc ? Math.max(Math.round(sc.len * 25) / 10, min + 1) : 8}
+                  step="0.1"
+                  value={it.len}
+                  onChange={(e) => (sc ? setItem(it.uid, { speed: sc.len / Number(e.target.value) }) : setItem(it.uid, { len: Number(e.target.value) }))}
+                  className="flex-1 accent-sky-400"
+                  aria-label={`Scene ${k + 1} length`}
+                />
+              </label>
+              {k > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <span className="w-12 shrink-0 text-xs text-slate-400">Into it</span>
+                  {TRANSITIONS.map(([v, l]) => (
+                    <button key={v} type="button" className={`${smallBtn} ${it.transition === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setItem(it.uid, { transition: v })}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!sc && (
+                <div className="mt-2 space-y-1.5">
+                  <input
+                    value={it.title}
+                    maxLength={80}
+                    onChange={(e) => setItem(it.uid, { title: e.target.value })}
+                    placeholder="Title"
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                    aria-label={`${CARD_KINDS[it.kind]} title`}
+                  />
+                  <input
+                    value={it.sub}
+                    maxLength={100}
+                    onChange={(e) => setItem(it.uid, { sub: e.target.value })}
+                    placeholder="Second line (optional)"
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                    aria-label={`${CARD_KINDS[it.kind]} second line`}
+                  />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-[11px] leading-snug text-slate-500">
+        Each scene is a part of the template&apos;s own animation and shows exactly its data: moving, repeating or timing a scene never changes what it shows. A scene can&apos;t be shorter than its narration takes to read. Cards are your words on your branding.
+      </p>
     </div>
   );
 
@@ -1968,7 +2172,7 @@ export default function Studio() {
         </div>
       </div>
 
-      <div className="grid lg:h-[calc(100dvh-8rem)] lg:min-h-[640px] lg:grid-cols-[15.5rem_minmax(0,1fr)_23rem]">
+      <div className="grid grid-cols-1 lg:h-[calc(100dvh-8rem)] lg:min-h-[640px] lg:grid-cols-[15.5rem_minmax(0,1fr)_23rem]">
         {/* Library. */}
         <aside className="border-b border-slate-800 lg:overflow-y-auto lg:border-b-0 lg:border-r" aria-label="Templates">
           <button type="button" className="flex w-full items-center gap-2 px-4 py-3 text-left lg:hidden" onClick={() => setLibOpen((o) => !o)} aria-expanded={libOpen}>
@@ -2005,7 +2209,7 @@ export default function Studio() {
 
         {/* Preview and timeline. */}
         <section className="flex min-w-0 flex-col items-center gap-3 px-4 py-4 lg:overflow-y-auto" aria-label="Preview">
-          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 330 + 32 * audioRows.length : 210}px) * ${aspect}))` }}>
+          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 360 + 32 * audioRows.length : 210}px) * ${aspect}))` }}>
             {thumbMode && (
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
                 {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
@@ -2059,7 +2263,7 @@ export default function Studio() {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} />
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : CARD_KINDS[it.kind] }))} />
               <input
                 type="range"
                 min="0"
@@ -2100,6 +2304,11 @@ export default function Studio() {
                   {scriptEditor}
                 </Section>
               )
+            )}
+            {isVideo && !thumbMode && comp && (
+              <Section id="scenes" title="Scenes" aside={`${comp.items.length} ${comp.items.length === 1 ? 'scene' : 'scenes'}`}>
+                {sceneControls}
+              </Section>
             )}
             {isVideo && !thumbMode && (
               <Section id="audio" title="Audio" aside={[audio?.music && 'Music', audio?.voice && 'Voice'].filter(Boolean).join(' + ') || 'None'}>

@@ -77,7 +77,7 @@ function timeline(script) {
     let at = from;
     for (const [ci, c] of chunks.entries()) {
       const d = floor + (extra * words(c)) / total;
-      list.push({ key: `${li}:${ci}`, from: at, to: at + d, text: c });
+      list.push({ key: `${line.key ?? li}:${ci}`, from: at, to: at + d, text: c });
       at += d;
     }
   }

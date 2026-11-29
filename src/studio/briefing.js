@@ -229,7 +229,8 @@ function makeBriefing(spec, opts) {
   function draw(ctx) {
     drawBackground(ctx);
     drawMap(ctx, spec.cam, { layers: spec.layers || [], paths: spec.paths || [], stateLabels: true });
-    if (!placed) {
+    // Callouts without a spot (new ones, or ones restored by undo or a saved project) get one.
+    if (!placed || callouts.some((c) => c.text && !c.box)) {
       placeCallouts(ctx, callouts, spec.cam, spec.rings?.length ? areaBox(spec.cam, spec.rings) : null);
       placed = true;
     }

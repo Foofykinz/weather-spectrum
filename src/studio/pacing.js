@@ -6,7 +6,7 @@
 
 const WORDS_PER_SECOND = 2.5;
 const BREATH = 0.6; // a pause after each line
-const need = (text) => {
+export const need = (text) => {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
   return words ? words / WORDS_PER_SECOND + BREATH : 0;
 };
