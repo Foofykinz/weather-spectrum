@@ -280,6 +280,7 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
   }
 
   return {
+    title: hook,
     script,
     duration: SEG.sum[1],
     draw,

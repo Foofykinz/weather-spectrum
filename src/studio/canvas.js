@@ -10,6 +10,10 @@ let FOOT_Y = 1400; // baseline of the name in the footer
 let CREDIT_W = 720; // how wide the credit may run
 let FOOT_IN_MAP = true; // videos: name and credit on the map (more room for the map)
 let STATE_LABELS = true; // state names on the map by default
+let LABELS = true; // any names and tags on the map (off for thumbnails)
+export const setMapLabels = (on) => {
+  LABELS = on;
+};
 export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 // Layout for phone apps: TikTok, Reels and Shorts cover about the bottom
 // quarter (captions, username, sound) and a strip on the right (like,
@@ -332,6 +336,8 @@ function drawCities(ctx, cam, px) {
 }
 
 let siteLogo = null;
+// The site's logo (for badges and thumbnails when branding is off), once loaded.
+export const siteLogoImage = () => siteLogo;
 let siteLogoP = null;
 const loadSiteLogo = () =>
   (siteLogoP ||= new Promise((res) => {
@@ -702,8 +708,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.stroke();
     }
-    if (stateLabels) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
-    if (cityLabels) drawCities(ctx, cam, px);
+    if (!LABELS) tags = [];
+    if (stateLabels && LABELS) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
+    if (cityLabels && LABELS) drawCities(ctx, cam, px);
     // Tags: a pill above the spot, pointing down at it.
     for (const tg of tags) {
       const [x, y] = px(tg.at);

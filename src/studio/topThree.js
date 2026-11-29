@@ -120,5 +120,5 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
   }
 
   const cams = [US_CAMERA, ...top.map((st) => cameraFor(boxOf(states[st.code])))];
-  return { phrase, script, duration: SEG.recap[1], draw, fileBase: 'top-3-tornado-warned-states', preload: () => preloadBackdrop(opts.backdrop, cams) };
+  return { title: hook, phrase, script, duration: SEG.recap[1], draw, fileBase: 'top-3-tornado-warned-states', preload: () => preloadBackdrop(opts.backdrop, cams) };
 }

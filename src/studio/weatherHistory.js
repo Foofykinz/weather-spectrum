@@ -224,6 +224,7 @@ export function buildEpisodeDay(e, shapes, states, opts = {}) {
     drawFooter(ctx, opts, withImagery(`Data: NOAA NCEI Storm Events Database.${counties.length ? ' Shaded: counties with reports.' : ''}${zoneStates.length ? ' Outlined: states with zone reports.' : ''}`, opts.backdrop));
   }
   return {
+    title: hook,
     script,
     duration: SEG.stats[1],
     draw,
@@ -317,6 +318,7 @@ export function buildLandfall(h, states, opts = {}) {
     drawFooter(ctx, opts, withImagery('Data: NOAA National Hurricane Center HURDAT2 best track. Winds are 1-minute sustained.', opts.backdrop));
   }
   return {
+    title: hook,
     script,
     duration: SEG.stats[1],
     draw,

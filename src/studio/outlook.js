@@ -175,5 +175,5 @@ export function buildOutlook(outlook, day, states, opts = {}) {
   }
 
   const stamp = outlook.issued ? new Date(outlook.issued).toISOString().slice(0, 13).replace(/[^0-9]/g, '') : 'latest';
-  return { script, duration: end, draw, fileBase: `severe-outlook-day${day}-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, sevCam, topCam]) };
+  return { title: hook, script, duration: end, draw, fileBase: `severe-outlook-day${day}-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, sevCam, topCam]) };
 }

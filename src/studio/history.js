@@ -168,6 +168,7 @@ export function buildOnThisDay(t, dayCount, states, opts = {}) {
   }
 
   return {
+    title: hook,
     script,
     duration: end,
     draw,

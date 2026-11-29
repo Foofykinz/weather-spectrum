@@ -292,7 +292,7 @@ export function buildLiveNow(warnings, states, opts = {}, asOf = new Date()) {
   const stamp = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     .format(asOf)
     .replace(/[^0-9]+/g, '-');
-  return { script, duration: end, draw, fileBase: `warnings-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, allCam, torCam]) };
+  return { title: hook, script, duration: end, draw, fileBase: `warnings-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, allCam, torCam]) };
 }
 
 // ---------- One warning
@@ -389,5 +389,5 @@ export function buildLiveOne(w, states, opts = {}, asOf = new Date()) {
     drawFooter(ctx, opts, withImagery(`${CREDIT} As of ${at(asOf)}.`, opts.backdrop));
   }
 
-  return { script, duration: end, draw, fileBase: `${ev.toLowerCase().replace(/\s+/g, '-')}-${(areas[0]?.name || 'area').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, cam]) };
+  return { title: hook, script, duration: end, draw, fileBase: `${ev.toLowerCase().replace(/\s+/g, '-')}-${(areas[0]?.name || 'area').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, cam]) };
 }

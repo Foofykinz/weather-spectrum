@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, DEFAULT_STYLE } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -13,6 +13,7 @@ import { drawCaptions, CAPTION_Y } from '../studio/captions';
 import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
+import { drawThumbnail, TW, TH } from '../studio/thumbnail';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
 } from '../studio/posts';
@@ -486,6 +487,53 @@ export default function Studio() {
 
   const fileName = (ext) =>
     `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}.${ext}`;
+  // Thumbnail (YouTube, 1280 x 720) from the moment the preview is on: null
+  // when closed; the words are for this thumbnail only (never saved).
+  const [thumb, setThumb] = useState(null); // { headline, stat }
+  const [thumbUrl, setThumbUrl] = useState(null);
+  const thumbCanvas = useRef(null);
+  useEffect(() => setThumb(null), [template]);
+  const renderThumb = () => {
+    if (!thumb || !video?.draw || video.still) return null;
+    const frame = document.createElement('canvas');
+    frame.width = W;
+    frame.height = 1920;
+    setFrame('video');
+    setStyle(style, fontDef, null, T.accentSolid);
+    setMapLabels(false); // the map without names and tags, so the headline reads clean
+    try {
+      drawVideo(frame.getContext('2d'), time);
+    } finally {
+      setMapLabels(true);
+    }
+    const out = thumbCanvas.current || (thumbCanvas.current = document.createElement('canvas'));
+    out.width = TW;
+    out.height = TH;
+    drawThumbnail(out, frame, {
+      headline: thumb.headline,
+      stat: thumb.stat,
+      logo: T.logo || (T.branded ? null : siteLogoImage()),
+      name: T.footName,
+      accent: style.accent || T.accentSolid,
+    });
+    drawAt(time); // the preview back as it was
+    return out;
+  };
+  useEffect(() => {
+    if (!thumb) return undefined;
+    const id = setTimeout(() => {
+      const out = renderThumb();
+      if (out) setThumbUrl(out.toDataURL('image/jpeg', 0.85));
+    }, 150);
+    return () => clearTimeout(id);
+  }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveThumb = async () => {
+    const out = renderThumb();
+    if (!out) return;
+    const blob = await new Promise((res) => out.toBlob(res, 'image/png'));
+    if (blob) await deliver(blob, `${video.fileBase}-thumbnail.png`, 'Image');
+  };
+
   // A finished file waiting for a tap on phones: { blob, name, kind }.
   const [ready, setReady] = useState(null);
   useEffect(() => setReady(null), [video]);
@@ -1133,6 +1181,47 @@ export default function Studio() {
               <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
                 {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
+            )}
+            {video?.draw && !video.still && !thumb && (
+              <button
+                type="button"
+                onClick={() => setThumb({ headline: video.title || '', stat: '' })}
+                disabled={recording != null || !imageryReady}
+                className="w-full rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-800 disabled:opacity-60"
+              >
+                Thumbnail
+              </button>
+            )}
+            {thumb && video?.draw && !video.still && (
+              <div className="space-y-2 rounded-lg border border-slate-700/80 p-3">
+                <span className={label}>YouTube thumbnail</span>
+                <p className="text-[11px] leading-snug text-slate-500">Made from the moment the preview is on: move the slider to pick the shot. Short headlines (3 to 5 words) read best.</p>
+                {thumbUrl && <img src={thumbUrl} alt="Thumbnail preview" className="w-full rounded-md border border-slate-700" />}
+                <input
+                  value={thumb.headline}
+                  onChange={(e) => setThumb((t) => ({ ...t, headline: e.target.value }))}
+                  maxLength={60}
+                  placeholder="Headline"
+                  className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+                  aria-label="Thumbnail headline"
+                />
+                <input
+                  value={thumb.stat}
+                  onChange={(e) => setThumb((t) => ({ ...t, stat: e.target.value }))}
+                  maxLength={12}
+                  placeholder="Big number (optional), e.g. 104"
+                  className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+                  aria-label="Thumbnail number"
+                />
+                <div className="flex gap-2">
+                  <button type="button" onClick={saveThumb} className="flex-1 rounded-lg ws-spectrum px-3 py-2 text-sm font-semibold text-slate-950">
+                    Save thumbnail
+                  </button>
+                  <button type="button" onClick={() => setThumb(null)} className={chip(false)}>
+                    Close
+                  </button>
+                </div>
+              </div>
             )}
             {ready && (
               <div className="space-y-1.5">

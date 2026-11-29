@@ -103,5 +103,5 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
     drawFooter(ctx, opts, withImagery(CREDIT, opts.backdrop));
   }
 
-  return { phrase, script, duration: SEG.states[1], draw, fileBase: `busiest-tornado-warning-day-${dayKey(first)}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, dayCam]) };
+  return { title: hook, phrase, script, duration: SEG.states[1], draw, fileBase: `busiest-tornado-warning-day-${dayKey(first)}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, dayCam]) };
 }

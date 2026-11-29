@@ -93,7 +93,7 @@ export function buildMonthRisk(clim, summary, hazardId, month, states, opts = {}
     drawFooter(ctx, opts, withImagery(creditOf(years), opts.backdrop));
   }
 
-  return { script, duration: SEG.stats[1], draw, fileBase: `${hazardId}-risk-${name.toLowerCase()}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, cam]) };
+  return { title: hook, script, duration: SEG.stats[1], draw, fileBase: `${hazardId}-risk-${name.toLowerCase()}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, cam]) };
 }
 
 export function buildSeasonSweep(clim, summary, hazardId, states, opts = {}) {
@@ -169,5 +169,5 @@ export function buildSeasonSweep(clim, summary, hazardId, states, opts = {}) {
     drawFooter(ctx, opts, withImagery(creditOf(years), opts.backdrop));
   }
 
-  return { script, duration: SEG.end[1], draw, fileBase: `${hazardId}-season-month-by-month`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA]) };
+  return { title: hook, script, duration: SEG.end[1], draw, fileBase: `${hazardId}-season-month-by-month`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA]) };
 }

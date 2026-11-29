@@ -177,5 +177,5 @@ export function buildReports(reports, day, states, opts = {}, live = false) {
   }
 
   const stamp = day.start.toISOString().slice(0, 10);
-  return { script, duration: end, draw, fileBase: `storm-reports-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, areaCam]) };
+  return { title: hook, script, duration: end, draw, fileBase: `storm-reports-${stamp}`, preload: () => preloadBackdrop(opts.backdrop, [US_CAMERA, areaCam]) };
 }
