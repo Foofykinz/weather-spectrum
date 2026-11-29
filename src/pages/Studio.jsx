@@ -486,23 +486,41 @@ export default function Studio() {
 
   const fileName = (ext) =>
     `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}.${ext}`;
+  // A finished file waiting for a tap on phones: { blob, name, kind }.
+  const [ready, setReady] = useState(null);
+  useEffect(() => setReady(null), [video]);
+  // Phones: the share sheet (Save to Photos). If the browser won't open it
+  // (the tap that started this was too long ago), a "Save to phone" button
+  // waits for a fresh tap; if sharing isn't possible at all, a download.
+  // Everything else: a download.
+  const deliver = async (blob, name, kind) => {
+    const file = new File([blob], name, { type: blob.type });
+    if (isPhone() && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        setReady(null);
+        setMessage(null);
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return; // closed the share sheet
+        if (err.name === 'NotAllowedError' && !ready) {
+          setReady({ blob, name, kind });
+          setMessage(`Your ${kind.toLowerCase()} is ready. Tap "Save to phone".`);
+          return;
+        }
+      }
+    }
+    saveFile(blob, name);
+    setReady(null);
+    setMessage(savedMessage(kind));
+  };
   const saveImage = async () => {
     setMessage(null);
     try {
       drawAt(0);
       const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
       const name = `${video.fileBase}.png`;
-      const file = new File([blob], name, { type: 'image/png' });
-      if (isPhone() && navigator.canShare?.({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file] });
-        } catch {
-          // closed the share sheet
-        }
-      } else {
-        saveFile(blob, name);
-        setMessage(savedMessage('Image'));
-      }
+      await deliver(blob, name, 'Image');
     } catch (err) {
       setMessage(err.message);
     }
@@ -523,13 +541,11 @@ export default function Studio() {
       const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording }));
       const { blob, ext } = made;
       const name = fileName(ext);
-      const file = new File([blob], name, { type: blob.type });
-      if (isPhone() && navigator.canShare?.({ files: [file] })) {
-        try {
-          await navigator.share({ files: [file] });
-        } catch {
-          // closed the share sheet
-        }
+      // Phones: a fresh tap opens the share sheet (making the video takes too
+      // long for the Save tap to still count), so it waits on "Save to phone".
+      if (isPhone()) {
+        setReady({ blob, name, kind: 'Video' });
+        setMessage('Your video is ready. Tap "Save to phone".');
       } else {
         saveFile(blob, name);
         setMessage(savedMessage('Video'));
@@ -1117,6 +1133,24 @@ export default function Studio() {
               <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className="w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60">
                 {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
               </button>
+            )}
+            {ready && (
+              <div className="space-y-1.5">
+                <button type="button" onClick={() => deliver(ready.blob, ready.name, ready.kind)} className="w-full rounded-lg ws-spectrum px-4 py-3 text-base font-bold text-slate-950">
+                  Save to phone
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveFile(ready.blob, ready.name);
+                    setMessage(savedMessage(ready.kind));
+                    setReady(null);
+                  }}
+                  className="w-full text-center text-xs text-sky-300 underline"
+                >
+                  Download the file instead
+                </button>
+              </div>
             )}
             {recording != null && <p className="text-xs text-slate-400">Keep this tab open until the video is made.</p>}
             {message && <p className="text-xs text-emerald-300">{message}</p>}
