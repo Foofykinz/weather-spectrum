@@ -2,7 +2,7 @@ import { STATES } from '../warnings/history';
 import { CATEGORIES, DEFAULT_FILL, fetchOutlook } from '../broadcast/spc';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
-  preloadBackdrop, withImagery, cityList, font, S, wrapText,
+  preloadBackdrop, withImagery, cityList, font, S, wrapText, viewCam,
 } from './canvas';
 import { listNames, inside } from './live';
 
@@ -130,12 +130,12 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
     drawBackground(ctx);
     postHeader(ctx, title, subtitle);
     drawMap(ctx, cam, { layers, points, cityLabels });
-    if (extra) extra(ctx, cam);
+    if (extra) extra(ctx, viewCam(cam)); // in your framing, like the map
     const after = legendItems?.length ? legend(ctx, legendItems) : MAP.y + MAP.h;
     if (factLines?.length) facts(ctx, factLines, after + 70);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }
-  return { still: true, duration: 0, draw, fileBase, preload: () => preloadBackdrop(opts.backdrop, [cam]) };
+  return { still: true, duration: 0, draw, cam, fileBase, preload: () => preloadBackdrop(opts.backdrop, [cam]) };
 }
 
 const usCam = () => cameraFor(LOWER_48);

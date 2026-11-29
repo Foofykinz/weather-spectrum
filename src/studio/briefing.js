@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
-  preloadBackdrop, withImagery, cityList, registerBackdrop, wrapText, S,
+  preloadBackdrop, withImagery, cityList, registerBackdrop, wrapText, S, viewCam,
 } from './canvas';
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
@@ -228,13 +228,14 @@ function makeBriefing(spec, opts) {
   let placed = false;
   function draw(ctx) {
     drawBackground(ctx);
-    drawMap(ctx, spec.cam, { layers: spec.layers || [], paths: spec.paths || [], stateLabels: true });
+    const cam = viewCam(spec.cam); // your framing, if any: callouts follow it
+    drawMap(ctx, cam, { layers: spec.layers || [], paths: spec.paths || [], stateLabels: true });
     // Callouts without a spot (new ones, or ones restored by undo or a saved project) get one.
     if (!placed || callouts.some((c) => c.text && !c.box)) {
-      placeCallouts(ctx, callouts, spec.cam, spec.rings?.length ? areaBox(spec.cam, spec.rings) : null);
+      placeCallouts(ctx, callouts, cam, spec.rings?.length ? areaBox(cam, spec.rings) : null);
       placed = true;
     }
-    drawCallouts(ctx, callouts, spec.cam);
+    drawCallouts(ctx, callouts, cam);
     // Title, second line and header style come from opts.brief, read at each
     // draw, so editing them doesn't rebuild the post (or move the callouts).
     const b = (typeof opts.brief === 'function' ? opts.brief() : opts.brief) || {};

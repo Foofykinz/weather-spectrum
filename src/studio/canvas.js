@@ -113,6 +113,31 @@ export function cameraFor(box) {
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k };
 }
 export const US_CAMERA = cameraFor(LOWER_48);
+// Your framing (Studio's camera controls): a function from the template's
+// camera to the one drawn, set before drawing (null = the template's own).
+// Everything placed on the map goes through the camera drawn, so data stays
+// exactly where it belongs however the map is framed.
+let camAdjust = null;
+export const setCamAdjust = (f) => {
+  camAdjust = f || null;
+};
+export const viewCam = (cam) => (camAdjust && cam && !cam.view ? { ...camAdjust(cam), view: true } : cam);
+// Pan (screen pixels at the new zoom) and zoom (a multiple) on top of a camera.
+export const adjustCam = (cam, { px = 0, py = 0, zoom = 1 } = {}) => {
+  const k = cam.k * zoom;
+  return { cx: cam.cx - px / k, cy: cam.cy + py / k, k };
+};
+// The cameras drawn while run() runs (to download the map tiles they need).
+let camLog = null;
+export function collectCams(run) {
+  camLog = [];
+  try {
+    run();
+    return camLog;
+  } finally {
+    camLog = null;
+  }
+}
 export function mixCam(a, b, s) {
   // Zoom eases in log space so moving in and out feels even.
   const k = Math.exp(Math.log(a.k) + (Math.log(b.k) - Math.log(a.k)) * s);
@@ -467,7 +492,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
   // paths: [{ pts: world [x, y][], color, width (px) }] (surveyed tornado paths).
   // tags: [{ at: world [x, y], text, color }] (labels pinned to places).
-  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
+  return function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
+    const cam = viewCam(camIn);
+    camLog?.push(cam);
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
     // While the camera moves, draw with tiles already here and download none:

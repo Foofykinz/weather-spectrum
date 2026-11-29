@@ -5,7 +5,7 @@
 // with one script line (its data drawn exactly as the template draws it).
 // Editing scenes only changes which part plays when and for how long; it never
 // changes what a part shows. Cards are yours: your words on your branding.
-import { W, S, wrapText, siteLogoImage } from './canvas';
+import { W, S, wrapText, siteLogoImage, setCamAdjust, adjustCam, mixCam, ease } from './canvas';
 import { need } from './pacing';
 
 // The template's scenes, from its (paced) script: one per line, from where
@@ -67,8 +67,14 @@ export function compose(timed, scenes, items, brand) {
   const duration = Math.max(0.5, at);
   let off = null; // a second frame, for crossfades
   const drawItem = (ctx, it, local) => {
-    if (it.type === 'scene') timed.draw(ctx, it.scene.from + Math.min(local / it.len, 0.9999) * it.scene.len);
-    else drawCard(ctx, it, local, brand);
+    if (it.type === 'scene') {
+      setCamAdjust(sceneCamera(it, local));
+      try {
+        timed.draw(ctx, it.scene.from + Math.min(local / it.len, 0.9999) * it.scene.len);
+      } finally {
+        setCamAdjust(null);
+      }
+    } else drawCard(ctx, it, local, brand);
   };
   const draw = (ctx, T) => {
     if (!list.length) return;
@@ -108,6 +114,27 @@ export function compose(timed, scenes, items, brand) {
     }
   };
   return { duration, script, draw, items: list };
+}
+
+// A scene's camera (it.cam): { mode: 'auto' } (the template's), { mode:
+// 'adjust', px, py, zoom } (moved and zoomed on top of the template's own
+// moves) or { mode: 'custom', start, end, ease } (your own start and end
+// views, eased between). -> a function for setCamAdjust, or null.
+export const CAMERA_MODES = [
+  ['auto', 'Template'],
+  ['adjust', 'Adjusted'],
+  ['custom', 'Start and end'],
+];
+export function sceneCamera(it, local) {
+  const c = it.cam;
+  if (!c || c.mode === 'auto') return null;
+  if (c.mode === 'adjust') return (cam) => adjustCam(cam, c);
+  if (c.mode === 'custom' && c.start && c.end) {
+    const f = Math.max(0, Math.min(1, local / it.len));
+    const v = mixCam(c.start, c.end, c.ease === 'linear' ? f : ease(f));
+    return () => v;
+  }
+  return null;
 }
 
 function blackout(ctx, a) {

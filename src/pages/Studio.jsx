@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -14,7 +14,7 @@ import { drawCaptions, CAPTION_Y, CAPTION_TOP_Y, CAPTION_PRESETS, DEFAULT_CAPTIO
 import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
-import { baseScenes, defaultItems, compose, minLen, newUid, TRANSITIONS, CARD_KINDS } from '../studio/scenes';
+import { baseScenes, defaultItems, compose, minLen, newUid, TRANSITIONS, CARD_KINDS, CAMERA_MODES } from '../studio/scenes';
 import { drawThumbnail, TW, TH } from '../studio/thumbnail';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
@@ -89,6 +89,7 @@ export default function Studio() {
   });
   const setTemplate = (t) => {
     setTemplateState(t);
+    setPostView(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     remember('ws.studio.template', t);
     remember(`ws.studio.last.${TEMPLATES.find((x) => x.id === t).group === 'posts' ? 'posts' : 'video'}`, t);
@@ -400,6 +401,10 @@ export default function Studio() {
   const [capEdits, setCapEdits] = useState({});
   const [capExtra, setCapExtra] = useState([]);
   const [sceneItems, setSceneItems] = useState(null); // your scene list (scenes.js), or null
+  // Your framing of a graphic's map: { px, py, zoom } on top of the template's (null = as it comes).
+  const [postView, setPostView] = useState(null);
+  const [camMode, setCamMode] = useState(false); // dragging the preview frames the map
+  const [camKey, setCamKey] = useState('start'); // which view of a "start and end" scene you're framing
   const setCaps = (c) => {
     setCapEdits(c?.edits || {});
     setCapExtra(c?.extra || []);
@@ -481,26 +486,36 @@ export default function Studio() {
     const r = canvas.current.getBoundingClientRect();
     return [((e.clientX - r.left) / r.width) * canvas.current.width, ((e.clientY - r.top) / r.height) * canvas.current.height];
   };
+  // The camera the graphic is drawn with (your framing on the template's).
+  const shownCam = () => {
+    setCamAdjust(postView ? (cam) => adjustCam(cam, postView) : null);
+    const cam = viewCam(video.cam);
+    setCamAdjust(null);
+    return cam;
+  };
   const onPointerDown = (e) => {
+    if (camMode) return camDown(e);
     if (!video?.briefing) return;
     const [x, y] = canvasPoint(e);
     setFrame('briefing');
-    const hit = hitCallout(canvas.current.getContext('2d'), video.callouts, video.cam, x, y);
+    const hit = hitCallout(canvas.current.getContext('2d'), video.callouts, shownCam(), x, y);
     if (!hit) return;
     const c = video.callouts[hit.i];
     drag.current = { ...hit, dx: hit.part === 'box' ? x - c.box.x : 0, dy: hit.part === 'box' ? y - c.box.y : 0 };
     canvas.current.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e) => {
+    if (camMode) return camMove(e);
     if (!drag.current || !video?.briefing) return;
     const [x, y] = canvasPoint(e);
     const c = video.callouts[drag.current.i];
     setFrame('briefing');
     if (drag.current.part === 'box') c.box = { x: x - drag.current.dx, y: y - drag.current.dy };
-    else c.at = lonLatAt(video.cam, Math.max(8, Math.min(x, W - 8)), Math.max(204, Math.min(y, 196 + 880 - 8))); // the dot stays on the map
+    else c.at = lonLatAt(shownCam(), Math.max(8, Math.min(x, W - 8)), Math.max(204, Math.min(y, 196 + 880 - 8))); // the dot stays on the map
     drawAt(0);
   };
-  const onPointerUp = () => {
+  const onPointerUp = (e) => {
+    if (camMode) return camUp(e);
     if (drag.current) setCalloutTick((n) => n + 1); // a moved callout counts as a change
     drag.current = null;
   };
@@ -512,7 +527,7 @@ export default function Studio() {
   };
   const addCallout = () => {
     setFrame('briefing');
-    const at = lonLatAt(video.cam, W / 2, 196 + 440);
+    const at = lonLatAt(shownCam(), W / 2, 196 + 440);
     video.callouts.push({ text: 'Label', at, box: { x: 80, y: 260 }, color: style.accent || T.accentSolid });
     setCalloutTick((n) => n + 1);
     drawAt(0);
@@ -546,7 +561,12 @@ export default function Studio() {
     setFrame(video.briefing ? 'briefing' : video.still ? 'post' : 'video');
     setStyle(style, fontDef, captions && !video.still ? capY : null, T.accentSolid);
     const ctx = c.getContext('2d');
-    drawVideo(ctx, t);
+    setCamAdjust(video.still && postView ? (cam) => adjustCam(cam, postView) : null);
+    try {
+      drawVideo(ctx, t);
+    } finally {
+      setCamAdjust(null);
+    }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle);
   };
@@ -565,7 +585,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -698,6 +718,10 @@ export default function Studio() {
     setMessage(null);
     try {
       drawAt(0);
+      if (postView) {
+        await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]);
+        drawAt(0);
+      }
       const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
       const name = `${video.fileBase}.png`;
       await deliver(blob, name, 'Image');
@@ -719,6 +743,16 @@ export default function Studio() {
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
+      if (comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
+        const off = document.createElement('canvas');
+        off.width = W;
+        off.height = 1920;
+        const cams = collectCams(() => {
+          for (let t = 0; t < duration; t += 0.4) comp.draw(off.getContext('2d'), t);
+        });
+        await preloadBackdrop(backdrop, cams);
+        setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
+      }
       const tr = mixTracks();
       const mix = tr.music || tr.voice ? await renderMix(tr, duration) : null;
       const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix }));
@@ -808,6 +842,7 @@ export default function Studio() {
       callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
     },
     media: audio,
+    view: postView,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId },
   };
   const snapJson = JSON.stringify(snapshot);
@@ -844,6 +879,7 @@ export default function Studio() {
       setCalloutTick((n) => n + 1);
     } else pending.current.callouts = w.callouts ? { ...w.callouts, notify } : null;
     setAudio(st.media || null);
+    setPostView(st.view || null);
     const ds = st.design || {};
     if (ds.style) {
       setStyleState({ ...DEFAULT_STYLE, ...ds.style });
@@ -1017,6 +1053,7 @@ export default function Studio() {
     setCaps(null);
     setSceneItems(null);
     setAudio(null);
+    setPostView(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
@@ -1849,6 +1886,133 @@ export default function Studio() {
     </div>
   );
 
+  // ---------- Framing the map (camera). Drag the preview to move the map;
+  // the wheel, a pinch or the buttons zoom. What you frame: a graphic's map,
+  // or the scene under the playhead (its adjustment, or its start or end view).
+  const sceneAt = (t) => comp?.items.find((x) => t >= x.start && t < x.start + x.len) || comp?.items[comp.items.length - 1];
+  const camItem = !video?.still && comp ? sceneAt(time) : null;
+  const camScene = camItem?.type === 'scene' ? camItem : null;
+  const customKey = camScene?.cam?.mode === 'custom' ? (camKey === 'end' || (camKey !== 'start' && time - camScene.start > camScene.len / 2) ? 'end' : 'start') : null;
+  // The template's own camera at a moment of its timeline (for "start and end").
+  const templateCamAt = (t) => {
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = 1920;
+    setFrame('video');
+    setStyle(style, fontDef, null, T.accentSolid);
+    const cams = collectCams(() => timed.draw(off.getContext('2d'), t));
+    drawAt(time);
+    const c = cams[cams.length - 1];
+    return c ? { cx: c.cx, cy: c.cy, k: c.k } : null;
+  };
+  const setSceneCam = (it, mode) => {
+    if (mode === 'auto') return setItem(it.uid, { cam: null });
+    if (mode === 'adjust') return setItem(it.uid, { cam: { mode: 'adjust', px: 0, py: 0, zoom: 1 } });
+    const start = templateCamAt(it.scene.from + 0.01);
+    const end = templateCamAt(it.scene.to - 0.01);
+    if (!start || !end) return setMessage('This scene has no map to frame.');
+    setItem(it.uid, { cam: { mode: 'custom', start, end, ease: 'smooth' } });
+  };
+  // The view being framed and how to change it: { get, set, label } or null.
+  const framing = () => {
+    if (video?.still) return video.cam ? { get: () => postView || { px: 0, py: 0, zoom: 1 }, set: (v) => setPostView(v), kind: 'adjust', label: 'This graphic' } : null;
+    if (!camScene) return null;
+    const k = comp.items.indexOf(camScene) + 1;
+    const c = camScene.cam;
+    if (c?.mode === 'custom') return { get: () => c[customKey], set: (v) => setItem(camScene.uid, { cam: { ...c, [customKey]: v } }), kind: 'world', label: `Scene ${k}, ${customKey} view` };
+    return { get: () => (c?.mode === 'adjust' ? c : { px: 0, py: 0, zoom: 1 }), set: (v) => setItem(camScene.uid, { cam: { mode: 'adjust', ...v } }), kind: 'adjust', label: `Scene ${k}` };
+  };
+  const pan = (v, kind, dx, dy) => (kind === 'world' ? { ...v, cx: v.cx - dx / v.k, cy: v.cy + dy / v.k } : { ...v, px: v.px + dx, py: v.py + dy });
+  const zoomBy = (v, kind, f) => {
+    if (kind === 'world') return { ...v, k: Math.max(1, Math.min(4000, v.k * f)) };
+    const z = Math.max(0.3, Math.min(12, v.zoom * f));
+    const g = z / v.zoom;
+    return { px: v.px * g, py: v.py * g, zoom: z };
+  };
+  const camGesture = useRef(null);
+  const camDown = (e) => {
+    const fr = framing();
+    if (!fr) return;
+    stop();
+    canvas.current.setPointerCapture(e.pointerId);
+    const g = camGesture.current || { pts: new Map() };
+    g.pts.set(e.pointerId, canvasPoint(e));
+    g.fr = fr;
+    g.v0 = fr.get();
+    g.p0 = new Map(g.pts);
+    camGesture.current = g;
+  };
+  const camMove = (e) => {
+    const g = camGesture.current;
+    if (!g || !g.pts.has(e.pointerId)) return;
+    g.pts.set(e.pointerId, canvasPoint(e));
+    const ids = [...g.pts.keys()];
+    const [a, b] = ids.map((id) => g.pts.get(id));
+    const [a0, b0] = ids.map((id) => g.p0.get(id));
+    let v = g.v0;
+    if (ids.length >= 2 && b && b0) {
+      const f = Math.hypot(b[0] - a[0], b[1] - a[1]) / Math.max(10, Math.hypot(b0[0] - a0[0], b0[1] - a0[1]));
+      v = zoomBy(v, g.fr.kind, f);
+    } else v = pan(v, g.fr.kind, a[0] - a0[0], a[1] - a0[1]);
+    g.fr.set(v);
+  };
+  const camUp = (e) => {
+    const g = camGesture.current;
+    if (!g) return;
+    g.pts.delete(e.pointerId);
+    if (!g.pts.size) camGesture.current = null;
+    else {
+      g.v0 = g.fr.get();
+      g.p0 = new Map(g.pts);
+    }
+  };
+  const zoomStep = (f) => {
+    const fr = framing();
+    if (fr) fr.set(zoomBy(fr.get(), fr.kind, f));
+  };
+  const resetFraming = () => {
+    if (video?.still) return setPostView(null);
+    if (!camScene) return;
+    if (camScene.cam?.mode === 'custom') setSceneCam(camScene, 'custom');
+    else setItem(camScene.uid, { cam: null });
+  };
+  const wheelRef = useRef(null);
+  wheelRef.current = (e) => {
+    if (!camMode) return;
+    e.preventDefault();
+    markUser(e);
+    zoomStep(Math.exp(-e.deltaY * 0.0015));
+  };
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return undefined;
+    const h = (e) => wheelRef.current(e);
+    c.addEventListener('wheel', h, { passive: false });
+    return () => c.removeEventListener('wheel', h);
+  }, []);
+  const fr0 = camMode ? framing() : null;
+  const framingBar = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button type="button" className={chip(camMode)} onClick={() => setCamMode(!camMode)} title="Drag the preview to move the map; scroll or pinch to zoom">
+        Frame the map
+      </button>
+      {camMode && (
+        <>
+          <button type="button" className={chip(false)} onClick={() => zoomStep(1.25)} aria-label="Zoom in">
+            Zoom in
+          </button>
+          <button type="button" className={chip(false)} onClick={() => zoomStep(0.8)} aria-label="Zoom out">
+            Zoom out
+          </button>
+          <button type="button" className={chip(false)} onClick={resetFraming}>
+            Reset
+          </button>
+          <span className="text-xs text-slate-400">{fr0 ? `${fr0.label}: drag to move, scroll or pinch to zoom` : 'This part has no map to frame'}</span>
+        </>
+      )}
+    </div>
+  );
+
   // ---------- Scenes.
   const editItems = (fn) => setSceneItems(fn((sceneItems || defaultItems(sceneList)).map((x) => ({ ...x }))));
   const idxOf = (list, uid) => list.findIndex((x) => x.uid === uid);
@@ -1967,6 +2131,60 @@ export default function Studio() {
                   aria-label={`Scene ${k + 1} length`}
                 />
               </label>
+              {sc && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <span className="w-12 shrink-0 text-xs text-slate-400">Camera</span>
+                  {CAMERA_MODES.map(([v, l]) => (
+                    <button key={v} type="button" className={`${smallBtn} ${(it.cam?.mode || 'auto') === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setSceneCam(it, v)}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {sc && it.cam?.mode === 'adjust' && (
+                <div className="mt-1 flex flex-wrap items-center gap-1 pl-12">
+                  <button
+                    type="button"
+                    className={smallBtn}
+                    onClick={() => {
+                      seek(it.start + it.len / 2);
+                      setCamMode(true);
+                    }}
+                  >
+                    Frame it
+                  </button>
+                  <span className="text-[11px] text-slate-500">Moves and zooms the template&apos;s own camera.</span>
+                </div>
+              )}
+              {sc && it.cam?.mode === 'custom' && (
+                <div className="mt-1 flex flex-wrap items-center gap-1 pl-12">
+                  {[
+                    ['start', 'Frame the start', it.start + 0.01],
+                    ['end', 'Frame the end', it.start + it.len - 0.02],
+                  ].map(([key, l, at]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`${smallBtn} ${camMode && camScene?.uid === it.uid && customKey === key ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`}
+                      onClick={() => {
+                        setCamKey(key);
+                        seek(at);
+                        setCamMode(true);
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                  {[
+                    ['smooth', 'Smooth'],
+                    ['linear', 'Steady'],
+                  ].map(([v, l]) => (
+                    <button key={v} type="button" className={`${smallBtn} ${(it.cam.ease || 'smooth') === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setItem(it.uid, { cam: { ...it.cam, ease: v } })}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              )}
               {k > 0 && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
                   <span className="w-12 shrink-0 text-xs text-slate-400">Into it</span>
@@ -2116,6 +2334,7 @@ export default function Studio() {
       onPointerUpCapture={markUser}
       onKeyDownCapture={markUser}
       onInputCapture={markUser}
+      onWheelCapture={markUser}
       onChangeCapture={markUser}
     >
       {/* Top bar: studio, project, undo. */}
@@ -2222,7 +2441,7 @@ export default function Studio() {
                 ref={canvas}
                 width={W}
                 height={isPost ? 1350 : 1920}
-                className={`block h-auto w-full ${video?.briefing ? 'cursor-grab touch-none' : ''}`}
+                className={`block h-auto w-full ${camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -2240,6 +2459,8 @@ export default function Studio() {
             </div>
           </div>
 
+          {video?.still && video.cam && <div className="w-full max-w-3xl">{framingBar}</div>}
+          {isVideo && !thumbMode && <div className="w-full max-w-3xl">{framingBar}</div>}
           {isVideo && (
             <div className="w-full max-w-3xl space-y-2">
               <div className="flex flex-wrap items-center gap-2">
