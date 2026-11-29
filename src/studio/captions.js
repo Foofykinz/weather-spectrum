@@ -1,4 +1,5 @@
-import { W, S } from './canvas';
+import { W, S, wrapText } from './canvas';
+import { luminance } from '../brand/brand';
 
 // Burned-in captions from the voiceover script, for people watching with the
 // sound off. Each script line is split at its natural pauses into short
@@ -59,11 +60,11 @@ function chunksOf(text) {
   return merged.flatMap(splitPhrase);
 }
 
-const cache = new WeakMap(); // script -> [{ from, to, text }]
+const cache = new WeakMap(); // script -> [{ key, from, to, text }]
 function timeline(script) {
   if (cache.has(script)) return cache.get(script);
   const list = [];
-  for (const line of script) {
+  for (const [li, line] of script.entries()) {
     const chunks = chunksOf(line.text);
     if (!chunks.length) continue;
     // Time by words (as they'd be spoken), each chunk up for at least 0.7 s when there's room.
@@ -74,9 +75,9 @@ function timeline(script) {
     const floor = Math.min(0.7, span / chunks.length);
     const extra = span - floor * chunks.length;
     let at = from;
-    for (const c of chunks) {
+    for (const [ci, c] of chunks.entries()) {
       const d = floor + (extra * words(c)) / total;
-      list.push({ from: at, to: at + d, text: c });
+      list.push({ key: `${li}:${ci}`, from: at, to: at + d, text: c });
       at += d;
     }
   }
@@ -84,40 +85,96 @@ function timeline(script) {
   return list;
 }
 
-// The caption cues (from the script, not a transcription): [{ from, to, text }] in seconds.
+// The caption cues made from the script (not a transcription), in seconds:
+// [{ key, from, to, text }]. key: line:chunk.
 export const captionCues = (script) => (script?.length ? timeline(script) : []);
+
+// Your caption edits on top of the script's: edits { key: { orig, text, dFrom,
+// dTo, on } } (orig: the script's words for that caption; an edit counts only
+// while they're unchanged; times move by dFrom / dTo, so re-pacing the script
+// keeps them in step) and extra: your own captions [{ id, from, to, text, on }].
+// Returns every cue, in time order: { key, from, to, text, on, kind, base }
+// with kind 'script', 'edited' (your words) or 'yours' (one you added).
+export function buildCues(script, { edits = {}, extra = [] } = {}, duration = Infinity) {
+  const clampT = (x) => Math.max(0, Math.min(duration, x));
+  const out = captionCues(script).map((c) => {
+    const e = edits[c.key];
+    if (!e || e.orig !== c.text) return { ...c, on: true, kind: 'script', base: c };
+    const from = clampT(c.from + (e.dFrom || 0));
+    const to = Math.max(from + 0.2, clampT(c.to + (e.dTo || 0)));
+    const text = e.text ?? c.text;
+    return { key: c.key, from, to, text, on: e.on !== false, kind: text !== c.text ? 'edited' : 'script', retimed: !!(e.dFrom || e.dTo), base: c };
+  });
+  for (const x of extra) out.push({ key: x.id, from: clampT(x.from), to: Math.max(clampT(x.from) + 0.2, clampT(x.to)), text: x.text, on: x.on !== false, kind: 'yours' });
+  return out.sort((a, b) => a.from - b.from);
+}
 
 const clock = (s, sep) => {
   const ms = Math.max(0, Math.round(s * 1000));
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${sep}${p(ms % 1000, 3)}`;
 };
-// Caption files for uploading alongside a video (YouTube, Facebook, editors).
-export function captionFile(script, kind = 'srt') {
-  const cues = captionCues(script);
-  if (kind === 'vtt') return `WEBVTT\n\n${cues.map((c) => `${clock(c.from, '.')} --> ${clock(c.to, '.')}\n${c.text}`).join('\n\n')}\n`;
-  return `${cues.map((c, i) => `${i + 1}\n${clock(c.from, ',')} --> ${clock(c.to, ',')}\n${c.text}`).join('\n\n')}\n`;
+// Caption files for uploading alongside a video (YouTube, Facebook, editors). cues: from buildCues.
+export function captionFile(cues, kind = 'srt') {
+  const list = cues.filter((c) => c.on && c.text.trim());
+  if (kind === 'vtt') return `WEBVTT\n\n${list.map((c) => `${clock(c.from, '.')} --> ${clock(c.to, '.')}\n${c.text}`).join('\n\n')}\n`;
+  return `${list.map((c, i) => `${i + 1}\n${clock(c.from, ',')} --> ${clock(c.to, ',')}\n${c.text}`).join('\n\n')}\n`;
 }
 
-// Where captions sit: just above the bottom of the map.
+// Where captions sit: just above the bottom of the map (or near its top).
 export const CAPTION_Y = 1022;
+export const CAPTION_TOP_Y = 470;
+export const CAPTION_PRESETS = [
+  ['box', 'Box'],
+  ['outline', 'Outline'],
+  ['shadow', 'Shadow'],
+  ['highlight', 'Highlight'],
+];
+export const DEFAULT_CAPTION_STYLE = { preset: 'box', size: 1, pos: 'bottom', color: '#ffffff' };
 
-// y: the caption's center.
-export function drawCaptions(ctx, script, t, y = CAPTION_Y) {
-  if (!script?.length) return;
-  const cap = timeline(script).find((c) => t >= c.from && t < c.to);
+// The caption showing at time t (the latest one started), drawn with style cs; y: its center.
+export function drawCaptions(ctx, cues, t, y = CAPTION_Y, cs = DEFAULT_CAPTION_STYLE) {
+  let cap = null;
+  for (const c of cues || []) if (c.on && c.text.trim() && t >= c.from && t < c.to) cap = c;
   if (!cap) return;
+  const preset = cs?.preset || 'box';
+  const px = Math.round(46 * S.textScale * (cs?.size || 1));
   ctx.save();
-  ctx.font = `800 ${Math.round(46 * S.textScale)}px ${S.body}`;
+  ctx.font = `800 ${px}px ${S.body}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const w = Math.min(W - 80, ctx.measureText(cap.text).width + 48);
-  const h = Math.round(74 * S.textScale);
-  ctx.fillStyle = 'rgba(0,0,0,0.74)';
-  ctx.beginPath();
-  ctx.roundRect(W / 2 - w / 2, y - h / 2, w, h, 14);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(cap.text, W / 2, y + 2, W - 120);
+  const lines = wrapText(ctx, cap.text.trim(), W - 170).slice(0, 3);
+  const lh = Math.round(px * 1.2);
+  const pad = Math.round(px * 0.4);
+  const w = Math.min(W - 80, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 48);
+  const h = lines.length * lh + pad;
+  // One line sits centered on y; more lines grow away from the map edge
+  // (up from the bottom, down from the top), clear of the credit and badge.
+  const top = cs?.pos === 'top' && y < 700 ? y - (lh + pad) / 2 : y + (lh + pad) / 2 - h;
+  let color = cs?.color || '#ffffff';
+  if (preset === 'box' || preset === 'highlight') {
+    const fill = preset === 'highlight' ? S.accent : 'rgba(0,0,0,0.74)';
+    if (preset === 'highlight') color = luminance(S.accent) > 0.4 ? '#0b1220' : '#ffffff';
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - w / 2, top, w, h, 14);
+    ctx.fill();
+  }
+  if (preset === 'shadow') {
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 3;
+  }
+  lines.forEach((l, i) => {
+    const ly = top + pad / 2 + lh * i + lh / 2 + 2;
+    if (preset === 'outline') {
+      ctx.lineWidth = Math.max(6, px * 0.2);
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.strokeText(l, W / 2, ly, W - 120);
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(l, W / 2, ly, W - 120);
+  });
   ctx.restore();
 }

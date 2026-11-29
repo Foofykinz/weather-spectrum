@@ -1,38 +1,58 @@
 import React, { useRef } from 'react';
 
 // The timeline: one block per script line (click to go there) and, with
-// captions on, one tick per caption. Drag anywhere on it to scrub.
-export default function Timeline({ script, cues, duration, time, onSeek, current }) {
+// captions on, one block per caption. Drag anywhere to scrub; drag a caption
+// to move it, or its edge to change its length (onCueTime(cue, from, to)).
+export default function Timeline({ script, cues, duration, time, onSeek, current, onCueTime, activeCue }) {
   const ref = useRef(null);
-  const dragging = useRef(false);
+  const drag = useRef(null); // { mode: 'scrub' } | { mode: 'move' | 'start' | 'end', cue, x0, from0, to0 }
   if (!duration) return null;
   const pct = (s) => `${Math.max(0, Math.min(100, (s / duration) * 100))}%`;
-  const seekAt = (e) => {
+  const secAt = (clientX) => {
     const r = ref.current.getBoundingClientRect();
-    onSeek(Math.max(0, Math.min(duration, ((e.clientX - r.left) / r.width) * duration)));
+    return Math.max(0, Math.min(duration, ((clientX - r.left) / r.width) * duration));
+  };
+  const perPx = () => duration / ref.current.getBoundingClientRect().width;
+  const onDown = (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const el = e.target.closest('[data-cue]');
+    const cue = el && cues?.find((c) => c.key === el.dataset.cue);
+    if (cue && onCueTime) {
+      const r = el.getBoundingClientRect();
+      const edge = Math.min(10, r.width / 3);
+      const mode = e.clientX - r.left < edge ? 'start' : r.right - e.clientX < edge ? 'end' : 'move';
+      drag.current = { mode, cue, x0: e.clientX, from0: cue.from, to0: cue.to };
+      onSeek(cue.from + 0.01);
+      return;
+    }
+    drag.current = { mode: 'scrub' };
+    onSeek(secAt(e.clientX));
+  };
+  const onMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    if (d.mode === 'scrub') return onSeek(secAt(e.clientX));
+    const dt = (e.clientX - d.x0) * perPx();
+    const len = d.to0 - d.from0;
+    let from = d.from0;
+    let to = d.to0;
+    if (d.mode === 'move') {
+      from = Math.max(0, Math.min(duration - len, d.from0 + dt));
+      to = from + len;
+    } else if (d.mode === 'start') from = Math.max(0, Math.min(d.to0 - 0.3, d.from0 + dt));
+    else to = Math.min(duration, Math.max(d.from0 + 0.3, d.to0 + dt));
+    onCueTime(d.cue, Math.round(from * 20) / 20, Math.round(to * 20) / 20);
   };
   const end = () => {
-    dragging.current = false;
+    drag.current = null;
   };
   return (
     <div className="flex gap-2">
       <div className="w-14 shrink-0 space-y-1 pt-0.5 text-[11px] text-slate-500">
         <div className="flex h-9 items-center">Script</div>
-        {cues && <div className="flex h-3 items-center">Captions</div>}
+        {cues && <div className="flex h-6 items-center">Captions</div>}
       </div>
-      <div
-        ref={ref}
-        className="relative flex-1 cursor-pointer touch-none select-none space-y-1"
-        onPointerDown={(e) => {
-          dragging.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          seekAt(e);
-        }}
-        onPointerMove={(e) => dragging.current && seekAt(e)}
-        onPointerUp={end}
-        onPointerCancel={end}
-        aria-hidden="true"
-      >
+      <div ref={ref} className="relative flex-1 cursor-pointer touch-none select-none space-y-1" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}>
         <div className="relative h-9 overflow-hidden rounded bg-slate-900">
           {script?.map((s) => (
             <div
@@ -48,10 +68,23 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
           ))}
         </div>
         {cues && (
-          <div className="relative h-3 overflow-hidden rounded bg-slate-900">
-            {cues.map((c, i) => (
-              <div key={i} className={`absolute inset-y-0.5 rounded-sm ${time >= c.from && time < c.to ? 'bg-amber-300/80' : 'bg-slate-500/50'}`} style={{ left: pct(c.from), width: `calc(${pct(c.to - c.from)} - 1px)` }} title={c.text} />
-            ))}
+          <div className="relative h-6 overflow-hidden rounded bg-slate-900">
+            {cues.map((c) => {
+              const now = time >= c.from && time < c.to;
+              const tone = !c.on || !c.text.trim() ? 'border-slate-700 bg-transparent' : c.kind === 'yours' || c.kind === 'edited' ? 'border-amber-300/50 bg-amber-300/25' : 'border-slate-400/50 bg-slate-400/40';
+              return (
+                <div
+                  key={c.key}
+                  data-cue={c.key}
+                  className={`absolute inset-y-0.5 cursor-grab rounded-sm border ${tone} ${now || activeCue === c.key ? 'ring-1 ring-amber-300' : ''}`}
+                  style={{ left: pct(c.from), width: `calc(${pct(c.to - c.from)} - 1px)` }}
+                  title={`${c.text}${c.kind === 'script' ? '' : ' (yours)'}. Drag to move; drag an edge to change its length.`}
+                >
+                  <span className="pointer-events-none absolute inset-y-0 left-0 w-1 cursor-ew-resize" />
+                  <span className="pointer-events-none absolute inset-y-0 right-0 w-1 cursor-ew-resize" />
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="pointer-events-none absolute -bottom-0.5 -top-0.5 w-0.5 bg-amber-300" style={{ left: pct(time) }} />

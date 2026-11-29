@@ -10,7 +10,7 @@ import { buildOutlook } from '../studio/outlook';
 import { buildReports, loadStormReports, stormDay } from '../studio/reports';
 import { buildOnThisDay } from '../studio/history';
 import { historyOn, buildEpisodeDay, buildLandfall } from '../studio/weatherHistory';
-import { drawCaptions, CAPTION_Y, captionCues, captionFile } from '../studio/captions';
+import { drawCaptions, CAPTION_Y, CAPTION_TOP_Y, CAPTION_PRESETS, DEFAULT_CAPTION_STYLE, buildCues, captionFile } from '../studio/captions';
 import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
@@ -207,6 +207,13 @@ export default function Studio() {
     setCaptionsState(v);
     remember('ws.studio.captions', v);
   };
+  const [capStyle, setCapStyleState] = useState(() => ({ ...DEFAULT_CAPTION_STYLE, ...remembered('ws.studio.capStyle', {}) }));
+  const setCapStyle = (patch) =>
+    setCapStyleState((cs) => {
+      const next = { ...cs, ...patch };
+      remember('ws.studio.capStyle', next);
+      return next;
+    });
   const [data, setData] = useState({ status: 'idle' });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
@@ -358,6 +365,13 @@ export default function Studio() {
   })()), [rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
+  // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
+  const [capEdits, setCapEdits] = useState({});
+  const [capExtra, setCapExtra] = useState([]);
+  const setCaps = (c) => {
+    setCapEdits(c?.edits || {});
+    setCapExtra(c?.extra || []);
+  };
   // Kept while the script's own words stay the same (a new title doesn't clear them); a different script starts fresh.
   const scriptKey = video?.script ? video.script.map((s) => s.text).join('|') : '';
   useEffect(() => {
@@ -367,11 +381,14 @@ export default function Studio() {
       if (p.key === scriptKey) {
         hist.current.lastUserAt = 0; // part of the restore, not a new change
         setEdits(p.list);
+        setCaps(p.caps);
         return;
       }
-      if (p.notify && Object.keys(p.list).length) setMessage('The data has changed since this project was saved, so your script edits were set aside.');
+      if (p.notify && (Object.keys(p.list).length || Object.keys(p.caps?.edits || {}).length || p.caps?.extra?.length))
+        setMessage('The data has changed since this project was saved, so your script and caption edits were set aside.');
     }
     setEdits({});
+    setCaps(null);
   }, [scriptKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const edited = useMemo(() => (video?.script ? video.script.map((s, i) => (edits[i] != null ? { ...s, text: edits[i] } : s)) : null), [video, edits]);
   // Timing fitted to the script (paced.js): parts hold until their line has been read.
@@ -379,6 +396,9 @@ export default function Studio() {
   const script = timed ? timed.script : edited;
   const duration = timed ? timed.duration : video?.duration || 0;
   const drawVideo = (ctx, t) => (timed ? timed.draw(ctx, t) : video.draw(ctx, t));
+  const cues = useMemo(() => (script && video?.draw && !video.still ? buildCues(script, { edits: capEdits, extra: capExtra }, duration) : []), [script, video, capEdits, capExtra, duration]);
+  // Where captions sit: a template's own spot, or the bottom (or top) of the map.
+  const capY = video?.captionY || (capStyle.pos === 'top' ? CAPTION_TOP_Y : CAPTION_Y);
   // Download the map imagery the video uses, then draw it.
   useEffect(() => {
     let alive = true;
@@ -482,11 +502,11 @@ export default function Studio() {
     const c = canvas.current;
     if (!c || !video?.draw) return;
     setFrame(video.briefing ? 'briefing' : video.still ? 'post' : 'video');
-    setStyle(style, fontDef, captions && !video.still ? video.captionY || CAPTION_Y : null, T.accentSolid);
+    setStyle(style, fontDef, captions && !video.still ? capY : null, T.accentSolid);
     const ctx = c.getContext('2d');
     drawVideo(ctx, t);
     drawWatermark(ctx, watermarkImg, kit?.watermark);
-    if (captions && !video.still) drawCaptions(ctx, script, t, video.captionY);
+    if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle);
   };
   useEffect(() => {
     drawAt(time);
@@ -503,7 +523,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, script, watermarkImg, kit?.watermark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -630,12 +650,12 @@ export default function Studio() {
     setRecording(0);
     try {
       setFrame('video');
-      setStyle(style, fontDef, captions ? video.captionY || CAPTION_Y : null, T.accentSolid);
+      setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       const drawFrame = (t) => {
         const ctx = canvas.current.getContext('2d');
         drawVideo(ctx, t);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
-        if (captions) drawCaptions(ctx, script, t, video.captionY);
+        if (captions) drawCaptions(ctx, cues, t, capY, capStyle);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording }));
@@ -678,6 +698,7 @@ export default function Studio() {
       if (BACKDROPS[d.backdrop] && !BACKDROPS[d.backdrop].hidden) setBackdrop(d.backdrop);
       setBrief((b) => ({ ...b, headerStyle: d.headerStyle || b.headerStyle }));
       setCaptions(d.captions !== false);
+      if (d.captionStyle) setCapStyle({ ...DEFAULT_CAPTION_STYLE, ...d.captionStyle });
     }
   };
   const saveKit = async (k, apply = true) => {
@@ -704,7 +725,7 @@ export default function Studio() {
   // This piece's text style, map, header and captions saved into the active kit.
   const styleIntoKit = () =>
     kit &&
-    saveKit({ ...kit, style: { ...style }, defaults: { backdrop: BACKDROPS[backdrop]?.hidden ? kit.defaults.backdrop : backdrop, headerStyle: brief.headerStyle, captions } }, false).then(() =>
+    saveKit({ ...kit, style: { ...style }, defaults: { backdrop: BACKDROPS[backdrop]?.hidden ? kit.defaults.backdrop : backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle } }, false).then(() =>
       setMessage(`Saved this look to "${kit.kitName}".`)
     );
 
@@ -717,13 +738,13 @@ export default function Studio() {
     data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest },
     words: {
       hook,
-      edits: { key: scriptKey, list: edits },
+      edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra } },
       title: brief.title,
       subtitle: brief.subtitle,
       thumb,
       callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
     },
-    design: { style, backdrop, headerStyle: brief.headerStyle, captions, kitId },
+    design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId },
   };
   const snapJson = JSON.stringify(snapshot);
   const applySnapshot = (st, notify = false) => {
@@ -743,7 +764,11 @@ export default function Studio() {
     if (e.key && e.key === scriptKey) {
       pending.current.edits = null;
       setEdits(e.list);
-    } else pending.current.edits = e.key ? { ...e, notify } : null;
+      setCaps(e.caps);
+    } else {
+      pending.current.edits = e.key ? { ...e, notify } : null;
+      if (!e.key) setCaps(null);
+    }
     pending.current.fresh = false;
     if (w.callouts && video?.callouts && w.callouts.base === video.calloutBase) {
       pending.current.callouts = null;
@@ -757,6 +782,7 @@ export default function Studio() {
     }
     if (ds.backdrop && BACKDROPS[ds.backdrop] && !BACKDROPS[ds.backdrop].hidden) setBackdrop(ds.backdrop);
     if (typeof ds.captions === 'boolean') setCaptions(ds.captions);
+    if (ds.captionStyle) setCapStyle({ ...DEFAULT_CAPTION_STYLE, ...ds.captionStyle });
     if ('kitId' in ds) {
       const found = ds.kitId && kits.some((k) => k.id === ds.kitId);
       setKitId(found ? ds.kitId : null);
@@ -904,6 +930,7 @@ export default function Studio() {
     setMessage(null);
     setHook('');
     setEdits({});
+    setCaps(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
@@ -916,10 +943,9 @@ export default function Studio() {
   const years = [];
   for (let y = now.getFullYear(); y >= FIRST_YEAR; y--) years.push(y);
   const current = script?.find((s) => time >= s.at[0] && time < s.at[1]);
-  const cues = useMemo(() => (script ? captionCues(script) : []), [script]);
   const saveCaptions = (kind) => {
     const name = fileName(kind);
-    saveFile(new Blob([captionFile(script, kind)], { type: kind === 'vtt' ? 'text/vtt' : 'application/x-subrip' }), name);
+    saveFile(new Blob([captionFile(cues, kind)], { type: kind === 'vtt' ? 'text/vtt' : 'application/x-subrip' }), name);
     setMessage(`Captions file saved (${name}).`);
   };
 
@@ -1410,6 +1436,129 @@ export default function Studio() {
     </>
   );
 
+  // ---------- Captions: the script's, with your edits on top (marked as yours).
+  const setCue = (cue, patch) => {
+    if (cue.kind === 'yours') return setCapExtra((list) => list.map((x) => (x.id === cue.key ? { ...x, ...patch } : x)));
+    const b = cue.base;
+    setCapEdits((all) => {
+      const e = { ...(all[cue.key] || {}), orig: b.text };
+      if ('text' in patch) e.text = patch.text === b.text ? undefined : patch.text;
+      if ('from' in patch) e.dFrom = Math.round((patch.from - b.from) * 100) / 100;
+      if ('to' in patch) e.dTo = Math.round((patch.to - b.to) * 100) / 100;
+      if ('on' in patch) e.on = patch.on;
+      const next = { ...all };
+      if (e.text === undefined && !e.dFrom && !e.dTo && e.on !== false) delete next[cue.key];
+      else next[cue.key] = e;
+      return next;
+    });
+  };
+  const resetCue = (cue) => (cue.kind === 'yours' ? setCapExtra((l) => l.filter((x) => x.id !== cue.key)) : setCapEdits(({ [cue.key]: _, ...rest }) => rest));
+  const addCue = () => {
+    const from = Math.max(0, Math.min(time, duration - 1));
+    setCapExtra((l) => [...l, { id: `u${Date.now().toString(36)}`, from: Math.round(from * 10) / 10, to: Math.round(Math.min(duration, from + 2) * 10) / 10, text: 'Your caption', on: true }]);
+  };
+  const capChanged = Object.keys(capEdits).length + capExtra.length;
+  const numIn = 'w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs tabular-nums text-slate-200';
+  const captionControls = (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={chip(captions)} onClick={() => setCaptions(!captions)}>
+          {captions ? 'Captions on' : 'Captions off'}
+        </button>
+        <span className="text-[11px] text-slate-500">Burned into the video</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-14 text-xs text-slate-400">Style</span>
+        {CAPTION_PRESETS.map(([v, l]) => (
+          <button key={v} type="button" className={chip(capStyle.preset === v)} onClick={() => setCapStyle({ preset: v })}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-14 text-xs text-slate-400">Size</span>
+        {[
+          [0.85, 'Small'],
+          [1, 'Medium'],
+          [1.15, 'Large'],
+        ].map(([v, l]) => (
+          <button key={v} type="button" className={chip(capStyle.size === v)} onClick={() => setCapStyle({ size: v })}>
+            {l}
+          </button>
+        ))}
+      </div>
+      {!video?.captionY && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="w-14 text-xs text-slate-400">Place</span>
+          {[
+            ['bottom', 'Bottom of map'],
+            ['top', 'Top of map'],
+          ].map(([v, l]) => (
+            <button key={v} type="button" className={chip(capStyle.pos === v)} onClick={() => setCapStyle({ pos: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
+      {capStyle.preset !== 'highlight' && (
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <input type="color" value={capStyle.color} onChange={(e) => setCapStyle({ color: e.target.value })} className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent" />
+          Caption color
+        </label>
+      )}
+      <div>
+        <span className={label}>Each caption</span>
+        <ol className="max-h-[26rem] space-y-1.5 overflow-y-auto pr-1" aria-label="Captions">
+          {cues.map((c) => {
+            const now = time >= c.from && time < c.to;
+            return (
+              <li key={c.key} className={`rounded-md border px-2 py-1.5 ${now ? 'border-amber-300/50 bg-amber-300/10' : 'border-slate-800'}`}>
+                <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <input type="checkbox" checked={c.on} onChange={(e) => setCue(c, { on: e.target.checked })} aria-label="Show this caption" title="Show this caption" />
+                  <input type="number" step="0.1" min="0" max={duration} value={c.from.toFixed(1)} onChange={(e) => e.target.value !== '' && setCue(c, { from: Number(e.target.value) })} className={numIn} aria-label="Caption start (seconds)" />
+                  <span className="text-xs text-slate-500">to</span>
+                  <input type="number" step="0.1" min="0" max={duration} value={c.to.toFixed(1)} onChange={(e) => e.target.value !== '' && setCue(c, { to: Number(e.target.value) })} className={numIn} aria-label="Caption end (seconds)" />
+                  <button type="button" className="text-[11px] text-slate-500 hover:text-sky-300" onClick={() => seek(c.from + 0.01)}>
+                    Go
+                  </button>
+                  <span className="flex-1" />
+                  {c.kind === 'yours' && <span className="text-[11px] text-amber-300/80">Added by you</span>}
+                  {c.kind === 'edited' && <span className="text-[11px] text-amber-300/80">Your words</span>}
+                  {c.kind === 'script' && c.retimed && <span className="text-[11px] text-slate-400">Retimed</span>}
+                  {(c.kind !== 'script' || c.retimed || !c.on) && (
+                    <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => resetCue(c)}>
+                      {c.kind === 'yours' ? 'Remove' : 'Reset'}
+                    </button>
+                  )}
+                </div>
+                <input
+                  value={c.text}
+                  maxLength={90}
+                  onChange={(e) => setCue(c, { text: e.target.value })}
+                  className={`w-full rounded border bg-slate-900 px-2 py-1 text-sm ${c.on ? 'border-slate-700 text-slate-100' : 'border-slate-800 text-slate-500 line-through'}`}
+                  aria-label="Caption text"
+                />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" className={chip(false)} onClick={addCue}>
+          Add caption at {stamp(Math.floor(time))}
+        </button>
+        {capChanged > 0 && (
+          <button type="button" className={chip(false)} onClick={() => setCaps(null)}>
+            Reset all captions
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">
+        Made from the script and timed to it, not a transcription of your voice. Drag a caption on the timeline to move it, or drag its edge to change its length. Edit a script line and its captions follow (your edits to that line's captions are set aside).
+      </p>
+    </div>
+  );
+
   const styleControls = (
     <div className="space-y-2.5">
       <div className="flex flex-wrap gap-1.5">
@@ -1666,7 +1815,7 @@ export default function Studio() {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} />
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} />
               <input
                 type="range"
                 min="0"
@@ -1707,6 +1856,11 @@ export default function Studio() {
                   {scriptEditor}
                 </Section>
               )
+            )}
+            {isVideo && !thumbMode && script && (
+              <Section id="captions" title="Captions" aside={captions ? `${cues.filter((c) => c.on).length} shown` : 'Off'}>
+                {captionControls}
+              </Section>
             )}
             {uses !== 'yoy' && (
               <Section id="map" title="Map" aside={BACKDROPS[backdrop]?.label}>
