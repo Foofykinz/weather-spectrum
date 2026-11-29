@@ -6,22 +6,36 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 // captured at 30 frames a second. MP4 where the browser can make it (Chrome),
 // WebM otherwise. The tab must stay visible while it records.
 // Returns { blob, ext }.
-export function recordAnimation(canvas, draw, duration, { onProgress } = {}) {
-  const type = videoType();
+// audio: an AudioBuffer (the mix) to record with it.
+const AV_TYPES = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+export function recordAnimation(canvas, draw, duration, { onProgress, audio } = {}) {
+  const type = audio ? AV_TYPES.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) : videoType();
   if (!type) return Promise.reject(new Error("This browser can't record video. Try Chrome on a computer or Android."));
   const stream = canvas.captureStream(30);
-  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10e6 });
+  let ac = null;
+  let src = null;
+  if (audio) {
+    ac = new AudioContext({ sampleRate: audio.sampleRate });
+    const dest = ac.createMediaStreamDestination();
+    src = ac.createBufferSource();
+    src.buffer = audio;
+    src.connect(dest);
+    dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+  }
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10e6, audioBitsPerSecond: 192000 });
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   return new Promise((resolve, reject) => {
     rec.onerror = (e) => reject(e.error || new Error('Recording failed.'));
     rec.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
+      ac?.close();
       const mime = type.split(';')[0];
       resolve({ blob: new Blob(chunks, { type: mime }), ext: mime === 'video/mp4' ? 'mp4' : 'webm' });
     };
     draw(0);
     rec.start(250);
+    src?.start();
     const start = performance.now();
     const tick = (now) => {
       const t = (now - start) / 1000;
@@ -40,8 +54,21 @@ export function recordAnimation(canvas, draw, duration, { onProgress } = {}) {
 // a fast one. Returns null where the browser has no encoder (use
 // recordAnimation then).
 const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'];
-export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress } = {}) {
+// audio: an AudioBuffer (the mix), encoded as AAC into the same file. Returns
+// null (use recordAnimation) where the browser can't encode either.
+export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio } = {}) {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+  let aconf = null;
+  if (audio) {
+    if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+    const c = { codec: 'mp4a.40.2', sampleRate: audio.sampleRate, numberOfChannels: audio.numberOfChannels, bitrate: 192000 };
+    try {
+      if ((await AudioEncoder.isConfigSupported(c)).supported) aconf = c;
+    } catch {
+      // not supported
+    }
+    if (!aconf) return null;
+  }
   const { width, height } = canvas;
   let config = null;
   for (const codec of CODECS) {
@@ -56,7 +83,12 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress }
     }
   }
   if (!config) return null;
-  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width, height, frameRate: fps }, fastStart: 'in-memory' });
+  const muxer = new Muxer({
+    target: new ArrayBufferTarget(),
+    video: { codec: 'avc', width, height, frameRate: fps },
+    ...(aconf ? { audio: { codec: 'aac', sampleRate: aconf.sampleRate, numberOfChannels: aconf.numberOfChannels } } : {}),
+    fastStart: 'in-memory',
+  });
   let failure = null;
   const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => (failure = e) });
   encoder.configure(config);
@@ -77,6 +109,27 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress }
   await encoder.flush();
   encoder.close();
   if (failure) throw failure;
+  if (aconf) {
+    // The sound, in 0.1 s pieces.
+    const ae = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: (e) => (failure = e) });
+    ae.configure(aconf);
+    const ch = audio.numberOfChannels;
+    const block = Math.round(audio.sampleRate / 10);
+    const total = Math.min(audio.length, Math.round(duration * audio.sampleRate));
+    for (let i = 0; i < total; i += block) {
+      if (failure) throw failure;
+      const len = Math.min(block, total - i);
+      const data = new Float32Array(len * ch);
+      for (let c = 0; c < ch; c++) data.set(audio.getChannelData(c).subarray(i, i + len), c * len);
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: audio.sampleRate, numberOfFrames: len, numberOfChannels: ch, timestamp: Math.round((i / audio.sampleRate) * 1e6), data });
+      ae.encode(ad);
+      ad.close();
+      while (ae.encodeQueueSize > 10) await new Promise((r) => setTimeout(r, 5));
+    }
+    await ae.flush();
+    ae.close();
+    if (failure) throw failure;
+  }
   muxer.finalize();
   onProgress?.(1);
   return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4' };

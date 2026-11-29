@@ -29,6 +29,7 @@ import SUMMARY from '../seo/climatology-summary.json';
 import { recordAnimation, renderMp4 } from '../studio/record';
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import BrandKitEditor from '../components/studio/BrandKitEditor';
+import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
 import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
 import { remembered, remember } from '../studio/remember';
@@ -217,6 +218,34 @@ export default function Studio() {
   const [data, setData] = useState({ status: 'idle' });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
+  // Audio: your music and voiceover (files kept in this browser) and how they play.
+  const [audio, setAudio] = useState(null); // { music: { mediaId, name, volume, fadeIn, fadeOut, trim, loop, duck }, voice: { mediaId, name, volume, start } }
+  const [bufs, setBufs] = useState({}); // mediaId -> { buffer, peaks } | { loading } | { error }
+  const [micRec, setMicRec] = useState(null); // while recording: { mic }
+  const [audioMsg, setAudioMsg] = useState(null);
+  useEffect(() => {
+    [audio?.music?.mediaId, audio?.voice?.mediaId]
+      .filter((id) => id && !bufs[id])
+      .forEach((id) => {
+        setBufs((b) => ({ ...b, [id]: { loading: true } }));
+        getMedia(id)
+          .then((m) => {
+            if (!m) throw new Error('This audio file is no longer saved in this browser.');
+            return decodeAudio(m.blob);
+          })
+          .then((buffer) => setBufs((b) => ({ ...b, [id]: { buffer, peaks: peaksOf(buffer, 2000) } })))
+          .catch((err) => setBufs((b) => ({ ...b, [id]: { error: err.message } })));
+      });
+  }, [audio?.music?.mediaId, audio?.voice?.mediaId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    sweepMedia().catch(() => {}); // files added an hour ago or more and never saved in a project
+  }, []);
+  const mixTracks = () => {
+    const m = audio?.music && bufs[audio.music.mediaId]?.buffer;
+    const v = audio?.voice && bufs[audio.voice.mediaId]?.buffer;
+    return { music: m ? { ...audio.music, buffer: m } : null, voice: v ? { ...audio.voice, buffer: v } : null };
+  };
+  const audioLoading = [audio?.music?.mediaId, audio?.voice?.mediaId].some((id) => id && bufs[id]?.loading);
   const logoImg = useImage(kit?.logo);
   const markImg = useImage(kit?.mark);
   const watermarkImg = useImage(kit?.watermark?.on ? (kit.watermark.source === 'upload' ? kit.watermark.image : kit.watermark.source === 'mark' ? kit.mark || kit.logo : kit.logo) : null);
@@ -528,10 +557,16 @@ export default function Studio() {
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
     playing.current = null;
+    stopMix();
   };
-  const play = () => {
+  // opts: { from, silent } (silent: no sound, while recording a voiceover).
+  const play = (opts = {}) => {
     stop();
-    const from = time >= duration ? 0 : time; // at the end: start over
+    const from = opts.from ?? (time >= duration ? 0 : time); // at the end: start over
+    if (!opts.silent) {
+      const tr = mixTracks();
+      if (tr.music || tr.voice) playMix(tr, from, duration);
+    }
     const start = performance.now() - from * 1000;
     const tick = (n) => {
       const t = (n - start) / 1000;
@@ -658,7 +693,9 @@ export default function Studio() {
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
-      const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording }));
+      const tr = mixTracks();
+      const mix = tr.music || tr.voice ? await renderMix(tr, duration) : null;
+      const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix }));
       const { blob, ext } = made;
       const name = fileName(ext);
       // Phones: a fresh tap opens the share sheet (making the video takes too
@@ -744,6 +781,7 @@ export default function Studio() {
       thumb,
       callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
     },
+    media: audio,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId },
   };
   const snapJson = JSON.stringify(snapshot);
@@ -775,6 +813,7 @@ export default function Studio() {
       video.callouts.splice(0, video.callouts.length, ...w.callouts.list.map((c) => ({ ...c, box: c.box && { ...c.box } })));
       setCalloutTick((n) => n + 1);
     } else pending.current.callouts = w.callouts ? { ...w.callouts, notify } : null;
+    setAudio(st.media || null);
     const ds = st.design || {};
     if (ds.style) {
       setStyleState({ ...DEFAULT_STYLE, ...ds.style });
@@ -931,6 +970,7 @@ export default function Studio() {
     setHook('');
     setEdits({});
     setCaps(null);
+    setAudio(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
@@ -1559,6 +1599,210 @@ export default function Studio() {
     </div>
   );
 
+  // ---------- Audio controls.
+  const musicFile = useRef(null);
+  const voiceFile = useRef(null);
+  const setTrack = (k, patch) => setAudio((a) => (a?.[k] ? { ...a, [k]: { ...a[k], ...patch } } : a));
+  const removeTrack = (k) =>
+    setAudio((a) => {
+      const n = { ...(a || {}) };
+      delete n[k];
+      return Object.keys(n).length ? n : null;
+    });
+  const addAudio = async (k, blob, name) => {
+    const buffer = await decodeAudio(blob); // readable first
+    const id = await putMedia(blob, name);
+    setBufs((b) => ({ ...b, [id]: { buffer, peaks: peaksOf(buffer, 2000) } }));
+    markUser(); // an undo step, however long decoding took
+    setAudio((a) => ({
+      ...(a || {}),
+      [k]: k === 'music' ? { mediaId: id, name, volume: 0.5, fadeIn: 1, fadeOut: 2, trim: 0, loop: true, duck: true } : { mediaId: id, name, volume: 1, start: 0 },
+    }));
+    setAudioMsg(null);
+  };
+  const pickAudio = (k) => async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^(audio|video)\//.test(file.type) && !/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i.test(file.name)) return setAudioMsg('Pick an audio file (MP3, M4A or WAV).');
+    if (file.size > MAX_AUDIO_BYTES) return setAudioMsg('That file is over 60 MB. Try a shorter or smaller file.');
+    try {
+      await addAudio(k, file, file.name);
+    } catch (err) {
+      setAudioMsg(err.message);
+    }
+  };
+  const startRecording = async () => {
+    setAudioMsg(null);
+    try {
+      stop();
+      const mic = await startMic();
+      setMicRec({ mic });
+      play({ from: 0, silent: true }); // the video plays while you talk
+    } catch (err) {
+      setAudioMsg(err.message);
+    }
+  };
+  const stopRecording = async () => {
+    const r = micRec;
+    if (!r) return;
+    setMicRec(null);
+    stop();
+    try {
+      await addAudio('voice', await r.mic.stop(), 'Recorded voiceover');
+    } catch (err) {
+      setAudioMsg(err.message);
+    }
+  };
+  // Recording stops a moment after the video ends.
+  useEffect(() => {
+    if (!micRec || !duration || time < duration) return undefined;
+    const id = setTimeout(stopRecording, 700);
+    return () => clearTimeout(id);
+  }, [micRec, time, duration]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Captions moved to where the voice speaks: each script line's captions
+  // spread over one stretch of speech (found by its pauses; nothing is transcribed).
+  const lineUpCaptions = () => {
+    const vb = audio?.voice && bufs[audio.voice.mediaId]?.buffer;
+    if (!vb || !script) return;
+    const lines = [];
+    script.forEach((_, i) => {
+      const cs = cues.filter((c) => c.kind !== 'yours' && c.key.startsWith(`${i}:`));
+      if (cs.length) lines.push(cs);
+    });
+    const found = speechParts(vb);
+    const parts = joinParts(found, lines.length);
+    if (!parts) return setAudioMsg(`Found ${found.length} spoken ${found.length === 1 ? 'part' : 'parts'} for ${lines.length} script lines. Pause briefly between lines when you record, or move the captions by hand.`);
+    const at = audio.voice.start;
+    const r2 = (x) => Math.round(x * 100) / 100;
+    setCapEdits((all) => {
+      const next = { ...all };
+      lines.forEach((cs, k) => {
+        const a = cs[0].base.from;
+        const b = cs[cs.length - 1].base.to;
+        const pf = at + parts[k].from;
+        const pt = at + parts[k].to;
+        const map = (x) => pf + ((x - a) / Math.max(0.01, b - a)) * (pt - pf);
+        for (const c of cs) next[c.key] = { ...(next[c.key] || {}), orig: c.base.text, dFrom: r2(map(c.base.from) - c.base.from), dTo: r2(map(c.base.to) - c.base.to) };
+      });
+      return next;
+    });
+    setAudioMsg({ ok: true, text: `Captions lined up with ${parts.length} spoken parts of your voiceover, found by its pauses. Check them on the timeline.` });
+  };
+  const mb = audio?.music && bufs[audio.music.mediaId];
+  const vbuf = audio?.voice && bufs[audio.voice.mediaId];
+  const voicePast = vbuf?.buffer ? audio.voice.start + vbuf.buffer.duration - duration : 0;
+  const down = (peaks, n, at) => {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = peaks[Math.min(peaks.length - 1, Math.max(0, Math.floor(at(i / n) * peaks.length)))];
+    return out;
+  };
+  const audioRows = useMemo(() => {
+    const rows = [];
+    if (vbuf?.buffer) rows.push({ key: 'voice', label: 'Voice', from: audio.voice.start, to: audio.voice.start + vbuf.buffer.duration, peaks: down(vbuf.peaks, 240, (f) => f), name: audio.voice.name, movable: true });
+    if (mb?.buffer) {
+      const b = mb.buffer;
+      const m = audio.music;
+      const trim = Math.min(b.duration - 0.1, m.trim || 0);
+      const playable = b.duration - trim;
+      const end = m.loop ? duration : Math.min(duration, playable);
+      rows.push({ key: 'music', label: 'Music', from: 0, to: end, peaks: down(mb.peaks, 240, (f) => (trim + (m.loop ? (f * end) % playable : f * end)) / b.duration), name: m.name });
+    }
+    return rows;
+  }, [audio, vbuf, mb, duration]); // eslint-disable-line react-hooks/exhaustive-deps
+  const slider = (text, value, min, max, step, onChange, show) => (
+    <label className="flex items-center gap-2 text-xs text-slate-300">
+      <span className="w-28 shrink-0">{text}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="flex-1 accent-sky-400" aria-label={text} />
+      <span className="w-12 text-right tabular-nums text-slate-400">{show(value)}</span>
+    </label>
+  );
+  const pctShow = (v) => `${Math.round(v * 100)}%`;
+  const secShow = (v) => `${Math.round(v * 10) / 10} s`;
+  const trackHead = (k, info) => (
+    <div className="flex items-center gap-2">
+      <span className="min-w-0 flex-1 truncate text-sm text-slate-100" title={audio[k].name}>
+        {audio[k].name}
+      </span>
+      <span className={`text-xs ${info?.error ? 'text-amber-300' : 'text-slate-500'}`}>{info?.buffer ? stamp(Math.round(info.buffer.duration)) : info?.error ? 'Missing' : 'Loading...'}</span>
+      <button type="button" className={chip(false)} onClick={() => removeTrack(k)}>
+        Remove
+      </button>
+    </div>
+  );
+  const audioControls = (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <span className={label}>Music</span>
+        {audio?.music ? (
+          <>
+            {trackHead('music', mb)}
+            {mb?.error && <p className="text-[11px] text-amber-300">{mb.error}</p>}
+            {slider('Volume', audio.music.volume, 0, 1, 0.05, (v) => setTrack('music', { volume: v }), pctShow)}
+            {mb?.buffer && slider('Start the song at', audio.music.trim, 0, Math.max(0, Math.floor(mb.buffer.duration - 1)), 0.5, (v) => setTrack('music', { trim: v }), secShow)}
+            {slider('Fade in', audio.music.fadeIn, 0, 5, 0.5, (v) => setTrack('music', { fadeIn: v }), secShow)}
+            {slider('Fade out', audio.music.fadeOut, 0, 5, 0.5, (v) => setTrack('music', { fadeOut: v }), secShow)}
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={audio.music.loop} onChange={(e) => setTrack('music', { loop: e.target.checked })} />
+              Repeat if the song is shorter than the video
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={audio.music.duck} onChange={(e) => setTrack('music', { duck: e.target.checked })} />
+              Lower the music while the voiceover plays
+            </label>
+          </>
+        ) : (
+          <button type="button" className={chip(false)} onClick={() => musicFile.current?.click()}>
+            Add music
+          </button>
+        )}
+        <input ref={musicFile} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" onChange={pickAudio('music')} className="hidden" aria-label="Music file" />
+      </div>
+      <div className="space-y-2">
+        <span className={label}>Voiceover</span>
+        {micRec ? (
+          <div className="flex items-center gap-2 rounded-md border border-red-400/50 bg-red-500/10 px-2.5 py-2">
+            <span className="h-2 w-2 rounded-full bg-red-400" />
+            <span className="text-sm text-red-100">Recording {stamp(Math.floor(time))}</span>
+            <span className="flex-1" />
+            <button type="button" className={chip(true)} onClick={stopRecording}>
+              Stop recording
+            </button>
+          </div>
+        ) : audio?.voice ? (
+          <>
+            {trackHead('voice', vbuf)}
+            {vbuf?.error && <p className="text-[11px] text-amber-300">{vbuf.error}</p>}
+            {slider('Volume', audio.voice.volume, 0, 1.5, 0.05, (v) => setTrack('voice', { volume: v }), pctShow)}
+            {slider('Starts at', audio.voice.start, 0, Math.max(0, Math.floor(duration - 1)), 0.1, (v) => setTrack('voice', { start: v }), secShow)}
+            {voicePast > 0.3 && <p className="text-[11px] text-amber-300">The voiceover runs {Math.round(voicePast * 10) / 10} s past the end of the video, so its end will be cut off.</p>}
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" className={chip(false)} onClick={lineUpCaptions} disabled={!vbuf?.buffer}>
+                Line up captions with my voice
+              </button>
+              <button type="button" className={chip(false)} onClick={startRecording} disabled={recording != null}>
+                Record again
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={chip(false)} onClick={startRecording} disabled={recording != null}>
+              Record voiceover
+            </button>
+            <button type="button" className={chip(false)} onClick={() => voiceFile.current?.click()}>
+              Upload voiceover
+            </button>
+          </div>
+        )}
+        <input ref={voiceFile} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.webm" onChange={pickAudio('voice')} className="hidden" aria-label="Voiceover file" />
+        <p className="text-[11px] leading-snug text-slate-500">Recording plays the video while you talk, so you can read the script in time. Drag the voice clip on the timeline to move it.</p>
+      </div>
+      {audioMsg && <p className={`text-xs ${audioMsg.ok ? 'text-emerald-300' : 'text-amber-300'}`}>{audioMsg.text || audioMsg}</p>}
+      <p className="text-[11px] leading-snug text-slate-500">Use music you have the rights to: platforms can mute videos with copyrighted songs. Your audio stays in this browser.</p>
+    </div>
+  );
+
   const styleControls = (
     <div className="space-y-2.5">
       <div className="flex flex-wrap gap-1.5">
@@ -1612,8 +1856,8 @@ export default function Studio() {
         </button>
       )}
       {isVideo && !thumbMode && (
-        <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady} className={primary}>
-          {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : imageryReady ? 'Save video' : 'Loading map imagery...'}
+        <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady || audioLoading || !!micRec} className={primary}>
+          {recording != null ? `Making video... ${Math.round(recording * 100)}%` : !fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : audioLoading ? 'Loading audio...' : 'Save video'}
         </button>
       )}
       {recording != null && (
@@ -1761,7 +2005,7 @@ export default function Studio() {
 
         {/* Preview and timeline. */}
         <section className="flex min-w-0 flex-col items-center gap-3 px-4 py-4 lg:overflow-y-auto" aria-label="Preview">
-          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 330 : 210}px) * ${aspect}))` }}>
+          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 330 + 32 * audioRows.length : 210}px) * ${aspect}))` }}>
             {thumbMode && (
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
                 {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
@@ -1799,7 +2043,7 @@ export default function Studio() {
                   <span className="text-xs font-semibold text-slate-400">Pick the moment</span>
                 ) : (
                   <>
-                    <button type="button" className={`${chip(true)} w-16`} onClick={() => (playing.current ? stop() : play())} disabled={recording != null}>
+                    <button type="button" className={`${chip(true)} w-16`} onClick={() => (playing.current ? stop() : play())} disabled={recording != null || !!micRec}>
                       {playing.current ? 'Pause' : 'Play'}
                     </button>
                     <span className="text-xs tabular-nums text-slate-400">
@@ -1815,7 +2059,7 @@ export default function Studio() {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} />
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} />
               <input
                 type="range"
                 min="0"
@@ -1856,6 +2100,11 @@ export default function Studio() {
                   {scriptEditor}
                 </Section>
               )
+            )}
+            {isVideo && !thumbMode && (
+              <Section id="audio" title="Audio" aside={[audio?.music && 'Music', audio?.voice && 'Voice'].filter(Boolean).join(' + ') || 'None'}>
+                {audioControls}
+              </Section>
             )}
             {isVideo && !thumbMode && script && (
               <Section id="captions" title="Captions" aside={captions ? `${cues.filter((c) => c.on).length} shown` : 'Off'}>

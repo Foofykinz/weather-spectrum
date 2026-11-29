@@ -3,7 +3,9 @@ import React, { useRef } from 'react';
 // The timeline: one block per script line (click to go there) and, with
 // captions on, one block per caption. Drag anywhere to scrub; drag a caption
 // to move it, or its edge to change its length (onCueTime(cue, from, to)).
-export default function Timeline({ script, cues, duration, time, onSeek, current, onCueTime, activeCue }) {
+// audio: [{ key, label, from, to, peaks, name, movable }] rows under the
+// captions; a movable clip drags along the timeline (onAudioMove(key, from)).
+export default function Timeline({ script, cues, duration, time, onSeek, current, onCueTime, activeCue, audio, onAudioMove }) {
   const ref = useRef(null);
   const drag = useRef(null); // { mode: 'scrub' } | { mode: 'move' | 'start' | 'end', cue, x0, from0, to0 }
   if (!duration) return null;
@@ -15,6 +17,12 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
   const perPx = () => duration / ref.current.getBoundingClientRect().width;
   const onDown = (e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
+    const clip = e.target.closest('[data-clip]');
+    const row = clip && audio?.find((a) => a.key === clip.dataset.clip);
+    if (row?.movable && onAudioMove) {
+      drag.current = { mode: 'clip', row, x0: e.clientX, from0: row.from };
+      return;
+    }
     const el = e.target.closest('[data-cue]');
     const cue = el && cues?.find((c) => c.key === el.dataset.cue);
     if (cue && onCueTime) {
@@ -33,6 +41,7 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
     if (!d) return;
     if (d.mode === 'scrub') return onSeek(secAt(e.clientX));
     const dt = (e.clientX - d.x0) * perPx();
+    if (d.mode === 'clip') return onAudioMove(d.row.key, Math.max(0, Math.min(duration - 0.5, Math.round((d.from0 + dt) * 20) / 20)));
     const len = d.to0 - d.from0;
     let from = d.from0;
     let to = d.to0;
@@ -51,6 +60,11 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
       <div className="w-14 shrink-0 space-y-1 pt-0.5 text-[11px] text-slate-500">
         <div className="flex h-9 items-center">Script</div>
         {cues && <div className="flex h-6 items-center">Captions</div>}
+        {audio?.map((a) => (
+          <div key={a.key} className="flex h-7 items-center">
+            {a.label}
+          </div>
+        ))}
       </div>
       <div ref={ref} className="relative flex-1 cursor-pointer touch-none select-none space-y-1" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={end} onPointerCancel={end}>
         <div className="relative h-9 overflow-hidden rounded bg-slate-900">
@@ -87,6 +101,27 @@ export default function Timeline({ script, cues, duration, time, onSeek, current
             })}
           </div>
         )}
+        {audio?.map((a) => (
+          <div key={a.key} className="relative h-7 overflow-hidden rounded bg-slate-900">
+            <div
+              data-clip={a.key}
+              className={`absolute inset-y-0.5 overflow-hidden rounded-sm border ${a.key === 'voice' ? 'border-emerald-300/50 bg-emerald-400/15' : 'border-violet-300/50 bg-violet-400/15'} ${a.movable ? 'cursor-grab' : ''}`}
+              style={{ left: pct(a.from), width: `calc(${pct(Math.min(duration, a.to) - a.from)} - 1px)` }}
+              title={a.movable ? `${a.name}. Drag to move it.` : a.name}
+            >
+              {a.peaks && (
+                <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${a.peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true">
+                  <path
+                    d={Array.from(a.peaks, (v, i) => `M${i + 0.5} ${50 - v * 46}V${50 + v * 46}`).join('')}
+                    stroke={a.key === 'voice' ? 'rgb(110 231 183 / 0.8)' : 'rgb(196 181 253 / 0.8)'}
+                    strokeWidth="0.7"
+                  />
+                </svg>
+              )}
+              <span className="pointer-events-none relative block truncate px-1.5 text-[10px] leading-6 text-slate-200">{a.name}</span>
+            </div>
+          </div>
+        ))}
         <div className="pointer-events-none absolute -bottom-0.5 -top-0.5 w-0.5 bg-amber-300" style={{ left: pct(time) }} />
       </div>
     </div>
