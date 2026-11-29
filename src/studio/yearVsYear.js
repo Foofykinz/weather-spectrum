@@ -47,22 +47,22 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
   function draw(ctx, t) {
     const at = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, ongoing ? `Through ${through}` : null);
     // Legend.
     ctx.textAlign = 'left';
     ctx.font = font(700, 40);
     ctx.fillStyle = accent;
-    ctx.fillRect(140, 372, 36, 36);
+    ctx.fillRect(140, 440, 36, 36);
     ctx.fillStyle = S.text;
-    ctx.fillText(String(year), 190, 404);
+    ctx.fillText(String(year), 190, 472);
     ctx.fillStyle = '#64748b';
-    ctx.fillRect(420, 372, 36, 36);
+    ctx.fillRect(420, 440, 36, 36);
     ctx.fillStyle = S.sub;
-    ctx.fillText(`${year - 1}${cut ? ' (same dates)' : ''}`, 470, 404);
+    ctx.fillText(`${year - 1}${cut ? ' (same dates)' : ''}`, 470, 472);
 
     // Bars: one row per month, growing in turn.
-    const top = 440;
-    const rowH = 48;
+    const top = 500; // under the brand badge
+    const rowH = 46;
     const x0 = 210;
     const maxW = 600;
     const grow = (k) => ease(clamp01((t - SEG.bars[0] - k * 0.9) / 0.9));
@@ -113,5 +113,5 @@ export function buildYearVsYear(thisList, prevList, year, opts = {}, now = new D
   }
 
   // Captions between the totals and the footer (there's no map here).
-  return { script, duration: SEG.totals[1], captionY: 1328, draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
+  return { script, duration: SEG.totals[1], captionY: 1136, draw, fileBase: `tornado-warnings-${year}-vs-${year - 1}` };
 }

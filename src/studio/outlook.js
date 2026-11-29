@@ -4,7 +4,7 @@ import {
   W, US_CAMERA, CARD_Y, clamp01, ease, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates,
   createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, cityList, font, S,
 } from './canvas';
-import { listNames, cardRows, inside, zoneForStates, timeIn } from './live';
+import { listNames, cardRows, inside, zoneForStates, timeIn, pointIn } from './live';
 
 // "Severe risk" short from the Storm Prediction Center's convective outlook
 // (src/broadcast/spc.js, the same files as the broadcast page). Categories,
@@ -79,21 +79,25 @@ export function buildOutlook(outlook, day, states, opts = {}) {
       at: SEG.areas,
       text: `The ${top.name} covers parts of ${topStates.length <= 5 ? listNames(topStates) : `${topStates.length} states, the most in ${listNames(topStates.slice(0, 3))}`}.${topCities.length ? ` Cities in it include ${listNames(topCities.map((c) => c.name))}.` : ''}`,
     },
-    { at: SEG.levels, text: present.length > 1 ? `Around it: ${listNames(present.filter((c) => c !== top).reverse().map((c) => `${an(c.name)} ${c.name}`))}.` : `That's the only severe risk area ${when}.` },
+    { at: SEG.levels, text: present.length > 1 ? `Around it ${present.length > 2 ? 'are' : 'is'} ${present.length > 2 ? `${listNames(present.filter((c) => c !== top).reverse().map((c) => c.short))} Risk areas` : `${an(present.find((c) => c !== top).name)} ${present.find((c) => c !== top).name} area`}.` : `That's the only severe risk area ${when}.` },
   ];
   if (SEG.hazards) {
-    const parts = hazardRows.map((r) => `${r.label.toLowerCase()} ${r.p.pct} percent`);
+    // "In the highest areas, there's a 15 percent chance of a tornado within 25
+    // miles of any point, 45 percent for damaging wind and 30 percent for large hail."
+    const word = { Tornado: 'a tornado', 'Damaging wind': 'damaging wind', 'Large hail': 'large hail' };
+    const [h0, ...hRest] = hazardRows;
+    const more = hRest.map((r) => `${r.p.pct} percent for ${word[r.label]}`);
     const sig = hazardRows.some((r) => r.label === 'Tornado' && r.p.significant);
     script.push({
       at: SEG.hazards,
-      text: `In the highest areas, the chance within 25 miles of a point: ${listNames(parts)}.${sig ? ' SPC also outlines an area where strong tornadoes, EF2 or stronger, are possible.' : ''}`,
+      text: `In the highest areas, there's a ${h0.p.pct} percent chance of ${word[h0.label]} within 25 miles of any point${more.length ? `, ${more.length > 1 ? `${more.slice(0, -1).join(', ')} and ${more[more.length - 1]}` : more[0]}` : ''}.${sig ? ' SPC also outlines an area where strong tornadoes, EF2 or stronger, are possible.' : ''}`,
     });
   }
 
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, longDate);
     const grow = ease(clamp01((t - 0.4) / 1.2));
     drawMap(ctx, camera(t), {
       layers: [
@@ -106,6 +110,16 @@ export function buildOutlook(outlook, day, states, opts = {}) {
           alpha: grow,
         },
       ],
+      // The top risk named on the map; every level's name while they're listed.
+      tags:
+        name === 'levels'
+          ? present.map((c) => {
+              const f = outlook.features.filter((x) => x.properties.LABEL === c.id).sort((a, b) => ringsOf(b.geometry).flat().length - ringsOf(a.geometry).flat().length)[0];
+              return { at: toWorld(pointIn(ringsOf(f.geometry))), text: c.short, color: DEFAULT_FILL[c.id] };
+            })
+          : name === 'areas' && seg.local(t, 'areas') > 1.3
+            ? [{ at: toWorld(pointIn(ringsOf(topFeats[0].geometry))), text: `${top.name} (${top.level} of 5)`, color: DEFAULT_FILL[top.id] }]
+            : [],
     });
 
     const cardY = CARD_Y;

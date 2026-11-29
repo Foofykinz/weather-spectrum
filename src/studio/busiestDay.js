@@ -53,7 +53,7 @@ export function buildBusiestDay(list, period, states, opts = {}, now = new Date(
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, longDate(first));
     const now2 = name === 'hook' ? null : name === 'play' ? clockAt(t) : last;
     let shown = 0;
     if (now2) while (shown < n && warnings[shown].issued <= now2) shown++;

@@ -111,7 +111,7 @@ export function buildOnThisDay(t, dayCount, states, opts = {}) {
   function draw(ctx, tt) {
     const name = seg.at(tt);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(tt / 0.5));
+    drawHeader(ctx, hook, clamp01(tt / 0.5), undefined, dateLabel);
     const c = camera(tt);
     const grow = ease(clamp01((tt - SEG.track[0] - 0.2) / 2.6));
     const tracks = name === 'hook' || !hasTrack ? [] : [{ from, to: [from[0] + (to[0] - from[0]) * grow, from[1] + (to[1] - from[1]) * grow], color: '#ef4444', width: widthPx(c.k) }];

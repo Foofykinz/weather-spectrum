@@ -107,7 +107,7 @@ export function buildReports(reports, day, states, opts = {}, live = false) {
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, dateLabel);
     let shown = name === 'hook' ? 0 : n;
     const clock = name === 'play' ? clockAt(t) : null;
     if (clock) {
@@ -116,7 +116,14 @@ export function buildReports(reports, day, states, opts = {}, live = false) {
     }
     // Hail and wind under tornado reports.
     const points = world.slice(0, shown).sort((a, b) => (a.id === 'tornado') - (b.id === 'tornado'));
-    drawMap(ctx, camera(t), { points });
+    const tags =
+      name === 'top'
+        ? [
+            hail && seg.local(t, 'top') > 0.3 ? { at: toWorld([hail.lon, hail.lat]), text: `${hail.mag} in hail`, color: KINDS.HAIL.color } : null,
+            gust && seg.local(t, 'top') > 0.7 ? { at: toWorld([gust.lon, gust.lat]), text: `${gust.mag} mph gust`, color: KINDS['TSTM WND GST'].color } : null,
+          ].filter(Boolean)
+        : [];
+    drawMap(ctx, camera(t), { points, tags });
 
     const cardY = CARD_Y;
     ctx.textAlign = 'center';

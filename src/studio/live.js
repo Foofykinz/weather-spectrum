@@ -71,6 +71,22 @@ export function inside(rings, lon, lat) {
   }
   return hit;
 }
+// A spot inside a shape (lon/lat rings) for a label: the middle of its box if
+// that's inside, else the middle of its largest ring's box, else a point on it.
+export function pointIn(rings) {
+  if (!rings?.length) return null;
+  const mid = (rs) => {
+    let a = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const r of rs) for (const [x, y] of r) a = [Math.min(a[0], x), Math.min(a[1], y), Math.max(a[2], x), Math.max(a[3], y)];
+    return [(a[0] + a[2]) / 2, (a[1] + a[3]) / 2];
+  };
+  const m = mid(rings);
+  if (inside(rings, m[0], m[1])) return m;
+  const big = rings.reduce((b, r) => (r.length > b.length ? r : b), rings[0]);
+  const m2 = mid([big]);
+  if (inside(rings, m2[0], m2[1])) return m2;
+  return big[Math.floor(big.length / 2)];
+}
 // Cities inside any of these warnings, largest first, with the most urgent warning covering each.
 function citiesIn(warnings) {
   const out = [];
@@ -221,7 +237,7 @@ export function buildLiveNow(warnings, states, opts = {}, asOf = new Date()) {
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, `As of ${at(asOf)}`);
     const shown = Math.ceil(items.length * ease(clamp01((t - 0.3) / 1.6)));
     drawMap(ctx, camera(t), { layers: [{ ...warningLayer(items, name === 'tornado' ? notTor : none), shown }] });
 
@@ -334,8 +350,9 @@ export function buildLiveOne(w, states, opts = {}, asOf = new Date()) {
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
-    drawMap(ctx, camera(t), { layers: [{ ...warningLayer([item], none), shown: t > 1.2 ? 1 : 0 }] });
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, `Issued ${at(w.sent)}`);
+    const tag = t > 2 ? [{ at: toWorld(pointIn(ringsOf(w.geometry))), text: `${w.type.short} until ${at(w.ends).replace(/ [A-Z]{3,4}$/, '')}`, color: w.type.color }] : [];
+    drawMap(ctx, camera(t), { layers: [{ ...warningLayer([item], none), shown: t > 1.2 ? 1 : 0 }], tags: tag });
 
     const cardY = CARD_Y;
     ctx.textAlign = 'center';

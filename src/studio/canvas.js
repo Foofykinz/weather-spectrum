@@ -8,6 +8,8 @@ export const W = 1080;
 export let H = 1920; // the frame height: 1920 for videos, 1350 for feed posts (setFrame)
 let FOOT_Y = 1400; // baseline of the name in the footer
 let CREDIT_W = 720; // how wide the credit may run
+let FOOT_IN_MAP = true; // videos: name and credit on the map (more room for the map)
+let STATE_LABELS = true; // state names on the map by default
 export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 // Layout for phone apps: TikTok, Reels and Shorts cover about the bottom
 // quarter (captions, username, sound) and a strip on the right (like,
@@ -16,14 +18,15 @@ export const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 // buttons.
 export const SAFE_BOTTOM = 1500;
 export const SAFE_RIGHT = 900;
-export const MAP = { x: 40, y: 370, w: 1000, h: 600, r: 28 };
+export const MAP = { x: 0, y: 312, w: 1080, h: 800, r: 0 };
 // Videos (1080 x 1920) or feed posts (1080 x 1350, 4:5). Set before building
 // and before drawing; the map area and footer move with it.
 const FRAMES = {
-  video: { h: 1920, map: { x: 40, y: 370, w: 1000, h: 600, r: 28 }, foot: 1400, creditW: 720 }, // clear of the apps' buttons
-  post: { h: 1350, map: { x: 40, y: 250, w: 1000, h: 700, r: 28 }, foot: 1262, creditW: 1000 },
+  // Videos: the map edge to edge and tall; the name and credit sit on the map, the numbers under it, all above what the apps cover.
+  video: { h: 1920, map: { x: 0, y: 312, w: 1080, h: 800, r: 0 }, foot: 0, creditW: 1020, footInMap: true, stateLabels: true },
+  post: { h: 1350, map: { x: 40, y: 250, w: 1000, h: 700, r: 28 }, foot: 1262, creditW: 1000, footInMap: false, stateLabels: false },
   // Forecast briefings: the map edge to edge between the header band and the facts strip.
-  briefing: { h: 1350, map: { x: 0, y: 196, w: 1080, h: 880, r: 0 }, foot: 1268, creditW: 1020 },
+  briefing: { h: 1350, map: { x: 0, y: 196, w: 1080, h: 880, r: 0 }, foot: 1268, creditW: 1020, footInMap: false, stateLabels: true },
 };
 export function setFrame(kind) {
   const f = FRAMES[kind] || FRAMES.video;
@@ -31,8 +34,10 @@ export function setFrame(kind) {
   Object.assign(MAP, f.map);
   FOOT_Y = f.foot;
   CREDIT_W = f.creditW;
+  FOOT_IN_MAP = f.footInMap;
+  STATE_LABELS = f.stateLabels;
 }
-export const CARD_Y = 1010; // where each template's numbers start
+export const CARD_Y = 1140; // where each template's numbers start (under the map)
 export const LOWER_48 = { w: -125, e: -66.9, s: 24.4, n: 49.4 };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -45,12 +50,13 @@ const hexRgb = (hex) => {
 const fade = (hex, a) => `rgba(${hexRgb(hex).join(',')},${a})`;
 export const DEFAULT_STYLE = { font: 'inter', title: '#ffffff', text: '#ffffff', accent: null, bg: '#0b1220', titleScale: 1, textScale: 1 };
 // captionY: the center of the caption box when captions are on (city names stay out of it).
-export const S = { captionY: null, head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
+export const S = { captionY: null, accent: '#38bdf8', head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
 // style: DEFAULT_STYLE's fields; fontDef: an entry of FONTS (radar/post.js).
-export function setStyle(style, fontDef, captionY = null) {
+export function setStyle(style, fontDef, captionY = null, accent = null) {
   const st = { ...DEFAULT_STYLE, ...style };
   Object.assign(S, {
     captionY,
+    accent: st.accent || accent || '#38bdf8',
     head: fontDef ? `${fontDef.head}, ${FONT}` : FONT,
     body: fontDef ? `${fontDef.body}, ${FONT}` : FONT,
     headWeight: fontDef?.headWeight === 400 ? 400 : null,
@@ -306,6 +312,7 @@ function drawCities(ctx, cam, px) {
     const [mx, my] = px([c.x, c.y]);
     if (mx < 8 || my < 22 || mx + c.w > MAP.w - 8 || my > MAP.h - 22) continue;
     if (S.captionY != null && Math.abs(MAP.y + my - S.captionY) < 62) continue;
+    if (FOOT_IN_MAP && my < 120 && mx < 560) continue; // under the brand badge
     const x = MAP.x + mx;
     const y = MAP.y + my;
     ctx.beginPath();
@@ -324,12 +331,25 @@ function drawCities(ctx, cam, px) {
   ctx.textBaseline = 'alphabetic';
 }
 
+let siteLogo = null;
+let siteLogoP = null;
+const loadSiteLogo = () =>
+  (siteLogoP ||= new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      siteLogo = img;
+      res(img);
+    };
+    img.onerror = () => res(null);
+    img.src = '/logo-96.png';
+  }));
+
 // Downloads the imagery for these camera positions (and a coarser level for
 // the glides between them), so a recording never shows a missing tile.
 export function preloadBackdrop(backdrop, cams) {
   const bd = BACKDROPS[backdrop];
-  if (!bd?.url) return loadCities();
-  const jobs = [loadCities(), ...(bd.counties ? [loadCounties()] : [])];
+  if (!bd?.url) return Promise.all([loadCities(), loadSiteLogo()]);
+  const jobs = [loadCities(), loadSiteLogo(), ...(bd.counties ? [loadCounties()] : [])];
   const urls = new Set();
   for (const cam of cams) {
     const z = zoomFor(cam, bd.maxZoom);
@@ -405,7 +425,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     return labelAt;
   };
-  function drawStateLabels(ctx, cam, px) {
+  // avoid: screen points of tags (a state name steps aside for them).
+  function drawStateLabels(ctx, cam, px, avoid = []) {
     // Only once the map is close enough for the names to fit.
     if (cam.k < 26) return;
     const size = Math.round(Math.max(24, Math.min(40, cam.k * 0.42)));
@@ -426,7 +447,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         const [cx, cy] = px([c.x, c.y]);
         return cx - 8 < x + half && cx + c.w > x - half && Math.abs(cy - y) < size * 0.5 + 18;
       });
-      if (hit) continue;
+      if (hit || avoid.some(([ax, ay]) => Math.abs(ax - x) < half + 60 && ay - y > -20 && ay - y < 90)) continue;
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.strokeText(name, MAP.x + x, MAP.y + y);
@@ -439,7 +460,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
 
   // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
   // paths: [{ pts: world [x, y][], color, width (px) }] (surveyed tornado paths).
-  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], stateLabels = false } = {}) {
+  // tags: [{ at: world [x, y], text, color }] (labels pinned to places).
+  return function drawMap(ctx, cam, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
     const camKey = `${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
     // While the camera moves, draw with tiles already here and download none:
@@ -680,8 +702,40 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.stroke();
     }
-    if (stateLabels) drawStateLabels(ctx, cam, px);
+    if (stateLabels) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
     if (cityLabels) drawCities(ctx, cam, px);
+    // Tags: a pill above the spot, pointing down at it.
+    for (const tg of tags) {
+      const [x, y] = px(tg.at);
+      const X = MAP.x + x;
+      const Y = MAP.y + y;
+      ctx.font = `800 ${Math.round(32 * S.textScale)}px ${S.body}`;
+      const w = ctx.measureText(tg.text).width + 34;
+      const h = Math.round(48 * S.textScale);
+      const bx = Math.max(MAP.x + 8, Math.min(X - w / 2, MAP.x + MAP.w - w - 8));
+      const by = Math.max(MAP.y + 8, Y - h - 16);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.5)';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = 'rgba(8,12,22,0.88)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, w, h, 10);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = tg.color || '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(Math.max(bx + 12, Math.min(X, bx + w - 12)) - 9, by + h);
+      ctx.lineTo(Math.max(bx + 12, Math.min(X, bx + w - 12)) + 9, by + h);
+      ctx.lineTo(X, Math.min(Y - 4, by + h + 12));
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(bx, by + h - 5, w, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tg.text, bx + w / 2, by + h / 2 - 2);
+      ctx.textBaseline = 'alphabetic';
+    }
     ctx.restore();
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -697,27 +751,49 @@ export function drawBackground(ctx) {
   g.addColorStop(1, `rgb(${hexRgb(S.bg).map((v) => Math.min(255, Math.round(v * 1.12 + 6))).join(',')})`); // a touch lighter at the bottom
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
+  if (FOOT_IN_MAP) {
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(28, MAP.y + MAP.h + 18, W - 56, 1494 - (MAP.y + MAP.h + 18), 24);
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
 }
 
-// Big header text, up to 4 lines, centered around y.
-export function drawHeader(ctx, text, alpha = 1, y = 230) {
+// Big header text (up to 3 lines) and an optional second line in the accent
+// color (the date or period); in videos, an accent bar along the map's top.
+export function drawHeader(ctx, text, alpha = 1, y = 196, sub = null) {
   ctx.globalAlpha = alpha;
   ctx.fillStyle = S.title;
   ctx.textAlign = 'center';
-  // The chosen size, made smaller only when the title wouldn't fit between
-  // the top of the frame and the map (3 lines, about 230 px).
+  const room = sub ? 176 : 232;
+  const cy = sub ? 160 : y;
+  // The chosen size, made smaller only when the title wouldn't fit above the map.
   let k = S.titleScale;
   let lines;
   for (;;) {
     ctx.font = `${S.headWeight || 800} ${Math.round(70 * k)}px ${S.head}`;
     lines = wrapText(ctx, text, 960);
-    if ((lines.length <= 3 && lines.length * 84 * k <= 260) || k < 0.55) break;
+    if ((lines.length <= (sub ? 2 : 3) && lines.length * 84 * k <= room) || k < 0.55) break;
     k *= 0.93;
   }
-  lines.slice(0, 3).forEach((line, i, arr) => ctx.fillText(line, W / 2, y + i * 84 * k - (arr.length - 1) * 38 * k));
+  lines.slice(0, 3).forEach((line, i, arr) => ctx.fillText(line, W / 2, cy + i * 84 * k - (arr.length - 1) * 38 * k));
+  if (sub) {
+    ctx.fillStyle = S.accent;
+    ctx.font = `700 ${Math.round(34 * S.textScale)}px ${S.body}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+    ctx.fillText(String(sub).toUpperCase(), W / 2, MAP.y - 30, 1000);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
   ctx.globalAlpha = 1;
+  if (FOOT_IN_MAP) {
+    ctx.fillStyle = S.accent;
+    ctx.fillRect(0, MAP.y - 6, W, 6);
+  }
 }
 
 // The data credit plus the imagery's, when there is imagery.
@@ -725,6 +801,57 @@ export const withImagery = (credit, backdrop) => (BACKDROPS[backdrop]?.credit ? 
 
 // Footer: the logo (or name) and the data credit. opts: { logo, footer }.
 export function drawFooter(ctx, opts, credit) {
+  if (FOOT_IN_MAP && !opts.noMap) {
+    // The brand: logo and name in a badge at the map's top left.
+    ctx.save();
+    const logo = opts.logo || siteLogo;
+    const name = opts.footer ?? 'theweatherspectrum.com';
+    const lh = name ? 56 : 76;
+    const lw = logo ? (logo.naturalWidth / logo.naturalHeight) * lh : 0;
+    ctx.font = `800 ${Math.round(30 * S.textScale)}px ${S.body}`;
+    const tw = name ? ctx.measureText(name).width : 0;
+    const bw = 28 + (logo ? lw : 0) + (logo && name ? 16 : 0) + tw + 24;
+    const bh = lh + 22;
+    const bx = MAP.x + 18;
+    const by = MAP.y + 18;
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(8,12,22,0.8)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, 14);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = S.accent;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, 7, bh, [14, 0, 0, 14]);
+    ctx.fill();
+    if (logo) ctx.drawImage(logo, bx + 22, by + 11, lw, lh);
+    if (name) {
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(name, bx + 22 + (logo ? lw + 16 : 0), by + bh / 2 + 1);
+      ctx.textBaseline = 'alphabetic';
+    }
+    ctx.font = `500 21px ${S.body}`;
+    const lines = [];
+    for (const word of credit.split(' ')) {
+      const cur = lines[lines.length - 1];
+      if (cur != null && ctx.measureText(`${cur} ${word}`).width <= MAP.w - 48) lines[lines.length - 1] = `${cur} ${word}`;
+      else lines.push(word);
+    }
+    const strip = 18 + lines.length * 25;
+    const g = ctx.createLinearGradient(0, MAP.y + MAP.h - strip - 20, 0, MAP.y + MAP.h);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.7)');
+    ctx.fillStyle = g;
+    ctx.fillRect(MAP.x, MAP.y + MAP.h - strip - 20, MAP.w, strip + 20);
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.textAlign = 'left';
+    lines.forEach((line, i) => ctx.fillText(line, MAP.x + 24, MAP.y + MAP.h - 14 - (lines.length - 1 - i) * 25));
+    ctx.restore();
+    return;
+  }
   ctx.textAlign = 'center';
   if (opts.logo) {
     const lh = 70;

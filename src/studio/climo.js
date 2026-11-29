@@ -47,7 +47,7 @@ export function buildMonthRisk(clim, summary, hazardId, month, states, opts = {}
   function draw(ctx, t) {
     const at = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, `${years[0]} to ${years[1]} average`);
     const camT = ease(clamp01((t - SEG.typical[0]) / 1.2));
     drawMap(ctx, mixCam(US_CAMERA, cam, camT), {
       layers: [
@@ -124,7 +124,7 @@ export function buildSeasonSweep(clim, summary, hazardId, states, opts = {}) {
   function draw(ctx, t) {
     const at = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, `${years[0]} to ${years[1]} average`);
     const local = t - SEG.months[0];
     const i = at === 'hook' ? -1 : Math.min(11, Math.floor(local / STEP));
     const fadeIn = at === 'months' ? ease(clamp01((local - i * STEP) / 0.4)) : 1;

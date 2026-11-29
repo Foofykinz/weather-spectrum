@@ -12,6 +12,7 @@ import { historyOn, buildEpisodeDay, buildLandfall } from '../studio/weatherHist
 import { drawCaptions, CAPTION_Y } from '../studio/captions';
 import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
+import { paced } from '../studio/pacing';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
 } from '../studio/posts';
@@ -351,7 +352,12 @@ export default function Studio() {
   // Kept while the script's own words stay the same (a new title doesn't clear them); a different script starts fresh.
   const scriptKey = video?.script ? video.script.map((s) => s.text).join('|') : '';
   useEffect(() => setEdits({}), [scriptKey]);
-  const script = useMemo(() => (video?.script ? video.script.map((s, i) => (edits[i] != null ? { ...s, text: edits[i] } : s)) : null), [video, edits]);
+  const edited = useMemo(() => (video?.script ? video.script.map((s, i) => (edits[i] != null ? { ...s, text: edits[i] } : s)) : null), [video, edits]);
+  // Timing fitted to the script (paced.js): parts hold until their line has been read.
+  const timed = useMemo(() => (video?.draw && !video.still && edited ? paced(video, edited) : null), [video, edited]);
+  const script = timed ? timed.script : edited;
+  const duration = timed ? timed.duration : video?.duration || 0;
+  const drawVideo = (ctx, t) => (timed ? timed.draw(ctx, t) : video.draw(ctx, t));
   // Download the map imagery the video uses, then draw it.
   useEffect(() => {
     let alive = true;
@@ -433,9 +439,9 @@ export default function Studio() {
     const c = canvas.current;
     if (!c || !video?.draw) return;
     setFrame(video.briefing ? 'briefing' : video.still ? 'post' : 'video');
-    setStyle(style, fontDef, captions && !video.still ? video.captionY || CAPTION_Y : null);
+    setStyle(style, fontDef, captions && !video.still ? video.captionY || CAPTION_Y : null, T.accentSolid);
     const ctx = c.getContext('2d');
-    video.draw(ctx, t);
+    drawVideo(ctx, t);
     if (captions && !video.still) drawCaptions(ctx, script, t, video.captionY);
   };
   useEffect(() => {
@@ -461,12 +467,12 @@ export default function Studio() {
   };
   const play = () => {
     stop();
-    const from = time >= video.duration ? 0 : time; // at the end: start over
+    const from = time >= duration ? 0 : time; // at the end: start over
     const start = performance.now() - from * 1000;
     const tick = (n) => {
       const t = (n - start) / 1000;
-      if (t >= video.duration) {
-        setTime(video.duration);
+      if (t >= duration) {
+        setTime(duration);
         playing.current = null;
         return;
       }
@@ -507,14 +513,14 @@ export default function Studio() {
     setRecording(0);
     try {
       setFrame('video');
-      setStyle(style, fontDef, captions ? video.captionY || CAPTION_Y : null);
+      setStyle(style, fontDef, captions ? video.captionY || CAPTION_Y : null, T.accentSolid);
       const drawFrame = (t) => {
         const ctx = canvas.current.getContext('2d');
-        video.draw(ctx, t);
+        drawVideo(ctx, t);
         if (captions) drawCaptions(ctx, script, t, video.captionY);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
-      const made = (await renderMp4(canvas.current, drawFrame, video.duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, video.duration, { onProgress: setRecording }));
+      const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording }));
       const { blob, ext } = made;
       const name = fileName(ext);
       const file = new File([blob], name, { type: blob.type });
@@ -633,7 +639,7 @@ export default function Studio() {
                   <input
                     type="range"
                     min="0"
-                    max={video.duration}
+                    max={duration}
                     step="0.05"
                     value={time}
                     onChange={(e) => {

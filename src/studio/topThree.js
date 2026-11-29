@@ -1,4 +1,5 @@
 import { STATES } from '../warnings/history';
+import { pointIn } from './live';
 import {
   W, US_CAMERA, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates, phraseFor,
   createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, CARD_Y, SAFE_RIGHT, font, S,
@@ -24,6 +25,8 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
   const accent = opts.accent || '#38bdf8';
   const hook = opts.hook || `The 3 states with the most tornado warnings ${phrase}`;
 
+  // Second line: how far the count goes, while the period is still going.
+  const sub = /so far/.test(phrase) ? `Through ${now.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}` : null;
   const drawMap = createMapRenderer(worldStates(states), accent, opts.backdrop);
   const warnings = list.map((w) => ({ states: w.states, rings: ringsOf(w.geometry).map((r) => r.map(toWorld)) }));
   const seg = segmenter(SEG);
@@ -48,7 +51,7 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
     const name = seg.at(t);
     const focus = focusOf[name];
     drawBackground(ctx);
-    drawHeader(ctx, name === 'recap' ? `Most tornado warnings ${phrase}` : hook, clamp01(t / 0.5));
+    drawHeader(ctx, name === 'recap' ? `Most tornado warnings ${phrase}` : hook, clamp01(t / 0.5), undefined, sub);
     const shown = name === 'hook' ? Math.floor(warnings.length * ease(clamp01((t - 0.3) / 2.6))) : warnings.length;
     drawMap(ctx, camera(t), {
       focus: focus?.code || null,
@@ -61,6 +64,8 @@ export function buildTopThree(list, period, states, opts = {}, now = new Date())
           fill: (w) => (focus && w.states.includes(focus.code) ? 'rgba(239,68,68,0.55)' : focus ? 'rgba(239,68,68,0.10)' : 'rgba(239,68,68,0.32)'),
         },
       ],
+      // The count on the state itself, once the camera has arrived.
+      tags: focus && seg.local(t, name) > 1.2 ? [{ at: toWorld(pointIn(states[focus.code])), text: `${fmt(focus.n)} warnings`, color: accent }] : [],
     });
 
     const cardY = CARD_Y;

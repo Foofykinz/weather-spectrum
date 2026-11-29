@@ -188,7 +188,7 @@ export function buildEpisodeDay(e, shapes, states, opts = {}) {
   function draw(ctx, t) {
     const at = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, dateText);
     const grow = ease(clamp01((t - 1.4) / 1.6));
     drawMap(ctx, camera(t), {
       layers: [
@@ -270,12 +270,13 @@ export function buildLandfall(h, states, opts = {}) {
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, longDate(h.d));
     const grow = clamp01((t - SEG.track[0] + 0.2) / 5.5);
     const n = name === 'hook' ? 0 : Math.ceil(segs.length * grow);
     const shownSegs = segs.slice(0, n).map((s) => ({ ...s, width: 7 }));
     const points = n >= landIdx ? [{ at: toWorld(h.at), color: '#ffffff', r: 12 }] : [];
-    drawMap(ctx, camera(t), { tracks: shownSegs, points });
+    const tags = n >= landIdx && name !== 'hook' ? [{ at: toWorld(h.at), text: `Landfall: Category ${h.cat}`, color: CAT_COLORS[h.cat] }] : [];
+    drawMap(ctx, camera(t), { tracks: shownSegs, points, tags });
     const cardY = CARD_Y;
     ctx.textAlign = 'center';
     if (name === 'hook') {

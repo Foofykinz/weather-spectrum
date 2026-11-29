@@ -12,8 +12,66 @@ import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
 // official record with NWS survey paths, or preliminary surveys this year).
 
 const mi1 = (v) => Math.round(v * 10) / 10;
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+// Numbers as they'd be said: one to nine in words, the rest as figures.
+const say = (n) => (n < 10 ? WORDS[n] : fmt(n));
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// The counts by rating as a spoken sentence: "Two were rated EF3, seven EF2,
+// 53 EF1 and 23 EF0." Then deaths and injuries, if any.
+function ratingSentence(ratingsDesc, deaths, injuries, all) {
+  const rated = ratingsDesc.filter(([r]) => !/U$/.test(r));
+  const unrated = ratingsDesc.filter(([r]) => /U$/.test(r)).reduce((k, [, v]) => k + v.n, 0);
+  let text = '';
+  if (rated.length) {
+    const [first, ...rest] = rated;
+    const one = first[1].n === 1;
+    text = `${cap(say(first[1].n))} ${one ? 'was' : 'were'} rated ${first[0]}`;
+    const more = rest.map(([r, v]) => `${say(v.n)} ${r}`);
+    if (more.length === 1) text += ` and ${more[0]}`;
+    else if (more.length) text += `, ${more.slice(0, -1).join(', ')} and ${more[more.length - 1]}`;
+    text += '.';
+  }
+  if (unrated) text += ` ${cap(say(unrated))} ${unrated === 1 ? "wasn't" : "weren't"} given a rating.`;
+  if (deaths || injuries) {
+    const parts = [deaths ? `killed ${say(deaths)} ${deaths === 1 ? 'person' : 'people'}` : null, injuries ? `injured ${say(injuries)} ${injuries === 1 ? 'person' : 'people'}` : null].filter(Boolean);
+    text += ` ${all ? 'Together they' : 'In this area they'} ${parts.join(' and ')}.`;
+  }
+  return text.trim();
+}
 const widthText = (yd) => (yd >= 880 ? `${mi1(yd / 1760)} miles` : `${fmt(yd)} yards`);
-const ratingWidth = (mag) => [5, 5.5, 6.5, 7.5, 9, 10.5][Math.max(0, mag)];
+const ratingWidth = (mag) => [6, 7, 8.5, 10, 12, 13.5][Math.max(0, mag)];
+
+// Counts by rating as bars: chip, rating, a bar as long as its share of the
+// biggest count, and the count. rows: [{ label, n, color }].
+function ratingBars(ctx, rows, y0, step, max, a = () => 1) {
+  rows.forEach((r, i) => {
+    const y = y0 + i * step;
+    ctx.globalAlpha = a(i);
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.roundRect(80, y - 26, 30, 30, 7);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = S.text;
+    ctx.font = font(800, 42);
+    ctx.fillText(r.label, 126, y);
+    const w = Math.max(8, 520 * (max ? r.n / max : 0));
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.roundRect(260, y - 24, 520, 26, 13);
+    ctx.fill();
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.roundRect(260, y - 24, w, 26, 13);
+    ctx.fill();
+    ctx.textAlign = 'right';
+    ctx.fillStyle = S.text;
+    ctx.font = font(800, 42);
+    ctx.fillText(fmt(r.n), 900, y);
+    ctx.globalAlpha = 1;
+  });
+}
 
 // The first `f` (0..1) of a path, measured along it.
 function partOf(pts, f) {
@@ -50,7 +108,9 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
   const accent = opts.accent || '#38bdf8';
   const stateCodes = list.flatMap((t) => (t.states.length ? t.states : []));
   const zone = zoneForStates(stateCodes.length ? stateCodes : ['OK']);
-  const at = timeIn(zone);
+  const timeOnly = timeIn(zone);
+  // With more than one day, the day goes in front ("Fri 9:08 PM CDT"), so the clock never seems to run backwards.
+  const at = (d) => (days > 1 ? `${new Date(d).toLocaleDateString('en-US', { timeZone: zone, weekday: 'short' })} ${timeOnly(d)}` : timeOnly(d));
   const top = list.slice().sort((a, b) => b.mag - a.mag || b.fat - a.fat || b.len - a.len)[0];
   const deaths = list.reduce((s, t) => s + t.fat, 0);
   const injuries = list.reduce((s, t) => s + t.inj, 0);
@@ -68,6 +128,13 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
   };
   const dateText = start.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const lastDay = new Date(start.getTime() + (days - 1) * 86400e3);
+  // "May 20, 2013" or "March 14 and 15, 2025" (or "March 31 and April 1, 2025").
+  const md = (d, month = true) => d.toLocaleDateString('en-US', { timeZone: 'UTC', month: month ? 'long' : undefined, day: 'numeric' });
+  const sameMonth = start.getUTCMonth() === lastDay.getUTCMonth();
+  const shortDate =
+    days === 1
+      ? start.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })
+      : `${md(start)}${days > 2 ? ` to ` : ' and '}${sameMonth ? md(lastDay, false) : md(lastDay)}, ${lastDay.getUTCFullYear()}`;
   const when = days === 1 ? dateText : `${start.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric' })} to ${lastDay.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}`;
 
   const P = Math.max(9, Math.min(16, 8 + n * 0.12)); // drawing time grows with the count
@@ -99,26 +166,30 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
   const script = [
     {
       at: SEG.hook,
-      text:
-        n === total
-          ? `${days === 1 ? `On ${dateText}` : `From ${when}`}, ${plural(n, 'tornado', 'tornadoes')} touched down${stateNames.length ? ` across ${listNames(stateNames.slice(0, 3))}${stateNames.length > 3 ? ` and ${plural(stateNames.length - 3, 'other state')}` : ''}` : ''}.`
-          : `${days === 1 ? `On ${dateText}` : `From ${when}`}, ${plural(total, 'tornado', 'tornadoes')} touched down in the US. Here are the ${fmt(n)}${stateNames.length ? ` across ${listNames(stateNames.slice(0, 3))}` : ' in this area'}.`,
+      // Short, for the first seconds; where they were comes next.
+      // Current-year counts are from preliminary surveys, and the line says so.
+      text: official
+        ? `${plural(total, 'tornado', 'tornadoes')} touched down ${days === 1 ? `on ${shortDate}` : shortDate}.`
+        : `Preliminary NWS surveys show ${plural(total, 'tornado', 'tornadoes')} ${days === 1 ? `on ${shortDate}` : shortDate}.`,
     },
-    { at: SEG.play, text: `Here's every track, in the order they touched down.` },
+    {
+      at: SEG.play,
+      text: `${n === total ? "Here's every track" : `Here are the ${fmt(n)} in this area`}${stateNames.length > 3 ? `, across ${fmt(stateNames.length)} states, the most in ${listNames(stateNames.slice(0, 3))},` : stateNames.length ? `, across ${listNames(stateNames)},` : ''} in the order they touched down.`,
+    },
     {
       at: SEG.top,
-      text: `The strongest was ${named(top) ? `the ${named(top)} ${top.rating}` : `${/^E?F[0-9]/.test(top.rating) ? `an ${top.rating}` : 'a tornado'} ${place(top)}`}${top.len ? `, on the ground for ${mi1(top.len)} miles` : ''}${top.wid ? ` and up to ${widthText(top.wid)} wide` : ''}.${top.fat ? ` It killed ${plural(top.fat, 'person', 'people')}.` : ''}`,
+      text: `The strongest was ${named(top) ? `the ${named(top)} ${top.rating}` : `${/^E?F[0-9]/.test(top.rating) ? `an ${top.rating}` : 'a tornado'} ${place(top)}`}${top.len ? `, on the ground for ${mi1(top.len)} miles` : ''}${top.wid ? ` and up to ${widthText(top.wid)} wide` : ''}.${top.fat ? ` It killed ${say(top.fat)} ${top.fat === 1 ? 'person' : 'people'}.` : ''}`,
     },
     {
       at: SEG.sum,
-      text: `${listNames(ratingsDesc.slice(0, 4).map(([r, v]) => `${fmt(v.n)} ${r}`))}.${deaths ? ` ${n === total ? 'In all' : 'In this area'}, ${plural(deaths, 'death')}${injuries ? ` and ${plural(injuries, 'injury', 'injuries')}` : ''}.` : ''}`,
+      text: ratingSentence(ratingsDesc, deaths, injuries, n === total),
     },
   ];
 
   function draw(ctx, t) {
     const name = seg.at(t);
     drawBackground(ctx);
-    drawHeader(ctx, hook, clamp01(t / 0.5));
+    drawHeader(ctx, hook, clamp01(t / 0.5), undefined, when);
     const focus = name === 'top';
     const paths = [];
     // Weaker first so stronger paths sit on top; the strongest last of all.
@@ -130,7 +201,9 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
       const dim = focus && !isTop;
       paths.push({ pts: partOf(world[i], f), color: `${ratingColor(list[i].mag)}${dim ? hex(0.35) : 'ff'}`, width: ratingWidth(list[i].mag) + (isTop && focus ? 3 : 0) });
     }
-    drawMap(ctx, camera(t), { paths });
+    // One label only: the strongest tornado, in its close-up.
+    const tags = name === 'top' ? [{ at: toWorld(top.path[Math.floor(top.path.length / 2)]), text: `${top.rating}${named(top) ? ` ${named(top)}` : ''}`, color: ratingColor(top.mag) }] : [];
+    drawMap(ctx, camera(t), { paths, tags });
 
     const cardY = CARD_Y;
     ctx.textAlign = 'center';
@@ -157,14 +230,10 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
         }
       });
       ctx.fillStyle = accent;
-      ctx.font = font(800, 84);
-      ctx.fillText(at(clockAt(t)), W / 2, cardY + 90);
-      cardRows(
-        ctx,
-        ratingsDesc.slice(0, 4).map(([r, v]) => ({ color: ratingColor(v.mag), left: r, right: fmt(counts.get(r) || 0) })),
-        cardY + 170,
-        62
-      );
+      ctx.font = font(800, 76);
+      ctx.fillText(at(clockAt(t)), W / 2, cardY + 84);
+      const maxN = Math.max(...ratingsDesc.map(([, v]) => v.n));
+      ratingBars(ctx, ratingsDesc.slice(0, 4).map(([r, v]) => ({ label: r, n: counts.get(r) || 0, color: ratingColor(v.mag) })), cardY + 156, 58, maxN);
     } else if (name === 'top') {
       const a = ease(clamp01((t - SEG.top[0] - 0.4) / 0.6));
       ctx.globalAlpha = a;
@@ -184,12 +253,8 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
       ctx.globalAlpha = 1;
     } else {
       const local = seg.local(t, 'sum');
-      cardRows(
-        ctx,
-        ratingsDesc.slice(0, 4).map(([r, v], i) => ({ color: ratingColor(v.mag), left: r, right: fmt(v.n), a: ease(clamp01((local - i * 0.25) / 0.5)) })),
-        cardY + 60,
-        62
-      );
+      const maxN = Math.max(...ratingsDesc.map(([, v]) => v.n));
+      ratingBars(ctx, ratingsDesc.slice(0, 4).map(([r, v]) => ({ label: r, n: v.n, color: ratingColor(v.mag) })), cardY + 70, 62, maxN, (i) => ease(clamp01((local - i * 0.25) / 0.5)));
       ctx.globalAlpha = ease(clamp01((local - 1.2) / 0.6));
       ctx.fillStyle = S.sub;
       ctx.font = font(600, 38);
