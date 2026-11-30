@@ -95,7 +95,9 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, 
   const frames = Math.round(duration * fps);
   for (let i = 0; i <= frames; i += 1) {
     if (failure) throw failure;
-    draw(i / fps);
+    // draw may wait (your video clips are placed on the exact frame first).
+    const pend = draw(i / fps);
+    if (pend?.then) await pend;
     const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
     encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
     frame.close();

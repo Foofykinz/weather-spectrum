@@ -34,7 +34,7 @@ import { recordAnimation, renderMp4 } from '../studio/record';
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import BrandKitEditor from '../components/studio/BrandKitEditor';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
-import { saveFile, savedMessage, isPhone } from '../utils/saveFile';
+import { saveFile, savedMessage, isPhone, saveAll } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
 import { remembered, remember } from '../studio/remember';
 import Section from '../components/studio/Section';
@@ -169,6 +169,7 @@ export default function Studio() {
     }
   };
   const [imageryReady, setImageryReady] = useState(false);
+  const readyVideo = useRef(null); // the piece whose map imagery has loaded
   const [showSafe, setShowSafe] = useState(false);
   const [libOpen, setLibOpen] = useState(false); // the template list on phones
   const [hazard, setHazard] = useState('tornado');
@@ -255,7 +256,11 @@ export default function Studio() {
   const mixTracks = () => {
     const m = audio?.music && bufs[audio.music.mediaId]?.buffer;
     const v = audio?.voice && bufs[audio.voice.mediaId]?.buffer;
-    return { music: m ? { ...audio.music, buffer: m } : null, voice: v ? { ...audio.voice, buffer: v } : null };
+    // Your clip scenes' own sound, where you kept it.
+    const clips = (comp?.items || [])
+      .filter((it) => it.type === 'clip' && it.sound > 0 && bufs[it.mediaId]?.buffer)
+      .map((it) => ({ buffer: bufs[it.mediaId].buffer, at: it.start, offset: it.trimIn || 0, dur: it.len, volume: it.sound }));
+    return { music: m ? { ...audio.music, buffer: m } : null, voice: v ? { ...audio.voice, buffer: v } : null, clips };
   };
   const audioLoading = [audio?.music?.mediaId, audio?.voice?.mediaId].some((id) => id && bufs[id]?.loading);
   const logoImg = useImage(kit?.logo);
@@ -460,6 +465,29 @@ export default function Studio() {
   const [capEdits, setCapEdits] = useState({});
   const [capExtra, setCapExtra] = useState([]);
   const [sceneItems, setSceneItems] = useState(null); // your scene list (scenes.js), or null
+  // Your video clips: mediaId -> a muted <video> (its sound goes through the mix).
+  const clipEls = useRef(new Map());
+  const [clipTick, setClipTick] = useState(0); // a clip loaded or landed on a frame: draw again
+  // While a video is being made, its own players (fresh, loaded for it).
+  const exportEls = useRef(null);
+  const ensureClip = (id) => {
+    if (exportEls.current) return exportEls.current.get(id) || null;
+    if (!id || clipEls.current.has(id)) return clipEls.current.get(id) || null;
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    clipEls.current.set(id, v);
+    v.addEventListener('loadeddata', () => setClipTick((n) => n + 1));
+    v.addEventListener('seeked', () => setClipTick((n) => n + 1));
+    getMedia(id)
+      .then((m) => {
+        if (m) v.src = URL.createObjectURL(m.blob);
+      })
+      .catch(() => {});
+    return v;
+  };
+  const clipSource = useMemo(() => ({ get: (id) => ensureClip(id) }), []); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own layers (layers.js) on top of the piece, and the one selected.
   const [userLayers, setUserLayers] = useState([]);
   const [selLayer, setSelLayer] = useState(null);
@@ -508,7 +536,7 @@ export default function Studio() {
     () => ({ logo: T.logo, siteLogo: !T.branded, name: kit ? kit.brandName : 'Weather Spectrum', handle: kit ? kit.handle : 'theweatherspectrum.com' }),
     [T.logo, T.branded, kit] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const comp = useMemo(() => (timed ? compose(timed, sceneList, sceneItems || defaultItems(sceneList), cardBrand) : null), [timed, sceneList, sceneItems, cardBrand]);
+  const comp = useMemo(() => (timed ? compose(timed, sceneList, sceneItems || defaultItems(sceneList), cardBrand, clipSource) : null), [timed, sceneList, sceneItems, cardBrand, clipSource]);
   const script = comp ? comp.script : edited;
   const duration = comp ? comp.duration : video?.duration || 0;
   const drawVideo = (ctx, t) => (comp ? comp.draw(ctx, t) : video.draw(ctx, t));
@@ -525,6 +553,7 @@ export default function Studio() {
     (video.preload ? video.preload() : Promise.resolve()).then(() => {
       if (!alive) return;
       setImageryReady(true);
+      readyVideo.current = video;
       setTime((t) => t + 1e-6); // redraw with the imagery in
     });
     return () => {
@@ -622,7 +651,7 @@ export default function Studio() {
           ly = Math.min(A.y + A.h - min, A.y + dy);
           h = A.y + A.h - ly;
         } else h = Math.max(min, A.h + dy);
-        if (o.type === 'image') h = (w * A.h) / A.w; // images keep their shape
+        if (o.type === 'image' || o.type === 'clip') h = (w * A.h) / A.w; // images and clips keep their shape
         abs = { ...A, x: lx, y: ly, w, h };
         d.guides = null;
       }
@@ -700,7 +729,7 @@ export default function Studio() {
     }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     const R = layerAreas();
-    drawLayers(ctx, userLayers, video.still ? null : t, layerImgs, R);
+    drawLayers(ctx, userLayers, video.still ? null : t, { ...layerImgs, ...Object.fromEntries(exportEls.current || clipEls.current) }, R);
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
     if (!clean) {
       const s = userLayers.find((l) => l.id === selLayer);
@@ -710,7 +739,16 @@ export default function Studio() {
   };
   useEffect(() => {
     drawAt(time);
-    if (playing.current) return undefined;
+    if (playing.current) {
+      const now = clipsAt(time);
+      for (const { v, at } of now) {
+        if (Math.abs(v.currentTime - at) > 0.3) v.currentTime = at;
+        if (v.paused) v.play().catch(() => {});
+      }
+      for (const v of clipEls.current.values()) if (!now.some((c) => c.v === v) && !v.paused) v.pause();
+      return undefined;
+    }
+    if (clipsAt(time).length) syncClips(time).then(() => !playing.current && drawAt(time));
     // Paused or scrubbed: a second draw at the same spot counts as a still
     // camera, which downloads the sharp tiles for it; draw again when they arrive.
     let alive = true;
@@ -723,12 +761,41 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs, clipTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clipsAt = (t) => {
+    const out = [];
+    for (const it of comp?.items || []) if (it.type === 'clip' && t >= it.start && t < it.start + it.len) out.push({ v: ensureClip(it.mediaId), at: (it.trimIn || 0) + (t - it.start) });
+    for (const l of userLayers) if (l.type === 'clip' && !l.hidden && (l.from == null || t >= l.from) && (l.to == null || t < l.to)) out.push({ v: ensureClip(l.mediaId), at: (l.trimIn || 0) + (t - (l.from || 0)) });
+    return out.filter((c) => c.v);
+  };
+  // Puts each clip on its frame for time t (exact: for the saved video, every frame).
+  const syncClips = (t, exact = false) =>
+    Promise.all(
+      clipsAt(t).map(({ v, at }) => {
+        const want = Math.min(Math.max(0, at), Math.max(0, (v.duration || at) - 0.02));
+        if (Math.abs(v.currentTime - want) <= (exact ? 0.002 : 0.12) && v.readyState >= 2) return null;
+        // Lands on the frame (one retry if the player stalls).
+        const once = () =>
+          new Promise((res) => {
+            const done = (ok) => {
+              v.removeEventListener('seeked', onSeeked);
+              clearTimeout(id);
+              res(ok);
+            };
+            const onSeeked = () => done(true);
+            const id = setTimeout(() => done(false), 2500);
+            v.addEventListener('seeked', onSeeked);
+            v.currentTime = want;
+          });
+        return once().then((ok) => (ok ? null : once()));
+      })
+    );
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
     playing.current = null;
     stopMix();
+    for (const v of clipEls.current.values()) v.pause();
   };
   // opts: { from, silent } (silent: no sound, while recording a voiceover).
   const play = (opts = {}) => {
@@ -736,7 +803,7 @@ export default function Studio() {
     const from = opts.from ?? (time >= duration ? 0 : time); // at the end: start over
     if (!opts.silent) {
       const tr = mixTracks();
-      if (tr.music || tr.voice) playMix(tr, from, duration);
+      if (tr.music || tr.voice || tr.clips.length) playMix(tr, from, duration);
     }
     const start = performance.now() - from * 1000;
     const tick = (n) => {
@@ -766,6 +833,42 @@ export default function Studio() {
     const started = performance.now();
   };
   useEffect(() => stop, []);
+  // Fresh players for making a video (nothing half-done from previewing can hold them up).
+  const openExportClips = async () => {
+    const ids = new Set([...(comp?.items || []).filter((it) => it.type === 'clip').map((it) => it.mediaId), ...userLayers.filter((l) => l.type === 'clip').map((l) => l.mediaId)]);
+    if (!ids.size) return;
+    const m = new Map();
+    for (const id of ids) {
+      const rec = await getMedia(id);
+      if (!rec) continue;
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      await new Promise((res) => {
+        const t = setTimeout(res, 15000);
+        v.addEventListener(
+          'loadeddata',
+          () => {
+            clearTimeout(t);
+            res();
+          },
+          { once: true }
+        );
+        v.src = URL.createObjectURL(rec.blob);
+      });
+      m.set(id, v);
+    }
+    exportEls.current = m;
+  };
+  const closeExportClips = () => {
+    for (const v of exportEls.current?.values() || []) {
+      v.pause();
+      URL.revokeObjectURL(v.src);
+      v.removeAttribute('src');
+    }
+    exportEls.current = null;
+  };
   const seek = (t) => {
     stop();
     setTime(t);
@@ -870,32 +973,35 @@ export default function Studio() {
     setReady(null);
     setMessage(savedMessage(kind));
   };
+  const makeImage = async () => {
+    drawAt(0, true);
+    await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]); // sharp map tiles and radar
+    drawAt(0, true);
+    const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
+    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png` };
+  };
   const saveImage = async () => {
     setMessage(null);
     try {
-      drawAt(0, true);
-      await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]); // sharp map tiles and radar
-      drawAt(0, true);
-      const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
-      const name = `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`;
+      const { blob, name } = await makeImage();
       await deliver(blob, name, 'Image');
     } catch (err) {
       setMessage(err.message);
     }
   };
-  const save = async () => {
-    stop();
-    setMessage(null);
-    setRecording(0);
+  // The video file: { blob, name }.
+  const makeVideo = async () => {
     try {
+      await openExportClips();
       setFrame('video');
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
-      const drawFrame = (t) => {
+      const drawFrame = async (t) => {
+        await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
         drawVideo(ctx, t);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
-        drawLayers(ctx, userLayers, t, layerImgs, layerAreas());
+        drawLayers(ctx, userLayers, t, { ...layerImgs, ...Object.fromEntries(exportEls.current || clipEls.current) }, layerAreas());
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
@@ -910,10 +1016,19 @@ export default function Studio() {
         setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       }
       const tr = mixTracks();
-      const mix = tr.music || tr.voice ? await renderMix(tr, duration) : null;
+      const mix = tr.music || tr.voice || tr.clips.length ? await renderMix(tr, duration) : null;
       const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix }));
-      const { blob, ext } = made;
-      const name = fileName(ext);
+      return { blob: made.blob, name: fileName(made.ext) };
+    } finally {
+      closeExportClips();
+    }
+  };
+  const save = async () => {
+    stop();
+    setMessage(null);
+    setRecording(0);
+    try {
+      const { blob, name } = await makeVideo();
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
       if (isPhone()) {
@@ -2296,6 +2411,72 @@ export default function Studio() {
     </div>
   );
 
+  // ---------- Your video clips.
+  const MAX_CLIP_BYTES = 300e6;
+  const clipFile = useRef(null);
+  const clipFor = useRef('scene'); // what the picked file becomes: 'scene' or 'layer'
+  // Clip scenes with their sound kept: decode it for the mix (once).
+  useEffect(() => {
+    for (const it of sceneItems || [])
+      if (it.type === 'clip' && it.sound > 0 && !bufs[it.mediaId]) {
+        setBufs((b) => ({ ...b, [it.mediaId]: { loading: true } }));
+        getMedia(it.mediaId)
+          .then((m) => decodeAudio(m.blob))
+          .then((buffer) => setBufs((b) => ({ ...b, [it.mediaId]: { buffer } })))
+          .catch(() => setBufs((b) => ({ ...b, [it.mediaId]: { error: 'This clip has no sound the browser can read.' } })));
+      }
+  }, [sceneItems]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickClip = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^video\//.test(file.type)) return setMessage('Pick a video file (MP4 or WebM).');
+    if (file.size > MAX_CLIP_BYTES) return setMessage('That clip is over 300 MB. Trim or shrink it first.');
+    // Check the browser can play it, and how long it is.
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.muted = true;
+    const url = URL.createObjectURL(file);
+    const meta = await new Promise((res) => {
+      probe.onloadedmetadata = () => res({ dur: probe.duration, w: probe.videoWidth, h: probe.videoHeight });
+      probe.onerror = () => res(null);
+      probe.src = url;
+    });
+    URL.revokeObjectURL(url);
+    if (!meta || !Number.isFinite(meta.dur) || !meta.w) return setMessage("This browser can't play that video. Try an MP4 (H.264) file.");
+    try {
+      const id = await putMedia(file, file.name);
+      ensureClip(id);
+      markUser();
+      if (clipFor.current === 'layer') {
+        const R = layerAreas();
+        const fw = canvas.current.width;
+        const fh = canvas.current.height;
+        const w = 0.42;
+        const h = (w * fw * meta.h) / meta.w / fh;
+        const from = Math.round(time * 10) / 10;
+        const l0 = { ...newLayer('image'), type: 'clip', anchor: 'frame', mediaId: id, name: file.name, clipDur: meta.dur, trimIn: 0, x: 0.52, y: 0.32, w, h, from, to: Math.round(Math.min(duration, from + meta.dur) * 10) / 10, stroke: '#ffffff', strokeW: 5, shadow: true };
+        const l = fromAbs(l0, toAbs(l0, R), R);
+        setUserLayers((ls) => [...ls, l]);
+        setSelLayer(l.id);
+      } else
+        editItems((list) => {
+          const item = { uid: newUid(), type: 'clip', mediaId: id, name: file.name, clipDur: meta.dur, trimIn: 0, trimOut: Math.round(Math.min(meta.dur, 8) * 10) / 10, fit: 'cover', sound: 1, transition: 'cut' };
+          const at = comp?.items.find((x) => time < x.start + x.len);
+          const k = at ? list.findIndex((x) => x.uid === at.uid) : list.length - 1;
+          list.splice(k + 1, 0, item);
+          return list;
+        });
+    } catch (err) {
+      setMessage(err.message);
+    }
+  };
+  const addClip = (kind) => {
+    clipFor.current = kind;
+    clipFile.current?.click();
+  };
+  const clipInput = <input ref={clipFile} type="file" accept="video/mp4,video/webm,video/quicktime" onChange={pickClip} className="hidden" aria-label="Video clip" />;
+
   // ---------- Scenes.
   const editItems = (fn) => setSceneItems(fn((sceneItems || defaultItems(sceneList)).map((x) => ({ ...x }))));
   const idxOf = (list, uid) => list.findIndex((x) => x.uid === uid);
@@ -2357,6 +2538,9 @@ export default function Studio() {
         <button type="button" className={chip(false)} onClick={() => addCard('outro')}>
           Add outro
         </button>
+        <button type="button" className={chip(false)} onClick={() => addClip('scene')} title="Your own video, as a scene after the one the preview is on">
+          Add clip
+        </button>
         {sceneItems && (
           <button type="button" className={chip(false)} onClick={() => setSceneItems(null)}>
             Reset scenes
@@ -2375,8 +2559,8 @@ export default function Studio() {
                   {sceneThumbs[it.uid] && <img src={sceneThumbs[it.uid]} alt="" className="h-full w-full object-cover" />}
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-slate-100" title={sc ? sc.label : it.title}>
-                    {k + 1}. {sc ? sc.label : CARD_KINDS[it.kind]}
+                  <p className="truncate text-sm text-slate-100" title={sc ? sc.label : it.type === 'clip' ? it.name : it.title}>
+                    {k + 1}. {sc ? sc.label : it.type === 'clip' ? `Your clip: ${it.name}` : CARD_KINDS[it.kind]}
                   </p>
                   <p className="text-[11px] tabular-nums text-slate-500">
                     {stamp(Math.floor(it.start))} to {stamp(Math.floor(it.start + it.len))}, {it.len.toFixed(1)} s{sc && it.speed !== 1 ? `, ${it.speed > 1 ? 'faster' : 'slower'} than the template` : ''}
@@ -2400,6 +2584,25 @@ export default function Studio() {
                   </div>
                 </div>
               </div>
+              {it.type === 'clip' && (
+                <div className="mt-2 space-y-1.5">
+                  {slider('Starts at', it.trimIn || 0, 0, Math.max(0, (it.clipDur || 1) - 0.5), 0.1, (v) => setItem(it.uid, { trimIn: v, trimOut: Math.max(v + 0.5, it.trimOut) }), secShow)}
+                  {slider('Ends at', it.trimOut, Math.min((it.trimIn || 0) + 0.5, it.clipDur || 1), it.clipDur || 1, 0.1, (v) => setItem(it.uid, { trimOut: v }), secShow)}
+                  {slider('Its sound', it.sound ?? 1, 0, 1.5, 0.05, (v) => setItem(it.uid, { sound: v }), pctShow)}
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="w-12 shrink-0 text-xs text-slate-400">Fit</span>
+                    {[
+                      ['cover', 'Fill the frame'],
+                      ['contain', 'Whole clip'],
+                    ].map(([v, l]) => (
+                      <button key={v} type="button" className={`${smallBtn} ${(it.fit || 'cover') === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setItem(it.uid, { fit: v })}>
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {it.type !== 'clip' && (
               <label className="mt-2 flex items-center gap-2 text-xs text-slate-300">
                 <span className="w-12 shrink-0">Length</span>
                 <input
@@ -2413,6 +2616,7 @@ export default function Studio() {
                   aria-label={`Scene ${k + 1} length`}
                 />
               </label>
+              )}
               {sc && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
                   <span className="w-12 shrink-0 text-xs text-slate-400">Camera</span>
@@ -2477,7 +2681,7 @@ export default function Studio() {
                   ))}
                 </div>
               )}
-              {!sc && (
+              {it.type === 'card' && (
                 <div className="mt-2 space-y-1.5">
                   <input
                     value={it.title}
@@ -2577,7 +2781,7 @@ export default function Studio() {
       [out[i], out[j]] = [out[j], out[i]];
       return out;
     });
-  const LAYER_NAMES = { text: 'Text', box: 'Box', circle: 'Circle', arrow: 'Arrow', image: 'Image' };
+  const LAYER_NAMES = { text: 'Text', box: 'Box', circle: 'Circle', arrow: 'Arrow', image: 'Image', clip: 'Clip' };
   const colorIn = (value, onChange, text) => (
     <label className="flex items-center gap-2 text-xs text-slate-300">
       <input type="color" value={value || '#ffffff'} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent" />
@@ -2595,6 +2799,12 @@ export default function Studio() {
       <button type="button" className={chip(false)} onClick={() => layerFile.current?.click()} disabled={!video?.draw}>
         Image
       </button>
+      {isVideo && (
+        <button type="button" className={chip(false)} onClick={() => addClip('layer')} title="Your own video in a box over the picture, from the moment the preview is on">
+          Clip
+        </button>
+      )}
+
       <input ref={layerFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLayerImage} className="hidden" aria-label="Layer image" />
     </div>
   );
@@ -2610,7 +2820,7 @@ export default function Studio() {
               <li key={l.id}>
                 <button type="button" onClick={() => setSelLayer(l.id)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm ${l.id === selLayer ? 'border-sky-400/60 bg-sky-400/10 text-white' : 'border-slate-800 text-slate-300 hover:bg-slate-900'}`}>
                   <span className="w-14 shrink-0 text-xs text-slate-500">{LAYER_NAMES[l.type]}</span>
-                  <span className="min-w-0 flex-1 truncate">{l.type === 'text' ? l.text : l.type === 'image' ? l.name || 'Image' : ''}</span>
+                  <span className="min-w-0 flex-1 truncate">{l.type === 'text' ? l.text : l.type === 'image' || l.type === 'clip' ? l.name || '' : ''}</span>
                   {l.hidden && <span className="text-[11px] text-slate-500">Hidden</span>}
                 </button>
               </li>
@@ -2662,6 +2872,13 @@ export default function Studio() {
               {sel.fill ? colorIn(sel.fill, (v) => setSel({ fill: v }), 'Fill color') : <span />}
               {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Outline')}
               {slider('Outline width', sel.strokeW || 0, 0, 24, 1, (v) => setSel({ strokeW: v }), (v) => `${v}`)}
+            </div>
+          )}
+          {sel.type === 'clip' && (
+            <div className="space-y-1.5">
+              {slider('Clip starts at', sel.trimIn || 0, 0, Math.max(0, (sel.clipDur || 1) - 0.5), 0.1, (v) => setSel({ trimIn: v }), secShow)}
+              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Border')}
+              <p className="text-[11px] text-slate-500">Shown without its sound. For a clip with sound, add it as a scene.</p>
             </div>
           )}
           {sel.type === 'arrow' && (
@@ -2758,6 +2975,142 @@ export default function Studio() {
     </div>
   );
 
+  // ---------- Several at once: this video in other shapes; this graphic in
+  // every shape; today's forecast graphics. Each piece is loaded and made in
+  // turn, exactly as if you'd picked it; anything that can't be made (no data
+  // today) is skipped and named. What you had on screen comes back after.
+  const live = useRef({});
+  live.current = { video, fontReady, status: data.status, error: data.error || video?.error, makeVideo, makeImage, template, format, gFormat, postDay, thumbMode };
+  const [batch, setBatch] = useState(null); // { text } while working
+  const [moreShapes, setMoreShapes] = useState([]);
+  const waitForPiece = (prev) =>
+    new Promise((res) => {
+      const t0 = Date.now();
+      let began = false;
+      const tick = () => {
+        const s = live.current;
+        if (s.status === 'loading' || s.video !== prev) began = true;
+        if (began && s.status === 'error') return res({ error: s.error || "It couldn't be loaded." });
+        if (began && s.video && s.video !== prev && s.video.error) return res({ error: s.video.error });
+        if (s.video && s.video !== prev && s.video.draw && readyVideo.current === s.video && s.fontReady && s.status === 'ok') return setTimeout(() => res({ ok: true }), 600);
+        if (Date.now() - t0 > 150000) return res({ error: 'It took too long to load.' });
+        setTimeout(tick, 300);
+      };
+      setTimeout(tick, 300);
+    });
+  // Several files: phones share them together (on a fresh tap); computers download each (graphics: one zip).
+  // -> what to tell you.
+  const handOver = async (files, zipName, kind) => {
+    if (!files.length) return `No ${kind.toLowerCase()} could be made.`;
+    if (isPhone()) {
+      setReady({ files, zipName, kind });
+      return `${files.length} ${kind.toLowerCase()} ready. Tap "Save to phone".`;
+    }
+    if (zipName) return saveAll(files, zipName);
+    files.forEach((f, i) => setTimeout(() => saveFile(f.blob, f.name), i * 600));
+    return `${files.length} ${kind.toLowerCase()} saved to your downloads folder.`;
+  };
+  const runBatch = async (steps, make, zipName, kind) => {
+    stop();
+    setMessage(null);
+    const files = [];
+    const skipped = [];
+    const restore = { template, format, gFormat, thumbMode };
+    try {
+      for (let i = 0; i < steps.length; i++) {
+        setBatch({ text: `Making ${steps[i].label} (${i + 1} of ${steps.length})...` });
+        const prev = live.current.video;
+        // Already on screen: made as it is (nothing to load).
+        const L = live.current;
+        const st = steps[i].same(L) && L.video?.draw ? { ok: true } : (steps[i].go(), await waitForPiece(prev));
+        if (st.error) {
+          skipped.push(`${steps[i].label}: ${st.error}`);
+          continue;
+        }
+        if (make === 'video') setRecording(0);
+        try {
+          files.push(await (make === 'video' ? live.current.makeVideo() : live.current.makeImage()));
+        } catch (err) {
+          skipped.push(`${steps[i].label}: ${err.message}`);
+        } finally {
+          setRecording(null);
+        }
+      }
+    } finally {
+      setBatch(null);
+      setTemplateState(restore.template);
+      setFormatState(restore.format);
+      setGFormatState(restore.gFormat);
+      setThumbMode(restore.thumbMode);
+      setTime(0);
+    }
+    const said = await handOver(files, zipName, kind);
+    setMessage(`${said}${skipped.length ? ` Skipped: ${skipped.map((x) => x.replace(/\.$/, '')).join('; ')}.` : ''}`);
+  };
+  const otherShapes = Object.keys(FORMATS).filter((f) => f !== format);
+  const makeShapes = () =>
+    runBatch(
+      moreShapes.filter((f) => f !== format).map((f) => ({ label: FORMATS[f].label, same: (L) => L.format === f, go: () => setFormatState(f) })),
+      'video',
+      null,
+      'Videos'
+    );
+  const makeAllGraphicShapes = () =>
+    runBatch(
+      ['4x5', '1x1', '9x16', '16x9'].map((f) => ({ label: FORMATS[f].label, same: (L) => L.gFormat === f, go: () => setGFormatState(f) })),
+      'image',
+      `${video?.fileBase || 'graphic'}-every-shape.zip`,
+      'Images'
+    );
+  const FORECAST_SET = [
+    ['pSevere', 'Severe risk'],
+    ['pRain', 'Rain totals'],
+    ['pFlood', 'Flooding rain risk'],
+    ['pSnow', 'Snow and ice chances'],
+    ['pTemps', 'Highs and lows'],
+  ];
+  const makeForecastSet = () => {
+    setPostDay(1); // today's (where a graphic has days)
+    runBatch(
+      FORECAST_SET.map(([id, l]) => ({ label: l, same: (L) => L.template === id && L.postDay === 1 && !L.thumbMode, go: () => setTemplateState(id) })),
+      'image',
+      `forecast-graphics-${new Date().toLocaleDateString('en-CA')}${gFormat !== '4x5' ? `-${gFormat}` : ''}.zip`,
+      'Images'
+    );
+  };
+  const batchBlock = !thumbMode && video?.draw && (
+    <div className="space-y-1.5 border-t border-slate-800 pt-2">
+      {isVideo && (
+        <div className="space-y-1.5">
+          <span className="text-xs text-slate-400">Also make this video as</span>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-300">
+            {otherShapes.map((f) => (
+              <label key={f} className="flex items-center gap-1.5">
+                <input type="checkbox" checked={moreShapes.includes(f)} onChange={(e) => setMoreShapes((l) => (e.target.checked ? [...l, f] : l.filter((x) => x !== f)))} />
+                {FORMATS[f].label}
+              </label>
+            ))}
+          </div>
+          {moreShapes.some((f) => f !== format) && (
+            <button type="button" className={chip(false)} onClick={makeShapes} disabled={!!batch || recording != null}>
+              Make {moreShapes.filter((f) => f !== format).length === 1 ? 'it' : 'them'}
+            </button>
+          )}
+        </div>
+      )}
+      {video?.still && (
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={chip(false)} onClick={makeAllGraphicShapes} disabled={!!batch} title="Portrait, square, story and landscape, in one zip">
+            This graphic in every shape
+          </button>
+          <button type="button" className={chip(false)} onClick={makeForecastSet} disabled={!!batch} title="Severe risk, rain, flooding rain, snow and ice, highs and lows for today, in this shape">
+            Today&apos;s forecast set
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
@@ -2793,15 +3146,29 @@ export default function Studio() {
           <span className="w-full text-[11px] leading-snug text-slate-500">Timed from the script, for uploading with the video. Not a transcription of your voice.</span>
         </div>
       )}
+      {batchBlock}
+      {batch && <p className="text-xs text-sky-300">{batch.text}</p>}
       {ready && (
         <div className="space-y-1.5">
-          <button type="button" onClick={() => deliver(ready.blob, ready.name, ready.kind)} className="w-full rounded-lg ws-spectrum px-4 py-3 text-base font-bold text-slate-950">
+          <button
+            type="button"
+            onClick={() =>
+              ready.files
+                ? saveAll(ready.files, ready.zipName || 'studio.zip').then((m) => {
+                    setReady(null);
+                    setMessage(m);
+                  })
+                : deliver(ready.blob, ready.name, ready.kind)
+            }
+            className="w-full rounded-lg ws-spectrum px-4 py-3 text-base font-bold text-slate-950"
+          >
             Save to phone
           </button>
           <button
             type="button"
             onClick={() => {
-              saveFile(ready.blob, ready.name);
+              if (ready.files) ready.files.forEach((f, i) => setTimeout(() => saveFile(f.blob, f.name), i * 600));
+              else saveFile(ready.blob, ready.name);
               setMessage(savedMessage(ready.kind));
               setReady(null);
             }}
@@ -2992,7 +3359,7 @@ export default function Studio() {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : CARD_KINDS[it.kind] }))} />
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : CARD_KINDS[it.kind] }))} />
               <input
                 type="range"
                 min="0"
@@ -3150,6 +3517,7 @@ export default function Studio() {
           onClose={() => setKitEditor(null)}
         />
       )}
+      {clipInput}
       {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}
     </div>
   );

@@ -30,7 +30,7 @@ export function toAbs(l, R) {
   const a = areaOf(l, R);
   const out = { x: a.x + l.x * a.w, y: a.y + l.y * a.h, w: l.w * a.w, h: l.h * a.h, x2: a.x + (l.x2 ?? 0) * a.w, y2: a.y + (l.y2 ?? 0) * a.h };
   // Circles and images keep their proportions in any shape (centered where they were).
-  if (l.ratio && (l.type === 'circle' || l.type === 'image')) {
+  if (l.ratio && (l.type === 'circle' || l.type === 'image' || l.type === 'clip')) {
     const h = out.w / l.ratio;
     out.y += (out.h - h) / 2;
     out.h = h;
@@ -46,7 +46,7 @@ export function fromAbs(l, abs, R) {
   const a = anchor === 'map' ? m : R.frame;
   const out = { ...l, anchor, x: (abs.x - a.x) / a.w, y: (abs.y - a.y) / a.h, w: abs.w / a.w, h: abs.h / a.h };
   if (l.type === 'arrow') Object.assign(out, { x2: (abs.x2 - a.x) / a.w, y2: (abs.y2 - a.y) / a.h });
-  if (l.type === 'circle' || l.type === 'image') out.ratio = abs.w / abs.h;
+  if (l.type === 'circle' || l.type === 'image' || l.type === 'clip') out.ratio = abs.w / abs.h;
   return out;
 }
 export const visibleAt = (l, t) => !l.hidden && (t == null || ((l.from == null || t >= l.from) && (l.to == null || t < l.to)));
@@ -94,6 +94,27 @@ export function drawLayers(ctx, layers, t, images = {}, R) {
       }
     }
     if (l.type === 'arrow') drawArrow(ctx, x, y, A.x2, A.y2, (l.strokeW || 10) * k, l.stroke || '#ffffff');
+    if (l.type === 'clip') {
+      // Your clip in a box (picture in picture), cropped to fill it.
+      const v = images[l.mediaId];
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 18 * k);
+      ctx.fillStyle = '#000';
+      ctx.fill();
+      ctx.clip();
+      if (v && v.readyState >= 2 && v.videoWidth) {
+        const s = Math.max(w / v.videoWidth, h / v.videoHeight);
+        ctx.drawImage(v, x + (w - v.videoWidth * s) / 2, y + (h - v.videoHeight * s) / 2, v.videoWidth * s, v.videoHeight * s);
+      }
+      ctx.restore();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = l.stroke || '#ffffff';
+      ctx.lineWidth = (l.strokeW ?? 5) * k;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 18 * k);
+      ctx.stroke();
+    }
     if (l.type === 'image') {
       const img = images[l.mediaId];
       if (img) ctx.drawImage(img, x, y, w, h);

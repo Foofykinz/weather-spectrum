@@ -38,7 +38,8 @@ export const minLen = (scene, script) => Math.max(0.8, ...scene.lines.map((i) =>
 // brand: { logo, name, handle } for cards. -> { duration, script, draw, items }
 // (items with start and len; script lines carry key, a stable name for
 // captions, and src, the template line they come from).
-export function compose(timed, scenes, items, brand) {
+// clips: { get(mediaId) } -> a <video> for your clip scenes (placed on the right frame by Studio).
+export function compose(timed, scenes, items, brand, clips = null) {
   const byId = new Map(scenes.map((s) => [s.id, s]));
   const list = [];
   let at = 0;
@@ -59,7 +60,7 @@ export function compose(timed, scenes, items, brand) {
       list.push({ ...it, scene: sc, start: at, len });
       at += len;
     } else {
-      const len = Math.max(1, it.len || 3);
+      const len = it.type === 'clip' ? Math.max(0.5, (it.trimOut ?? 3) - (it.trimIn ?? 0)) : Math.max(1, it.len || 3);
       list.push({ ...it, start: at, len });
       at += len;
     }
@@ -75,7 +76,8 @@ export function compose(timed, scenes, items, brand) {
         setCamAdjust(null);
         ctx.setTransform(1, 0, 0, 1, 0, 0); // back to frame pixels (templates draw in their column)
       }
-    } else drawCard(ctx, it, local, brand);
+    } else if (it.type === 'clip') drawClip(ctx, it, clips);
+    else drawCard(ctx, it, local, brand);
   };
   const draw = (ctx, T) => {
     if (!list.length) return;
@@ -136,6 +138,28 @@ export function sceneCamera(it, local) {
     return () => v;
   }
   return null;
+}
+
+// Your clip, filling the frame (cover) or whole inside it (contain).
+function drawClip(ctx, it, clips) {
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  ctx.save();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  const v = clips?.get(it.mediaId);
+  if (v && v.readyState >= 2 && v.videoWidth) {
+    const k = it.fit === 'contain' ? Math.min(W / v.videoWidth, H / v.videoHeight) : Math.max(W / v.videoWidth, H / v.videoHeight);
+    const w = v.videoWidth * k;
+    const h = v.videoHeight * k;
+    ctx.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = `600 40px ${S.body}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Loading your clip...', W / 2, H / 2);
+  }
+  ctx.restore();
 }
 
 function blackout(ctx, a) {

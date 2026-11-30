@@ -19,6 +19,7 @@ export async function sweepMedia(keep = []) {
   for (const p of projects || []) for (const t of Object.values(p.state?.media || {})) if (t?.mediaId) used.add(t.mediaId);
   for (const p of projects || []) for (const l of p.state?.layers || []) if (l?.mediaId) used.add(l.mediaId); // layer images
   for (const p of projects || []) if (p.state?.words?.thumb?.photoId) used.add(p.state.words.thumb.photoId); // thumbnail photos
+  for (const p of projects || []) for (const it of p.state?.words?.edits?.scenes || []) if (it?.mediaId) used.add(it.mediaId); // clip scenes
   const old = (media || []).filter((m) => !used.has(m.id) && Date.now() - m.created > 3600e3);
   for (const m of old) await run('media', 'readwrite', (s) => s.delete(m.id));
   return old.length;
@@ -99,6 +100,18 @@ function build(ac, tracks, from, duration, when) {
       src.stop(when + span);
       out.push(src);
     }
+  }
+  // Your clips' own sound: { buffer, at (video time), offset (in the clip), dur, volume }.
+  for (const c of tracks.clips || []) {
+    if (!c.buffer || c.at + c.dur <= from || !(c.volume > 0)) continue;
+    const src = ac.createBufferSource();
+    src.buffer = c.buffer;
+    const gain = ac.createGain();
+    gain.gain.value = c.volume;
+    src.connect(gain).connect(ac.destination);
+    const skip = Math.max(0, from - c.at);
+    src.start(when + Math.max(0, c.at - from), c.offset + skip, Math.max(0.01, c.dur - skip));
+    out.push(src);
   }
   if (voice?.buffer && from < vTo) {
     const src = ac.createBufferSource();
