@@ -5,6 +5,7 @@ export const TEMPLATES = [
   { id: 'live', label: 'Warnings right now', blurb: 'Every active NWS warning on one map', uses: 'live', group: 'live' },
   { id: 'liveOne', label: 'One warning', blurb: 'One NWS warning up close, with its details', uses: 'live', group: 'live' },
   { id: 'outlook', label: 'Severe risk outlook', blurb: "SPC's severe risk, today to day 3", uses: 'outlook', group: 'live' },
+  { id: 'radarLoop', label: 'Warning on radar', blurb: 'A warning over a radar loop', uses: 'radarLoop', group: 'live' },
   { id: 'reports', label: 'Storm reports', blurb: 'SPC storm reports, today or yesterday', uses: 'reports', group: 'live' },
   { id: 'onthisday', label: 'This day in weather history', blurb: 'A notable tornado, storm or hurricane on this date', uses: 'history', group: 'content' },
   { id: 'tracksReel', label: 'Tornado tracks', blurb: 'Surveyed paths drawing on, strongest up close', uses: 'tracks', group: 'content' },
@@ -29,7 +30,7 @@ export const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '128
 export const CATEGORIES = {
   video: [
     { id: 'history', label: 'History and engagement', ids: ['onthisday', 'tracksReel', 'top3', 'busiest', 'month', 'sweep', 'yoy'] },
-    { id: 'now', label: 'Current and breaking', ids: ['live', 'liveOne', 'reports'] },
+    { id: 'now', label: 'Current and breaking', ids: ['radarLoop', 'live', 'liveOne', 'reports'] },
     { id: 'forecast', label: 'Forecasts and briefings', ids: ['outlook'] },
   ],
   graphics: [

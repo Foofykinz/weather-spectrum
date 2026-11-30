@@ -605,9 +605,35 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const layerCache = new Map(); // id -> { c, ctx, key, shown }
   let baseKey = null;
   let lastCam = null; // the previous frame's camera, to tell a glide from a still view
-  // Radar drawn for exact views (key -> canvas), and the ones being drawn.
+  // Radar drawn for exact views (key -> canvas), and the ones being drawn (key -> promise).
   const radarViews = new Map();
-  const radarAsked = new Set();
+  const radarAsked = new Map();
+  const radarKey = (d, cam) => `${d.radial.key}|${cam.cx.toFixed(4)}|${cam.cy.toFixed(4)}|${cam.k.toFixed(3)}`;
+  // Draws scan d for exactly this view (this map's size), once; the preview redraws when it lands.
+  function radarView(d, cam) {
+    const vkey = radarKey(d, cam);
+    if (radarViews.has(vkey)) return Promise.resolve();
+    if (radarAsked.has(vkey)) return radarAsked.get(vkey);
+    const mw = base.c.width;
+    const mh = base.c.height;
+    const lat = (y) => (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
+    const bounds = [[lat(cam.cy - mh / 2 / cam.k), cam.cx - mw / 2 / cam.k], [lat(cam.cy + mh / 2 / cam.k), cam.cx + mw / 2 / cam.k]];
+    const job = renderLevel3View(d.radial, bounds, mw, mh)
+      .then((img) => {
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        c.getContext('2d').putImageData(new ImageData(img.rgba, img.width, img.height), 0, 0);
+        radarViews.set(vkey, c);
+        while (radarViews.size > 24) radarViews.delete(radarViews.keys().next().value);
+      })
+      .catch((err) => console.warn('Radar view not drawn:', err?.message)) // the whole scan stays up
+      .finally(() => radarAsked.delete(vkey));
+    radarAsked.set(vkey, job);
+    pending.add(job);
+    job.then(() => pending.delete(job));
+    return job;
+  }
   const trace = (c, rings, px) => {
     c.beginPath();
     for (const ring of rings) {
@@ -845,27 +871,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     if (radar?.details?.radial)
       onMap(() => {
         const d = radar.details;
-        const vkey = `${d.radial.key}|${camKey}|${MAP.w}x${MAP.h}`;
-        const view = radarViews.get(vkey);
-        if (!view && !moving && !radarAsked.has(vkey)) {
-          radarAsked.add(vkey);
-          const x0 = cam.cx - MAP.w / 2 / cam.k;
-          const x1 = cam.cx + MAP.w / 2 / cam.k;
-          const lat = (y) => (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
-          const bounds = [[lat(cam.cy - MAP.h / 2 / cam.k), x0], [lat(cam.cy + MAP.h / 2 / cam.k), x1]];
-          const job = renderLevel3View(d.radial, bounds, MAP.w, MAP.h)
-            .then((img) => {
-              const c = document.createElement('canvas');
-              c.width = img.width;
-              c.height = img.height;
-              c.getContext('2d').putImageData(new ImageData(img.rgba, img.width, img.height), 0, 0);
-              radarViews.set(vkey, c);
-              while (radarViews.size > 6) radarViews.delete(radarViews.keys().next().value);
-            })
-            .catch((err) => console.warn('Radar view not drawn:', err?.message)); // the whole scan stays up
-          pending.add(job);
-          job.then(() => pending.delete(job));
-        }
+        const view = radarViews.get(radarKey(d, cam));
+        if (!view && !moving) radarView(d, cam);
         ctx.globalAlpha = radar.alpha ?? 0.92;
         ctx.imageSmoothingEnabled = false; // bins stay sharp-edged, as measured
         if (view) ctx.drawImage(view, 0, 0, MAP.w, MAP.h);
@@ -1063,7 +1070,10 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.stroke();
   };
   // In frame pixels, wherever the template's column is.
-  return (ctx, cam, opts) => absolute(ctx, () => drawMapHere(ctx, cam, opts));
+  const drawMap = (ctx, cam, opts) => absolute(ctx, () => drawMapHere(ctx, cam, opts));
+  // Radar loops: draw scans for a view ahead of time (before a video is made).
+  drawMap.warmRadar = (cam, details) => (details?.radial ? radarView(details, viewCam(cam)) : Promise.resolve());
+  return drawMap;
 }
 
 export function drawBackground(ctx) {

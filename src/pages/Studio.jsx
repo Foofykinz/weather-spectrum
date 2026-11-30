@@ -15,7 +15,7 @@ import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
 import { baseScenes, defaultItems, compose, minLen, newUid, TRANSITIONS, CARD_KINDS, CAMERA_MODES } from '../studio/scenes';
-import { drawThumbnail, TW, TH } from '../studio/thumbnail';
+import { drawThumbnail, TW, TH, THUMB_LAYOUTS, THUMB_DEFAULTS } from '../studio/thumbnail';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
 } from '../studio/posts';
@@ -24,6 +24,8 @@ import {
 } from '../studio/briefing';
 import { buildTopThree } from '../studio/topThree';
 import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
+import { loadRadarLoop, buildRadarLoop } from '../studio/radarLoop';
+import { newLayer, drawLayers, hitLayer, snapBox, drawGuides, drawSelection, toAbs, fromAbs, visibleAt } from '../studio/layers';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -198,6 +200,7 @@ export default function Studio() {
   const [radarKey, setRadarKey] = useState(null);
   const [radarDate, setRadarDate] = useState('2024-05-06');
   const [radarPanes, setRadarPanes] = useState('ref');
+  const [radarProd, setRadarProd] = useState('ref'); // the loop video's product
   const [alertsWide, setAlertsWide] = useState(false);
   const [trackDay, setTrackDay] = useState(null); // YYYY-MM-DD; null = the newest surveyed day
   const [trackDays, setTrackDays] = useState(1);
@@ -303,6 +306,8 @@ export default function Studio() {
           ? ['l', liveTick]
           : uses === 'outlook'
             ? ['o', outlookDay, liveTick]
+            : uses === 'radarLoop'
+            ? ['rl', radarSrc, radarKey, radarDate, radarProd, liveTick]
             : uses === 'reports'
               ? ['r', reportsBack, liveTick]
               : uses === 'history'
@@ -316,14 +321,30 @@ export default function Studio() {
   const isPost = tplGroup === 'posts';
   const isBriefing = !!TEMPLATES.find((x) => x.id === template).briefing;
   const postDayN = Math.min(postDay, POST_DAYS[template] || 1);
-  const isLive = uses === 'live' || uses === 'outlook' || uses === 'reports';
+  const isLive = uses === 'live' || uses === 'outlook' || uses === 'reports' || (uses === 'radarLoop' && radarSrc === 'live');
 
   // Load what the template needs, and the state outlines.
   useEffect(() => {
     let alive = true;
     setData({ status: 'loading' });
+    // The warnings to pick from (with drawn areas), and the one picked (Warning on radar).
+    const pickRadarWarning = async () => {
+      let list;
+      if (radarSrc === 'live') {
+        list = (await fetchLiveWarnings()).filter((w) => w.geometry).map(liveWarningInfo);
+        if (!list.length) throw new Error('No warnings with a drawn area are in effect right now. Try a past tornado warning.');
+      } else {
+        const [y, m, d] = radarDate.split('-').map(Number);
+        const day = (w) => new Date(w.issued.getTime() - 6 * 3600e3).toISOString().slice(0, 10); // the day in Central Standard Time
+        list = (await loadTornadoWarnings({ kind: 'month', year: y, month: m }, now)).filter((w) => day(w) === radarDate).map(pastWarningInfo);
+        if (!list.length) throw new Error(`No tornado warnings on record for ${new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}.`);
+      }
+      return { list, warn: list.find((w) => w.key === radarKey) || list[0] };
+    };
     const job =
-      uses === 'live'
+      uses === 'radarLoop'
+        ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: await loadRadarLoop(warn, radarProd), asOf: new Date() }))
+        : uses === 'live'
         ? Promise.all([fetchLiveWarnings(), loadCities()]).then(([live]) => ({ live, asOf: new Date() }))
         : uses === 'outlook'
         ? Promise.all([fetchOutlook(outlookDay), loadCities()]).then(([outlook]) => ({ outlook, asOf: new Date() }))
@@ -342,18 +363,7 @@ export default function Studio() {
         ? Promise.all([
             template === 'bRadar'
               ? (async () => {
-                  // The warnings to pick from (with drawn areas), then the radar for the one picked.
-                  let list;
-                  if (radarSrc === 'live') {
-                    list = (await fetchLiveWarnings()).filter((w) => w.geometry).map(liveWarningInfo);
-                    if (!list.length) throw new Error('No warnings with a drawn area are in effect right now. Try a past tornado warning.');
-                  } else {
-                    const [y, m, d] = radarDate.split('-').map(Number);
-                    const day = (w) => new Date(w.issued.getTime() - 6 * 3600e3).toISOString().slice(0, 10); // the day in Central Standard Time
-                    list = (await loadTornadoWarnings({ kind: 'month', year: y, month: m }, now)).filter((w) => day(w) === radarDate).map(pastWarningInfo);
-                    if (!list.length) throw new Error(`No tornado warnings on record for ${new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}.`);
-                  }
-                  const warn = list.find((w) => w.key === radarKey) || list[0];
+                  const { list, warn } = await pickRadarWarning();
                   const radar = await loadRadarScans(warn, radarPanes, warn.live ? new Date() : new Date(warn.issued.getTime() + 60e3));
                   return { list, warn, radar };
                 })()
@@ -425,6 +435,7 @@ export default function Studio() {
       if (template === 'live') return buildLiveNow(data.live.filter((w) => !LIVE_SKIP.has(w.type.event)), data.states, o, data.asOf);
       if (template === 'liveOne') return buildLiveOne(liveList.find((w) => w.key === liveKey) || liveList[0], data.states, o, data.asOf);
       if (template === 'tracksReel') return buildTracksReel(data.tracks, data.states, o, tracksBusiest);
+      if (template === 'radarLoop') return buildRadarLoop(data.warn, data.loop, data.states, o);
       if (template === 'outlook') return buildOutlook(data.outlook, outlookDay, data.states, o);
       if (template === 'reports') return buildReports(data.reports, data.day, data.states, o, reportsBack === 0);
       if (template === 'onthisday') {
@@ -449,6 +460,16 @@ export default function Studio() {
   const [capEdits, setCapEdits] = useState({});
   const [capExtra, setCapExtra] = useState([]);
   const [sceneItems, setSceneItems] = useState(null); // your scene list (scenes.js), or null
+  // Your own layers (layers.js) on top of the piece, and the one selected.
+  const [userLayers, setUserLayers] = useState([]);
+  const [selLayer, setSelLayer] = useState(null);
+  const layerDrag = useRef(null); // { id, part, x0, y0, orig, abs, guides }
+  // The areas layers are measured on, in frame pixels (call after the frame is set).
+  const layerAreas = () => {
+    const c = canvas.current;
+    return { frame: { x: 0, y: 0, w: c?.width || 1080, h: c?.height || 1920 }, map: { x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h } };
+  };
+  const [layerImgs, setLayerImgs] = useState({}); // mediaId -> Image
   // Your framing of a graphic's map: { px, py, zoom } on top of the template's (null = as it comes).
   const [postView, setPostView] = useState(null);
   const [camMode, setCamMode] = useState(false); // dragging the preview frames the map
@@ -545,6 +566,19 @@ export default function Studio() {
   };
   const onPointerDown = (e) => {
     if (camMode) return camDown(e);
+    const [px0, py0] = canvasPoint(e);
+    const c0 = canvas.current;
+    const R0 = layerAreas();
+    const hitL = hitLayer(userLayers, px0, py0, R0, video?.still ? null : time, selLayer);
+    if (hitL) {
+      stop();
+      setSelLayer(hitL.id);
+      const orig = userLayers.find((l) => l.id === hitL.id);
+      layerDrag.current = { ...hitL, x0: px0, y0: py0, orig, abs: toAbs(orig, R0) };
+      c0.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (selLayer) setSelLayer(null);
     if (!video?.briefing) return;
     const [x, y] = canvasPoint(e);
     setFrame('briefing');
@@ -556,6 +590,46 @@ export default function Studio() {
   };
   const onPointerMove = (e) => {
     if (camMode) return camMove(e);
+    if (layerDrag.current) {
+      // In frame pixels; measured again (on the map or the frame) as it moves.
+      const d = layerDrag.current;
+      const [x, y] = canvasPoint(e);
+      const R = layerAreas();
+      const dx = x - d.x0;
+      const dy = y - d.y0;
+      const o = d.orig;
+      const A = d.abs;
+      let abs = A;
+      if (o.type === 'arrow') {
+        if (d.part === 'tip') abs = { ...A, x2: A.x2 + dx, y2: A.y2 + dy };
+        else if (d.part === 'tail') abs = { ...A, x: A.x + dx, y: A.y + dy };
+        else abs = { ...A, x: A.x + dx, y: A.y + dy, x2: A.x2 + dx, y2: A.y2 + dy };
+        d.guides = null;
+      } else if (d.part === 'body') {
+        const others = userLayers.filter((l) => l.id !== o.id && l.type !== 'arrow').map((l) => toAbs(l, R));
+        const snapped = snapBox({ ...A, x: A.x + dx, y: A.y + dy }, others, R.frame.w, R.frame.h);
+        abs = snapped.box;
+        d.guides = snapped.guides;
+      } else {
+        // A corner: that corner follows the pointer (never smaller than a sliver).
+        const min = 20;
+        let { x: lx, y: ly, w, h } = A;
+        if (d.part.includes('w')) {
+          lx = Math.min(A.x + A.w - min, A.x + dx);
+          w = A.x + A.w - lx;
+        } else w = Math.max(min, A.w + dx);
+        if (d.part.includes('n')) {
+          ly = Math.min(A.y + A.h - min, A.y + dy);
+          h = A.y + A.h - ly;
+        } else h = Math.max(min, A.h + dy);
+        if (o.type === 'image') h = (w * A.h) / A.w; // images keep their shape
+        abs = { ...A, x: lx, y: ly, w, h };
+        d.guides = null;
+      }
+      const next = fromAbs(o, abs, R);
+      setUserLayers((ls) => ls.map((l) => (l.id === o.id ? next : l)));
+      return;
+    }
     if (!drag.current || !video?.briefing) return;
     const [x, y] = canvasPoint(e);
     const c = video.callouts[drag.current.i];
@@ -566,6 +640,11 @@ export default function Studio() {
   };
   const onPointerUp = (e) => {
     if (camMode) return camUp(e);
+    if (layerDrag.current) {
+      layerDrag.current = null;
+      drawAt(time);
+      return;
+    }
     if (drag.current) setCalloutTick((n) => n + 1); // a moved callout counts as a change
     drag.current = null;
   };
@@ -605,7 +684,8 @@ export default function Studio() {
     }
   }, [video]);
 
-  const drawAt = (t) => {
+  // clean: for the file (no selection outline or guides).
+  const drawAt = (t, clean = false) => {
     const c = canvas.current;
     if (!c || !video?.draw) return;
     setFrame(video.briefing ? 'briefing' : video.still ? 'post' : 'video');
@@ -619,7 +699,14 @@ export default function Studio() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
+    const R = layerAreas();
+    drawLayers(ctx, userLayers, video.still ? null : t, layerImgs, R);
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
+    if (!clean) {
+      const s = userLayers.find((l) => l.id === selLayer);
+      if (s && visibleAt(s, video.still ? null : t)) drawSelection(ctx, s, R);
+      drawGuides(ctx, layerDrag.current?.guides);
+    }
   };
   useEffect(() => {
     drawAt(time);
@@ -636,7 +723,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -690,11 +777,29 @@ export default function Studio() {
   // when closed; the words are for this thumbnail only (never saved).
   const [thumb, setThumb] = useState(null); // { headline, stat, edited }
   const [thumbUrl, setThumbUrl] = useState(null);
+  // Your photo for the thumbnail (kept in this browser, like layer images).
+  const [thumbPhoto, setThumbPhoto] = useState(null);
+  useEffect(() => {
+    setThumbPhoto(null);
+    if (!thumb?.photoId) return undefined;
+    let alive = true;
+    getMedia(thumb.photoId)
+      .then((m) => {
+        if (!m || !alive) return;
+        const img = new Image();
+        img.onload = () => alive && setThumbPhoto(img);
+        img.src = URL.createObjectURL(m.blob);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [thumb?.photoId]);
   const thumbCanvas = useRef(null);
   // The headline starts as the video's title (until you type your own).
   useEffect(() => {
     if (!thumbMode) setThumb(null);
-    else setThumb((t) => (t?.edited ? t : { headline: video?.title || '', stat: t?.stat || '', edited: false }));
+    else setThumb((t) => (t?.edited ? t : { ...THUMB_DEFAULTS, ...(t || {}), headline: video?.title || '', stat: t?.stat || '', sub: t?.sub || '', edited: false }));
   }, [thumbMode, video?.title]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderThumb = () => {
     if (!thumb || !video?.draw || video.still) return null;
@@ -712,8 +817,9 @@ export default function Studio() {
     out.width = TW;
     out.height = TH;
     drawThumbnail(out, frame, {
-      headline: thumb.headline,
-      stat: thumb.stat,
+      ...THUMB_DEFAULTS,
+      ...thumb,
+      photo: thumb.photoId ? thumbPhoto : null,
       logo: T.logo || (T.branded ? null : siteLogoImage()),
       name: T.footName,
       accent: style.accent || T.accentSolid,
@@ -728,7 +834,7 @@ export default function Studio() {
       if (out) setThumbUrl(out.toDataURL('image/jpeg', 0.85));
     }, 150);
     return () => clearTimeout(id);
-  }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName, thumbPhoto]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveThumb = async () => {
     const out = renderThumb();
     if (!out) return;
@@ -767,11 +873,9 @@ export default function Studio() {
   const saveImage = async () => {
     setMessage(null);
     try {
-      drawAt(0);
-      if (postView) {
-        await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]);
-        drawAt(0);
-      }
+      drawAt(0, true);
+      await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]); // sharp map tiles and radar
+      drawAt(0, true);
       const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
       const name = `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`;
       await deliver(blob, name, 'Image');
@@ -791,16 +895,18 @@ export default function Studio() {
         drawVideo(ctx, t);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
+        drawLayers(ctx, userLayers, t, layerImgs, layerAreas());
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
-      if (comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
+      if (video.radarLoop || comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
         const off = document.createElement('canvas');
         [off.width, off.height] = vSize;
         const cams = collectCams(() => {
           for (let t = 0; t < duration; t += 0.4) comp.draw(off.getContext('2d'), t);
         });
         await preloadBackdrop(backdrop, cams);
+        await tilesSettled(); // map imagery, roads and radar drawn for every view the video holds still on
         setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       }
       const tr = mixTracks();
@@ -893,6 +999,7 @@ export default function Studio() {
     },
     media: audio,
     view: postView,
+    layers: userLayers,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId, format, gFormat, roads },
   };
   const snapJson = JSON.stringify(snapshot);
@@ -930,6 +1037,8 @@ export default function Studio() {
     } else pending.current.callouts = w.callouts ? { ...w.callouts, notify } : null;
     setAudio(st.media || null);
     setPostView(st.view || null);
+    setUserLayers(st.layers || []);
+    setSelLayer(null);
     const ds = st.design || {};
     if (ds.style) {
       setStyleState({ ...DEFAULT_STYLE, ...ds.style });
@@ -1106,8 +1215,10 @@ export default function Studio() {
     setSceneItems(null);
     setAudio(null);
     setPostView(null);
+    setUserLayers([]);
+    setSelLayer(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
-    setThumb(thumbMode ? { headline: video?.title || '', stat: '', edited: false } : null);
+    setThumb(thumbMode ? { ...THUMB_DEFAULTS, headline: video?.title || '', stat: '', sub: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
     setRebuild((n) => n + 1);
     resetHistory();
@@ -1200,6 +1311,8 @@ export default function Studio() {
   const asOfText = data.asOf ? data.asOf.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
 
   // ---------- The data this piece shows (what to show, never how it looks).
+  // The warning picker's data (only once it's this template's: another template's data can still be up while this one loads).
+  const radarPick = [template === 'bRadar' ? data.post : template === 'radarLoop' ? data : null].find((d) => d?.warn && Array.isArray(d.list)) || null;
   const contentControls = (
     <>
       {thumbMode && (
@@ -1215,7 +1328,7 @@ export default function Studio() {
           <p className="mt-1 text-[11px] leading-snug text-slate-500">Use the same settings as your video, then pick the moment on the timeline under the preview.</p>
         </div>
       )}
-      {template === 'bRadar' && (
+      {(template === 'bRadar' || template === 'radarLoop') && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1.5">
             {[
@@ -1250,9 +1363,9 @@ export default function Studio() {
               aria-label="Warning date"
             />
           )}
-          {data.post?.list?.length > 0 && (
-            <select value={data.post.warn.key} onChange={(e) => setRadarKey(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Warning">
-              {data.post.list.map((w) => (
+          {radarPick?.list?.length > 0 && (
+            <select value={radarPick.warn.key} onChange={(e) => setRadarKey(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Warning">
+              {radarPick.list.map((w) => (
                 <option key={w.key} value={w.key}>
                   {`${w.title}: ${w.area.slice(0, 2).join(', ') || 'area'}${w.area.length > 2 ? ' and more' : ''}, ${w.issued.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago', timeZoneName: 'short' })}`}
                 </option>
@@ -1260,17 +1373,26 @@ export default function Studio() {
             </select>
           )}
           <div className="flex flex-wrap gap-1.5">
-            {[
-              ['ref', 'Reflectivity'],
-              ['both', 'Reflectivity and velocity'],
-            ].map(([v, l]) => (
-              <button key={v} type="button" className={chip(radarPanes === v)} onClick={() => setRadarPanes(v)}>
+            {(template === 'radarLoop'
+              ? [
+                  ['ref', 'Reflectivity', radarProd, setRadarProd],
+                  ['vel', 'Velocity', radarProd, setRadarProd],
+                ]
+              : [
+                  ['ref', 'Reflectivity', radarPanes, setRadarPanes],
+                  ['both', 'Reflectivity and velocity', radarPanes, setRadarPanes],
+                ]
+            ).map(([v, l, cur, set]) => (
+              <button key={v} type="button" className={chip(cur === v)} onClick={() => set(v)}>
                 {l}
               </button>
             ))}
           </div>
           <p className="text-[11px] leading-snug text-slate-500">
-            The radar nearest the warning, its newest scan {radarSrc === 'live' ? 'now' : 'at the moment the warning was issued'} (NOAA Level III files, from April 2020 on), drawn bin by bin in the official colors. Past warnings: tornado warnings by day in Central time.
+            {template === 'radarLoop'
+              ? `The radar nearest the warning: its last ${10} scans ${radarSrc === 'live' ? 'up to now' : 'up to 8 minutes after the warning was issued'}, each one real (NOAA Level III, from April 2020 on). The outline shows from the first scan after the warning went out.`
+              : `The radar nearest the warning, its newest scan ${radarSrc === 'live' ? 'now' : 'at the moment the warning was issued'} (NOAA Level III files, from April 2020 on), drawn bin by bin in the official colors.`}{' '}
+            Past warnings: tornado warnings by day in Central time.
           </p>
         </div>
       )}
@@ -1648,25 +1770,76 @@ export default function Studio() {
       )}
     </>
   );
+  const thumbPhotoFile = useRef(null);
+  const pickThumbPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\//.test(file.type)) return setMessage('Pick an image file (PNG, JPG or WebP).');
+    if (file.size > 20e6) return setMessage('That image is over 20 MB.');
+    try {
+      const id = await putMedia(file, file.name);
+      markUser();
+      setThumb((t) => ({ ...t, photoId: id, photoName: file.name }));
+    } catch (err) {
+      setMessage(err.message);
+    }
+  };
+  const tIn = 'w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100';
   const thumbWords = thumbMode && thumb && isVideo && (
     <>
-      <input
-        value={thumb.headline}
-        onChange={(e) => setThumb((t) => ({ ...t, headline: e.target.value, edited: true }))}
-        maxLength={60}
-        placeholder="Headline"
-        className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
-        aria-label="Thumbnail headline"
-      />
-      <input
-        value={thumb.stat}
-        onChange={(e) => setThumb((t) => ({ ...t, stat: e.target.value }))}
-        maxLength={12}
-        placeholder="Big number (optional), e.g. 104"
-        className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
-        aria-label="Thumbnail number"
-      />
-      <p className="text-[11px] leading-snug text-slate-500">Short headlines (3 to 5 words) read best. Check any number you type against the video.</p>
+      <input value={thumb.headline} onChange={(e) => setThumb((t) => ({ ...t, headline: e.target.value, edited: true }))} maxLength={60} placeholder="Headline" className={tIn} aria-label="Thumbnail headline" />
+      <input value={thumb.sub || ''} onChange={(e) => setThumb((t) => ({ ...t, sub: e.target.value }))} maxLength={60} placeholder="Second line (optional)" className={tIn} aria-label="Thumbnail second line" />
+      <input value={thumb.stat} onChange={(e) => setThumb((t) => ({ ...t, stat: e.target.value }))} maxLength={12} placeholder="Big number (optional), e.g. 104" className={tIn} aria-label="Thumbnail number" />
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-14 text-xs text-slate-400">Layout</span>
+        {THUMB_LAYOUTS.map(([v, l]) => (
+          <button key={v} type="button" className={chip((thumb.layout || 'left') === v)} onClick={() => setThumb((t) => ({ ...t, layout: v }))}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-300">
+        {[
+          ['upper', 'All caps'],
+          ['outline', 'Outline'],
+          ['shadow', 'Shadow'],
+        ].map(([k, l]) => (
+          <label key={k} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={thumb[k] ?? THUMB_DEFAULTS[k]} onChange={(e) => setThumb((t) => ({ ...t, [k]: e.target.checked }))} />
+            {l}
+          </label>
+        ))}
+        <label className="flex items-center gap-1.5">
+          <input type="color" value={thumb.color || '#ffffff'} onChange={(e) => setThumb((t) => ({ ...t, color: e.target.value }))} className="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent" />
+          Headline color
+        </label>
+      </div>
+      <div className="space-y-1.5">
+        <span className={label}>Your photo</span>
+        {thumb.photoId ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate text-xs text-slate-300">{thumb.photoName || 'Photo'}</span>
+            {[
+              ['inset', 'Inset'],
+              ['background', 'Background'],
+            ].map(([v, l]) => (
+              <button key={v} type="button" className={chip((thumb.photoMode || 'inset') === v)} onClick={() => setThumb((t) => ({ ...t, photoMode: v }))}>
+                {l}
+              </button>
+            ))}
+            <button type="button" className={chip(false)} onClick={() => setThumb((t) => ({ ...t, photoId: null, photoName: null }))}>
+              Remove
+            </button>
+          </div>
+        ) : (
+          <button type="button" className={chip(false)} onClick={() => thumbPhotoFile.current?.click()}>
+            Add a photo
+          </button>
+        )}
+        <input ref={thumbPhotoFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickThumbPhoto} className="hidden" aria-label="Thumbnail photo" />
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">Short headlines (3 to 5 words) read best: check the small sizes under the preview. Check any number you type against the video.</p>
     </>
   );
 
@@ -2334,6 +2507,213 @@ export default function Studio() {
     </div>
   );
 
+  // ---------- Your layers.
+  const layerFile = useRef(null);
+  useEffect(() => {
+    userLayers
+      .filter((l) => l.type === 'image' && l.mediaId && !layerImgs[l.mediaId])
+      .forEach((l) => {
+        setLayerImgs((m) => ({ ...m, [l.mediaId]: null }));
+        getMedia(l.mediaId)
+          .then((m) => {
+            if (!m) return;
+            const img = new Image();
+            img.onload = () => setLayerImgs((all) => ({ ...all, [l.mediaId]: img }));
+            img.src = URL.createObjectURL(m.blob);
+          })
+          .catch(() => {});
+      });
+  }, [userLayers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const addLayer = (type) => {
+    const l0 = { ...newLayer(type, style.accent || T.accentSolid), anchor: 'frame' };
+    // Square-ish shapes stay square in any frame.
+    if (type === 'circle') l0.h = (l0.w * canvas.current.width) / canvas.current.height;
+    const R = layerAreas();
+    const l = fromAbs(l0, toAbs(l0, R), R); // on the map if it starts there
+    if (!video?.still && duration) {
+      l.from = null;
+      l.to = null;
+    }
+    setUserLayers((ls) => [...ls, l]);
+    setSelLayer(l.id);
+  };
+  const pickLayerImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\//.test(file.type)) return setMessage('Pick an image file (PNG, JPG or WebP).');
+    if (file.size > 20e6) return setMessage('That image is over 20 MB.');
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = async () => {
+      try {
+        const id = await putMedia(file, file.name);
+        setLayerImgs((m) => ({ ...m, [id]: img }));
+        const fw = canvas.current.width;
+        const fh = canvas.current.height;
+        const w = 0.4;
+        const h = Math.min(0.6, (w * fw * img.naturalHeight) / img.naturalWidth / fh);
+        const l0 = { ...newLayer('image'), anchor: 'frame', mediaId: id, name: file.name, w: (h * fh * img.naturalWidth) / img.naturalHeight / fw, h, x: 0.3, y: 0.3 };
+        const R = layerAreas();
+        const l = fromAbs(l0, toAbs(l0, R), R);
+        markUser();
+        setUserLayers((ls) => [...ls, l]);
+        setSelLayer(l.id);
+      } catch (err) {
+        setMessage(err.message);
+      }
+    };
+    img.onerror = () => setMessage("That image couldn't be read.");
+    img.src = url;
+  };
+  const sel = userLayers.find((l) => l.id === selLayer) || null;
+  const setSel = (patch) => setUserLayers((ls) => ls.map((l) => (l.id === selLayer ? { ...l, ...patch } : l)));
+  const moveLayer = (dir) =>
+    setUserLayers((ls) => {
+      const i = ls.findIndex((l) => l.id === selLayer);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= ls.length) return ls;
+      const out = ls.slice();
+      [out[i], out[j]] = [out[j], out[i]];
+      return out;
+    });
+  const LAYER_NAMES = { text: 'Text', box: 'Box', circle: 'Circle', arrow: 'Arrow', image: 'Image' };
+  const colorIn = (value, onChange, text) => (
+    <label className="flex items-center gap-2 text-xs text-slate-300">
+      <input type="color" value={value || '#ffffff'} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent" />
+      {text}
+    </label>
+  );
+  const addBar = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-xs text-slate-400">Add</span>
+      {['text', 'box', 'circle', 'arrow'].map((ty) => (
+        <button key={ty} type="button" className={chip(false)} onClick={() => addLayer(ty)} disabled={!video?.draw}>
+          {LAYER_NAMES[ty]}
+        </button>
+      ))}
+      <button type="button" className={chip(false)} onClick={() => layerFile.current?.click()} disabled={!video?.draw}>
+        Image
+      </button>
+      <input ref={layerFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLayerImage} className="hidden" aria-label="Layer image" />
+    </div>
+  );
+  const layerControls = (
+    <div className="space-y-3">
+      {addBar}
+      {userLayers.length > 0 && (
+        <ol className="space-y-1" aria-label="Layers">
+          {userLayers
+            .map((l, i) => ({ l, i }))
+            .reverse()
+            .map(({ l }) => (
+              <li key={l.id}>
+                <button type="button" onClick={() => setSelLayer(l.id)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm ${l.id === selLayer ? 'border-sky-400/60 bg-sky-400/10 text-white' : 'border-slate-800 text-slate-300 hover:bg-slate-900'}`}>
+                  <span className="w-14 shrink-0 text-xs text-slate-500">{LAYER_NAMES[l.type]}</span>
+                  <span className="min-w-0 flex-1 truncate">{l.type === 'text' ? l.text : l.type === 'image' ? l.name || 'Image' : ''}</span>
+                  {l.hidden && <span className="text-[11px] text-slate-500">Hidden</span>}
+                </button>
+              </li>
+            ))}
+        </ol>
+      )}
+      {sel && (
+        <div className="space-y-2.5 rounded-lg border border-slate-800 p-2.5">
+          {sel.type === 'text' && (
+            <>
+              <textarea value={sel.text} rows={2} maxLength={200} onChange={(e) => setSel({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Layer text" />
+              {slider('Size', sel.size, 20, 180, 2, (v) => setSel({ size: v }), (v) => `${v}`)}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  [600, 'Regular'],
+                  [800, 'Bold'],
+                  [900, 'Heavy'],
+                ].map(([v, t]) => (
+                  <button key={v} type="button" className={chip(sel.weight === v)} onClick={() => setSel({ weight: v })}>
+                    {t}
+                  </button>
+                ))}
+                {[
+                  ['left', 'Left'],
+                  ['center', 'Center'],
+                  ['right', 'Right'],
+                ].map(([v, t]) => (
+                  <button key={v} type="button" className={chip(sel.align === v)} onClick={() => setSel({ align: v })}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {colorIn(sel.color, (v) => setSel({ color: v }), 'Text color')}
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={!!sel.fill} onChange={(e) => setSel({ fill: e.target.checked ? '#0b1220' : null })} />
+                  Background
+                </label>
+                {sel.fill && colorIn(sel.fill, (v) => setSel({ fill: v }), 'Background color')}
+              </div>
+            </>
+          )}
+          {(sel.type === 'box' || sel.type === 'circle') && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input type="checkbox" checked={!!sel.fill} onChange={(e) => setSel({ fill: e.target.checked ? '#0b1220' : null })} />
+                Fill
+              </label>
+              {sel.fill ? colorIn(sel.fill, (v) => setSel({ fill: v }), 'Fill color') : <span />}
+              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Outline')}
+              {slider('Outline width', sel.strokeW || 0, 0, 24, 1, (v) => setSel({ strokeW: v }), (v) => `${v}`)}
+            </div>
+          )}
+          {sel.type === 'arrow' && (
+            <div className="grid grid-cols-2 gap-2">
+              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Color')}
+              {slider('Width', sel.strokeW || 10, 4, 32, 1, (v) => setSel({ strokeW: v }), (v) => `${v}`)}
+            </div>
+          )}
+          {slider('Opacity', sel.opacity ?? 1, 0.1, 1, 0.05, (v) => setSel({ opacity: v }), pctShow)}
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={!!sel.shadow} onChange={(e) => setSel({ shadow: e.target.checked })} />
+            Shadow
+          </label>
+          {!video?.still && duration > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+              <span>Shows</span>
+              <input type="number" step="0.1" min="0" max={duration} value={sel.from ?? 0} onChange={(e) => setSel({ from: e.target.value === '' ? null : Number(e.target.value) })} className={numIn} aria-label="Layer shows from (seconds)" />
+              <span>to</span>
+              <input type="number" step="0.1" min="0" max={duration} value={sel.to ?? Math.round(duration * 10) / 10} onChange={(e) => setSel({ to: e.target.value === '' ? null : Number(e.target.value) })} className={numIn} aria-label="Layer shows until (seconds)" />
+              <span>s</span>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={smallBtn} onClick={() => moveLayer(1)}>
+              Forward
+            </button>
+            <button type="button" className={smallBtn} onClick={() => moveLayer(-1)}>
+              Back
+            </button>
+            <button type="button" className={smallBtn} onClick={() => setUserLayers((ls) => { const c = { ...sel, id: newLayer('box').id, x: sel.x + 0.03, y: sel.y + 0.03, ...(sel.type === 'arrow' ? { x2: sel.x2 + 0.03, y2: sel.y2 + 0.03 } : {}) }; return [...ls, c]; })}>
+              Copy
+            </button>
+            <button type="button" className={smallBtn} onClick={() => setSel({ hidden: !sel.hidden })}>
+              {sel.hidden ? 'Show' : 'Hide'}
+            </button>
+            <button
+              type="button"
+              className={smallBtn}
+              onClick={() => {
+                setUserLayers((ls) => ls.filter((l) => l.id !== selLayer));
+                setSelLayer(null);
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] leading-snug text-slate-500">Click a layer on the preview to select it, drag to move it (it snaps to the middle, the edges and other layers), drag a corner to resize. The map and the data underneath stay locked.</p>
+    </div>
+  );
+
   const styleControls = (
     <div className="space-y-2.5">
       <div className="flex flex-wrap gap-1.5">
@@ -2545,6 +2925,23 @@ export default function Studio() {
                 {(data.status === 'error' || video?.error) && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>}
               </div>
             )}
+            {thumbMode && thumbUrl && video?.draw && (
+              // How it reads where people see it: YouTube's suggested list and phone feed sizes.
+              <div className="mt-3 flex flex-wrap items-end gap-4">
+                {[
+                  [168, 'Suggested videos'],
+                  [246, 'Phone search'],
+                  [360, 'Home feed'],
+                ].map(([w, l]) => (
+                  <figure key={w} className="space-y-1">
+                    <img src={thumbUrl} alt="" style={{ width: w, height: (w * 9) / 16 }} className="rounded-md border border-slate-700" />
+                    <figcaption className="text-[11px] text-slate-500">
+                      {l}, {w} px wide
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
             <div className={`relative overflow-hidden border border-slate-700 bg-black shadow-2xl ${isPost ? 'rounded-xl' : 'rounded-[22px]'} ${thumbMode ? 'hidden' : ''}`}>
               <canvas
                 ref={canvas}
@@ -2686,6 +3083,11 @@ export default function Studio() {
                   Roads and small towns on close-ups
                 </label>
                 <p className="text-[11px] leading-snug text-slate-500">Interstates, US and state routes, and towns from the US Census. They appear as the map zooms in and sit under the weather data.</p>
+              </Section>
+            )}
+            {video?.draw && !thumbMode && (
+              <Section id="layers" title="Your layers" aside={userLayers.length ? `${userLayers.length}` : 'None'}>
+                {layerControls}
               </Section>
             )}
             <Section id="style" title="Text style" open={false}>

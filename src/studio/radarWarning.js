@@ -34,10 +34,11 @@ export function pastWarningInfo(w) {
     if (!byState.has(m[2])) byState.set(m[2], []);
     byState.get(m[2]).push(m[1].trim());
   }
-  const area = [...byState.entries()].map(([st, names]) => `${names.join(', ')} ${names.length > 1 ? 'counties' : 'County'}, ${st}`);
+  const and = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]);
+  const area = [...byState.entries()].map(([st, names]) => `${and(names)} ${names.length > 1 ? 'counties' : 'County'}, ${st}`);
   return { title: 'Tornado Warning', color: '#FF0000', rings: ringsOf(w.geometry), issued: w.issued, ends: w.expires, area, states: w.states, key: w.key, live: false };
 }
-const centerOf = (rings) => {
+export const centerOf = (rings) => {
   let [w, s, e, n] = [180, 90, -180, -90];
   for (const r of rings)
     for (const [x, y] of r) {
@@ -175,7 +176,7 @@ export function buildRadarWarning(warn, radar, opts) {
     factsStrip(ctx, [], lines);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }
-  const day = new Date(radar.scans[0].scanTime).toISOString().slice(0, 10);
+  const day = new Date(radar.scans[0].scanTime).toLocaleDateString('en-CA', { timeZone: zone });
   return {
     still: true,
     briefing: true,
