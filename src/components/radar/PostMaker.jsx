@@ -227,8 +227,20 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
     }
   };
   const videoFile = () => new File([vid.blob], fileName().replace(/\.png$/, `.${vid.ext}`), { type: vid.blob.type });
-  const saveVideo = () => {
-    saveFile(vid.url, videoFile().name);
+  // Phones: the share sheet (its Save Video puts it in Photos or the gallery);
+  // a plain download of a video often fails there or lands out of sight.
+  const saveVideo = async () => {
+    setMessage(null);
+    const file = videoFile();
+    if (isPhone() && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+    saveFile(vid.blob, file.name);
     setMessage(savedMessage('Video'));
   };
   const shareVideo = async () => {
@@ -386,7 +398,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
                 {showVideo && (
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={saveVideo} className={`${chip(true)} flex items-center gap-1.5`}>
-                      <Download className="w-4 h-4" /> Save video
+                      <Download className="w-4 h-4" /> {isPhone() ? 'Save to phone' : 'Save video'}
                     </button>
                     {navigator.canShare?.({ files: [videoFile()] }) && (
                       <button type="button" onClick={shareVideo} className={`${chip(false)} flex items-center gap-1.5`}>
