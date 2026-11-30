@@ -1,5 +1,6 @@
 import { periodRange, periodLabel } from '../warnings/history';
 import { roadsFor, drawRoadLines, drawShields, preloadRoads, roadsWanted } from './roads';
+import { renderLevel3View } from '../radar/providers/level3';
 
 // Roads and small towns on close-up maps (on unless turned off in Studio).
 let ROADS = true;
@@ -604,6 +605,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const layerCache = new Map(); // id -> { c, ctx, key, shown }
   let baseKey = null;
   let lastCam = null; // the previous frame's camera, to tell a glide from a still view
+  // Radar drawn for exact views (key -> canvas), and the ones being drawn.
+  const radarViews = new Map();
+  const radarAsked = new Set();
   const trace = (c, rings, px) => {
     c.beginPath();
     for (const ring of rings) {
@@ -683,7 +687,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
   // paths: [{ pts: world [x, y][], color, width (px) }] (surveyed tornado paths).
   // tags: [{ at: world [x, y], text, color }] (labels pinned to places).
-  const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
+  // radar: { details (a decoded Level III scan), alpha } drawn on the imagery; dim: darkens the imagery first;
+  // outlines: [{ rings (world), color, width }] (warning polygons), drawn crisp over the data.
+  const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS, radar = null, dim = 0, outlines = [] } = {}) {
     const cam = viewCam(camIn);
     camLog?.push(cam);
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
@@ -829,7 +835,48 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         ctx.restore();
       }
     };
-    // Roads: on the imagery, under the weather data (its colors are never covered).
+    if (dim)
+      onMap(() => {
+        ctx.fillStyle = `rgba(4,8,16,${dim})`;
+        ctx.fillRect(0, 0, MAP.w, MAP.h);
+      });
+    // Radar: every pixel one real range bin of the scan (drawn for this exact
+    // view once the camera holds still; the whole scan, scaled, until then).
+    if (radar?.details?.radial)
+      onMap(() => {
+        const d = radar.details;
+        const vkey = `${d.radial.key}|${camKey}|${MAP.w}x${MAP.h}`;
+        const view = radarViews.get(vkey);
+        if (!view && !moving && !radarAsked.has(vkey)) {
+          radarAsked.add(vkey);
+          const x0 = cam.cx - MAP.w / 2 / cam.k;
+          const x1 = cam.cx + MAP.w / 2 / cam.k;
+          const lat = (y) => (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
+          const bounds = [[lat(cam.cy - MAP.h / 2 / cam.k), x0], [lat(cam.cy + MAP.h / 2 / cam.k), x1]];
+          const job = renderLevel3View(d.radial, bounds, MAP.w, MAP.h)
+            .then((img) => {
+              const c = document.createElement('canvas');
+              c.width = img.width;
+              c.height = img.height;
+              c.getContext('2d').putImageData(new ImageData(img.rgba, img.width, img.height), 0, 0);
+              radarViews.set(vkey, c);
+              while (radarViews.size > 6) radarViews.delete(radarViews.keys().next().value);
+            })
+            .catch((err) => console.warn('Radar view not drawn:', err?.message)); // the whole scan stays up
+          pending.add(job);
+          job.then(() => pending.delete(job));
+        }
+        ctx.globalAlpha = radar.alpha ?? 0.92;
+        ctx.imageSmoothingEnabled = false; // bins stay sharp-edged, as measured
+        if (view) ctx.drawImage(view, 0, 0, MAP.w, MAP.h);
+        else if (d.canvas && d.bounds) {
+          const [[s, w], [n, e]] = d.bounds;
+          const [ax, ay] = px(toWorld([w, n]));
+          const [bx, by] = px(toWorld([e, s]));
+          ctx.drawImage(d.canvas, ax, ay, bx - ax, by - ay);
+        }
+      });
+    // Roads: on the imagery (and radar), under the weather data (its colors are never covered).
     if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, MAP.w, MAP.h));
     for (const layer of layers) {
       let c = layerCache.get(layer.id);
@@ -906,6 +953,25 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     v.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = v;
     ctx.fillRect(MAP.x, MAP.y, MAP.w, MAP.h);
+    // Warning outlines: a dark edge, then the warning's color.
+    if (outlines.length)
+      onMap(() => {
+        ctx.lineJoin = 'round';
+        for (const pass of [0, 1])
+          for (const o of outlines) {
+            ctx.beginPath();
+            for (const ring of o.rings)
+              ring.forEach((p, i) => {
+                const [x, y] = px(p);
+                if (i) ctx.lineTo(x, y);
+                else ctx.moveTo(x, y);
+              });
+            ctx.closePath();
+            ctx.strokeStyle = pass ? o.color : 'rgba(0,0,0,0.85)';
+            ctx.lineWidth = pass ? o.width || 5 : (o.width || 5) + 4;
+            ctx.stroke();
+          }
+      });
     // Paths: all dark outlines first, then the colors, so crossings stay clean.
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';

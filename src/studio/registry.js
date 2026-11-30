@@ -16,6 +16,7 @@ export const TEMPLATES = [
   { id: 'bAlerts', label: 'Warnings & advisories', blurb: 'NWS alerts in NWS colors', uses: 'post', group: 'posts', briefing: true },
   { id: 'bThreat', label: 'Severe threat', blurb: 'SPC tornado, wind or hail chances', uses: 'post', group: 'posts', briefing: true },
   { id: 'bSat', label: 'Satellite', blurb: 'Latest GOES GeoColor image', uses: 'post', group: 'posts', briefing: true },
+  { id: 'bRadar', label: 'Warning on radar', blurb: 'A warning over its radar scan', uses: 'post', group: 'posts', briefing: true },
   { id: 'bTracks', label: 'Tornado tracks', blurb: 'Tornado paths for a storm day', uses: 'post', group: 'posts', briefing: true },
   { id: 'pSevere', label: 'Severe risk', blurb: 'SPC risk levels, today to day 8', uses: 'post', group: 'posts' },
   { id: 'pRain', label: 'Rain totals', blurb: 'WPC rainfall forecast', uses: 'post', group: 'posts' },
@@ -32,7 +33,7 @@ export const CATEGORIES = {
     { id: 'forecast', label: 'Forecasts and briefings', ids: ['outlook'] },
   ],
   graphics: [
-    { id: 'now', label: 'Current and breaking', ids: ['bAlerts', 'bSat'] },
+    { id: 'now', label: 'Current and breaking', ids: ['bRadar', 'bAlerts', 'bSat'] },
     { id: 'forecast', label: 'Forecasts and outlooks', ids: ['bThreat', 'pSevere', 'pRain', 'pFlood', 'pSnow', 'pTemps'] },
     { id: 'history', label: 'History and engagement', ids: ['bTracks'] },
     { id: 'youtube', label: 'YouTube', ids: ['thumb'] },

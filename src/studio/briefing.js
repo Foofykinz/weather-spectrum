@@ -58,7 +58,7 @@ export function headerBand(ctx, title, subtitle, color, style = 'bar') {
 }
 
 // Legend chips and up to two lines of facts in the strip under the map.
-function factsStrip(ctx, legend = [], lines = []) {
+export function factsStrip(ctx, legend = [], lines = []) {
   let y = BELOW_Y + 46;
   if (legend.length) {
     ctx.font = `700 ${Math.round(27 * S.textScale)}px ${S.body}`;

@@ -23,6 +23,7 @@ import {
   buildTracksBriefing, loadAlerts, alertShapes, buildAlertsBriefing, loadThreat, buildThreatBriefing, THREATS, loadSatellite, buildSatelliteBriefing, SAT_REGIONS, hitCallout, lonLatAt,
 } from '../studio/briefing';
 import { buildTopThree } from '../studio/topThree';
+import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -192,6 +193,11 @@ export default function Studio() {
   const [threatKind, setThreatKind] = useState('torn');
   const [threatDay, setThreatDay] = useState(1);
   const [satRegion, setSatRegion] = useState('us');
+  // Warning on radar: live or a past tornado warning; one panel or two.
+  const [radarSrc, setRadarSrc] = useState('live');
+  const [radarKey, setRadarKey] = useState(null);
+  const [radarDate, setRadarDate] = useState('2024-05-06');
+  const [radarPanes, setRadarPanes] = useState('ref');
   const [alertsWide, setAlertsWide] = useState(false);
   const [trackDay, setTrackDay] = useState(null); // YYYY-MM-DD; null = the newest surveyed day
   const [trackDays, setTrackDays] = useState(1);
@@ -304,7 +310,7 @@ export default function Studio() {
                 : uses === 'tracks'
                 ? ['t', trackDay, trackDays]
                 : uses === 'post'
-                  ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : 0]
+                  ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : ['c', hazard]
   );
   const isPost = tplGroup === 'posts';
@@ -334,7 +340,24 @@ export default function Studio() {
           : new Promise(() => {}) // waits for the newest surveyed day, which reloads
         : uses === 'post'
         ? Promise.all([
-            template === 'bAlerts'
+            template === 'bRadar'
+              ? (async () => {
+                  // The warnings to pick from (with drawn areas), then the radar for the one picked.
+                  let list;
+                  if (radarSrc === 'live') {
+                    list = (await fetchLiveWarnings()).filter((w) => w.geometry).map(liveWarningInfo);
+                    if (!list.length) throw new Error('No warnings with a drawn area are in effect right now. Try a past tornado warning.');
+                  } else {
+                    const [y, m, d] = radarDate.split('-').map(Number);
+                    const day = (w) => new Date(w.issued.getTime() - 6 * 3600e3).toISOString().slice(0, 10); // the day in Central Standard Time
+                    list = (await loadTornadoWarnings({ kind: 'month', year: y, month: m }, now)).filter((w) => day(w) === radarDate).map(pastWarningInfo);
+                    if (!list.length) throw new Error(`No tornado warnings on record for ${new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}.`);
+                  }
+                  const warn = list.find((w) => w.key === radarKey) || list[0];
+                  const radar = await loadRadarScans(warn, radarPanes, warn.live ? new Date() : new Date(warn.issued.getTime() + 60e3));
+                  return { list, warn, radar };
+                })()
+              : template === 'bAlerts'
               ? loadAlerts(liveTick).then(async (d) => {
                   const event = alertEvent && d.events.some((e) => e.event === alertEvent) ? alertEvent : d.events[0]?.event;
                   return { ...d, event, shapes: event ? await alertShapes(d.alerts, event) : [] };
@@ -388,6 +411,7 @@ export default function Studio() {
       setFrame(isBriefing ? 'briefing' : isPost ? 'post' : 'video');
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => briefRef.current };
+        if (template === 'bRadar') return buildRadarWarning(data.post.warn, data.post.radar, po);
         if (template === 'bAlerts') return buildAlertsBriefing(data.post, po, alertsWide);
         if (template === 'bThreat') return buildThreatBriefing(data.post, po);
         if (template === 'bSat') return buildSatelliteBriefing(data.post, po);
@@ -1191,6 +1215,65 @@ export default function Studio() {
           <p className="mt-1 text-[11px] leading-snug text-slate-500">Use the same settings as your video, then pick the moment on the timeline under the preview.</p>
         </div>
       )}
+      {template === 'bRadar' && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['live', 'In effect now'],
+              ['past', 'Past tornado warning'],
+            ].map(([v, l]) => (
+              <button
+                key={v}
+                type="button"
+                className={chip(radarSrc === v)}
+                onClick={() => {
+                  setRadarSrc(v);
+                  setRadarKey(null);
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          {radarSrc === 'past' && (
+            <input
+              type="date"
+              value={radarDate}
+              min={RADAR_ARCHIVE_START.toISOString().slice(0, 10)}
+              max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => {
+                if (!e.target.value) return;
+                setRadarDate(e.target.value);
+                setRadarKey(null);
+              }}
+              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              aria-label="Warning date"
+            />
+          )}
+          {data.post?.list?.length > 0 && (
+            <select value={data.post.warn.key} onChange={(e) => setRadarKey(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Warning">
+              {data.post.list.map((w) => (
+                <option key={w.key} value={w.key}>
+                  {`${w.title}: ${w.area.slice(0, 2).join(', ') || 'area'}${w.area.length > 2 ? ' and more' : ''}, ${w.issued.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago', timeZoneName: 'short' })}`}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['ref', 'Reflectivity'],
+              ['both', 'Reflectivity and velocity'],
+            ].map(([v, l]) => (
+              <button key={v} type="button" className={chip(radarPanes === v)} onClick={() => setRadarPanes(v)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-snug text-slate-500">
+            The radar nearest the warning, its newest scan {radarSrc === 'live' ? 'now' : 'at the moment the warning was issued'} (NOAA Level III files, from April 2020 on), drawn bin by bin in the official colors. Past warnings: tornado warnings by day in Central time.
+          </p>
+        </div>
+      )}
       {template === 'bAlerts' && data.post?.events && (
         <div>
           <span className={label}>Alert</span>
@@ -1543,7 +1626,7 @@ export default function Studio() {
           </button>
         ))}
       </div>
-      <span className={label}>Callouts (drag them on the preview)</span>
+      {!video.noCallouts && <span className={label}>Callouts (drag them on the preview)</span>}
       {video.callouts.map((c, i) => (
         <div key={i} className="flex gap-1.5">
           <textarea
@@ -1558,7 +1641,7 @@ export default function Studio() {
           </button>
         </div>
       ))}
-      {video.callouts.length < 4 && (
+      {video.callouts.length < 4 && !video.noCallouts && (
         <button type="button" className={chip(false)} onClick={addCallout}>
           Add callout
         </button>
