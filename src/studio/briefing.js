@@ -1,7 +1,7 @@
 import { STATES } from '../warnings/history';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
-  preloadBackdrop, withImagery, cityList, registerBackdrop, wrapText, S, viewCam,
+  preloadBackdrop, withImagery, cityList, registerBackdrop, wrapText, S, viewCam, absolute, HEAD_H, BELOW_Y,
 } from './canvas';
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
@@ -24,7 +24,7 @@ const hexA = (c, a) => (c.startsWith('#') && c.length === 7 ? `${c}${Math.round(
 // ---------- layout pieces
 
 export function headerBand(ctx, title, subtitle, color, style = 'bar') {
-  const h = MAP.y;
+  const h = HEAD_H;
   if (style === 'banner') {
     ctx.fillStyle = color;
     ctx.fillRect(0, 0, W, h);
@@ -59,7 +59,7 @@ export function headerBand(ctx, title, subtitle, color, style = 'bar') {
 
 // Legend chips and up to two lines of facts in the strip under the map.
 function factsStrip(ctx, legend = [], lines = []) {
-  let y = MAP.y + MAP.h + 46;
+  let y = BELOW_Y + 46;
   if (legend.length) {
     ctx.font = `700 ${Math.round(27 * S.textScale)}px ${S.body}`;
     const widths = legend.map((it) => 34 + ctx.measureText(it.label).width + 30);
@@ -231,11 +231,14 @@ function makeBriefing(spec, opts) {
     const cam = viewCam(spec.cam); // your framing, if any: callouts follow it
     drawMap(ctx, cam, { layers: spec.layers || [], paths: spec.paths || [], stateLabels: true });
     // Callouts without a spot (new ones, or ones restored by undo or a saved project) get one.
-    if (!placed || callouts.some((c) => c.text && !c.box)) {
-      placeCallouts(ctx, callouts, cam, spec.rings?.length ? areaBox(cam, spec.rings) : null);
-      placed = true;
-    }
-    drawCallouts(ctx, callouts, cam);
+    absolute(ctx, () => {
+      // Callouts sit on the map: frame pixels, wherever the map is.
+      if (!placed || callouts.some((c) => c.text && !c.box)) {
+        placeCallouts(ctx, callouts, cam, spec.rings?.length ? areaBox(cam, spec.rings) : null);
+        placed = true;
+      }
+      drawCallouts(ctx, callouts, cam);
+    });
     // Title, second line and header style come from opts.brief, read at each
     // draw, so editing them doesn't rebuild the post (or move the callouts).
     const b = (typeof opts.brief === 'function' ? opts.brief() : opts.brief) || {};

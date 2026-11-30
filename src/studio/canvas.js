@@ -1,4 +1,13 @@
 import { periodRange, periodLabel } from '../warnings/history';
+import { roadsFor, drawRoadLines, drawShields, preloadRoads, roadsWanted } from './roads';
+
+// Roads and small towns on close-up maps (on unless turned off in Studio).
+let ROADS = true;
+let roadViews = false; // the current piece's cameras come close enough for roads (set when it preloads)
+export const setRoads = (on) => {
+  ROADS = !!on;
+};
+const TOWN_K = 200; // towns load from this zoom
 
 // Shared drawing for the studio's vertical shorts (1080 x 1920): the US map
 // with state outlines, a camera that glides between areas, cached map layers
@@ -32,6 +41,92 @@ const FRAMES = {
   // Forecast briefings: the map edge to edge between the header band and the facts strip.
   briefing: { h: 1350, map: { x: 0, y: 196, w: 1080, h: 880, r: 0 }, foot: 1268, creditW: 1020, footInMap: false, stateLabels: true },
 };
+// Video formats. Every video template lays out a 1080-wide column: its title
+// (top 312 px), the map, and its numbers from CARD_Y (about 430 px). Other
+// shapes keep that column (placed and scaled as one piece) and give the map
+// its own area: beside the column for 16:9, between title and numbers for
+// 1:1 and 4:5. The map's camera is fitted to its area when the template is
+// built, so the data is framed for the shape, never stretched or cut off.
+// A template without a map (noMap) is scaled whole to fit.
+export const FORMATS = {
+  '9x16': { label: 'Vertical 9:16', use: 'Reels, TikTok, Shorts', size: [1080, 1920] },
+  '16x9': { label: 'Landscape 16:9', use: 'YouTube', size: [1920, 1080] },
+  '1x1': { label: 'Square 1:1', use: 'Feeds', size: [1080, 1080] },
+  '4x5': { label: 'Portrait 4:5', use: 'Instagram, Facebook feeds', size: [1080, 1350] },
+};
+const HEAD_BLOCK = 312;
+const CARD_BLOCK = 430;
+export function videoLayout(id, noMap = false) {
+  const [fw, fh] = (FORMATS[id] || FORMATS['9x16']).size;
+  if (!FORMATS[id] || id === '9x16') return { fw, fh, col: { x: 0, y: 0, s: 1 }, map: { x: 0, y: 312, w: 1080, h: 800, r: 0 }, cardY: 1140, bar: 'top' };
+  if (noMap) {
+    const s = Math.min(fh / 1580, fw / 1080);
+    const col = { x: (fw - 1080 * s) / 2, y: (fh - 1540 * s) / 2, s };
+    return { fw, fh, col, map: { x: col.x, y: col.y + 312 * s, w: 1080 * s, h: 800 * s, r: 0 }, cardY: 1140, bar: 'top' };
+  }
+  if (id === '16x9') {
+    const mw = 1180;
+    const s = (fw - mw) / 1080;
+    return { fw, fh, col: { x: mw, y: (fh - (330 + CARD_BLOCK) * s) / 2, s }, map: { x: 0, y: 0, w: mw, h: fh, r: 0 }, cardY: 330, bar: 'side' };
+  }
+  const s = id === '1x1' ? 0.7 : 0.82;
+  const top = Math.round(HEAD_BLOCK * s);
+  const cardTop = fh - CARD_BLOCK * s - 12;
+  // The same gap under the map as the vertical video's (28 px there), scaled.
+  return { fw, fh, col: { x: (fw - 1080 * s) / 2, y: 0, s }, map: { x: 0, y: top, w: fw, h: Math.round(cardTop - 28 * s - top), r: 0 }, cardY: cardTop / s, bar: 'top' };
+}
+// Where captions go (frame pixels): the template's own spot in the column,
+// or the bottom (or top) of the map.
+export function captionSpot(id, noMap, pos, captionY) {
+  const L = videoLayout(id, noMap);
+  if (captionY) return { x: L.col.x + 540 * L.col.s, y: L.col.y + captionY * L.col.s, maxW: 1080 * L.col.s - 40 };
+  return { x: L.map.x + L.map.w / 2, y: pos === 'top' ? L.map.y + 158 : L.map.y + L.map.h - 90, maxW: Math.min(1000, L.map.w - 80) };
+}
+// Graphic shapes (forecast posts and briefings). Their column: a title band
+// (head), the map, then the legend, facts and footer (below). 4:5 is the
+// original layout; other shapes size the map to the room left (16:9: the
+// map on the left, the column on the right). Stories keep clear of the
+// story apps' top and bottom bars.
+const GRAPHIC = {
+  post: { head: 250, below: 400, mapX: 40, mapW: 1000, r: 28, footOff: 88 },
+  briefing: { head: 196, below: 274, mapX: 0, mapW: 1080, r: 0, footOff: 82 },
+};
+export const GRAPHIC_USES = { '4x5': 'Instagram, Facebook feeds', '1x1': 'Feeds', '9x16': 'Stories', '16x9': 'X, websites, YouTube posts' };
+export function graphicLayout(kind, id) {
+  const g = GRAPHIC[kind];
+  const [fw, fh] = (FORMATS[id] || FORMATS['4x5']).size;
+  if (id === '16x9') {
+    const mw = 1040; // a wider column than videos': graphics are often seen small, in feeds
+    const s = (fw - mw) / 1080;
+    const colH = g.head + g.below;
+    const map = kind === 'post' ? { x: 40, y: 40, w: mw - 60, h: fh - 80, r: 28 } : { x: 0, y: 0, w: mw, h: fh, r: 0 };
+    return { fw, fh, col: { x: mw, y: (fh - colH * s) / 2, s }, map, head: g.head, below: g.head + 6, foot: g.head + g.below - g.footOff };
+  }
+  const top = id === '9x16' ? 130 : 0;
+  const bottom = id === '9x16' ? 240 : 0;
+  // Square posts: the spare room under the facts goes to the map.
+  const below = id === '1x1' && kind === 'post' ? g.below - 60 : g.below;
+  const mh = fh - top - bottom - g.head - below;
+  return { fw, fh, col: { x: 0, y: top, s: 1 }, map: { x: g.mapX, y: top + g.head, w: g.mapW, h: mh, r: g.r }, head: g.head, below: g.head + mh, foot: g.head + mh + below - g.footOff };
+}
+let graphicFormat = '4x5';
+export function setGraphicFormat(id) {
+  graphicFormat = FORMATS[id] ? id : '4x5';
+}
+export let HEAD_H = 250; // graphics: the title band's height (in the column)
+export let BELOW_Y = 950; // graphics: where the legend and facts start (in the column)
+export let FW = 1080; // the frame's width (H: its height)
+export let CARD_Y = 1140; // where each template's numbers start (in the column)
+let COL = { x: 0, y: 0, s: 1 }; // the column's place and scale in the frame
+let COL_WHOLE = false; // a template without a map, scaled whole
+let BAR = 'top';
+let videoFormat = '9x16';
+let videoNoMap = false;
+// The shape of videos from now on (Studio sets it before building and drawing).
+export function setVideoFormat(id, { noMap = false } = {}) {
+  videoFormat = FORMATS[id] ? id : '9x16';
+  videoNoMap = noMap;
+}
 export function setFrame(kind) {
   const f = FRAMES[kind] || FRAMES.video;
   H = f.h;
@@ -40,8 +135,44 @@ export function setFrame(kind) {
   CREDIT_W = f.creditW;
   FOOT_IN_MAP = f.footInMap;
   STATE_LABELS = f.stateLabels;
+  FW = 1080;
+  COL = { x: 0, y: 0, s: 1 };
+  CARD_Y = 1140;
+  BAR = 'top';
+  COL_WHOLE = false;
+  if (kind === 'post' || kind === 'briefing') {
+    const L = graphicLayout(kind, graphicFormat);
+    FW = L.fw;
+    H = L.fh;
+    Object.assign(MAP, L.map);
+    COL = L.col;
+    HEAD_H = L.head;
+    BELOW_Y = L.below;
+    FOOT_Y = L.foot;
+  }
+  if (kind === 'video' || !FRAMES[kind]) {
+    const L = videoLayout(videoFormat, videoNoMap);
+    FW = L.fw;
+    H = L.fh;
+    Object.assign(MAP, L.map);
+    COL = L.col;
+    CARD_Y = L.cardY;
+    BAR = L.bar;
+    COL_WHOLE = videoNoMap && L.col.s !== 1;
+    if (L.col.s !== 1) CREDIT_W = Math.min(1020, L.map.w - 60);
+  }
+  US_CAMERA = cameraFor(LOWER_48);
 }
-export const CARD_Y = 1140; // where each template's numbers start (under the map)
+// Drawing in frame pixels (the map, the badge, bars), whatever the column's place.
+export function absolute(ctx, fn) {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  try {
+    return fn();
+  } finally {
+    ctx.restore();
+  }
+}
 export const LOWER_48 = { w: -125, e: -66.9, s: 24.4, n: 49.4 };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -112,7 +243,7 @@ export function cameraFor(box) {
   const k = Math.min(MAP.w / (x1 - x0), MAP.h / (y1 - y0)) * 0.92;
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k };
 }
-export const US_CAMERA = cameraFor(LOWER_48);
+export let US_CAMERA = cameraFor(LOWER_48); // fitted to the map's area (setFrame)
 // Your framing (Studio's camera controls): a function from the template's
 // camera to the one drawn, set before drawing (null = the template's own).
 // Everything placed on the map goes through the camera drawn, so data stays
@@ -330,14 +461,67 @@ export function loadCities() {
   }
   return cityLoad;
 }
+// Towns (300 to 9,999 people, public/data/towns.json): labeled only on
+// close-ups, never where they'd hit a city's label or a bigger town's.
+const TOWN_FONT = `600 26px ${FONT}`;
+let towns = null;
+let townLoad = null;
+function loadTowns() {
+  townLoad ||= Promise.all([loadCities(), fetch('/data/towns.json').then((r) => (r.ok ? r.json() : null))])
+    .then(([, list]) => {
+      if (!list || !cities) return;
+      const m = document.createElement('canvas').getContext('2d');
+      m.font = TOWN_FONT;
+      const grid = new Map(); // 1-degree squares of world x, y
+      const at = (x, y) => `${Math.floor(x)}|${Math.floor(y)}`;
+      const add = (c) => {
+        const k = at(c.x, c.y);
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k).push(c);
+      };
+      cities.forEach(add);
+      const placed = [];
+      for (const [name, , lon, lat, pop] of list) {
+        const [x, y] = toWorld([lon, lat]);
+        const w = m.measureText(name).width + 16;
+        let minK = pop >= 5000 ? 230 : pop >= 2000 ? 330 : 460;
+        const gx = Math.floor(x);
+        const gy = Math.floor(y);
+        for (let i = -1; i <= 1; i++)
+          for (let j = -1; j <= 1; j++)
+            for (const c of grid.get(`${gx + i}|${gy + j}`) || []) {
+              const dx = x - c.x;
+              const dy = y - c.y;
+              const needX = dx > 0 ? (c.w + CITY_PAD) / dx : (w + CITY_PAD) / -dx;
+              const needY = (34 + CITY_PAD) / Math.abs(dy);
+              minK = Math.max(minK, Math.min(needX, needY));
+            }
+        if (minK < 6000) {
+          const t = { name, x, y, w, minK, town: true };
+          placed.push(t);
+          add(t);
+        }
+      }
+      towns = placed;
+    })
+    .catch(() => {});
+  return townLoad;
+}
+// Draws the city (and town) labels in view; returns their boxes (map pixels).
 function drawCities(ctx, cam, px) {
-  if (!cities) return;
-  ctx.font = CITY_FONT;
+  const boxes = [];
+  if (!cities) return boxes;
+  if (ROADS && cam.k >= TOWN_K && !towns) {
+    const w = loadTowns();
+    pending.add(w);
+    w.then(() => pending.delete(w));
+  }
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  for (const c of cities) {
+  for (const c of ROADS && towns && cam.k >= TOWN_K ? cities.concat(towns) : cities) {
     if (cam.k < c.minK) continue;
+    ctx.font = c.town ? TOWN_FONT : CITY_FONT;
     const [mx, my] = px([c.x, c.y]);
     if (mx < 8 || my < 22 || mx + c.w > MAP.w - 8 || my > MAP.h - 22) continue;
     if (S.captionY != null && Math.abs(MAP.y + my - S.captionY) < 62) continue;
@@ -356,8 +540,10 @@ function drawCities(ctx, cam, px) {
     ctx.strokeText(c.name, x + 13, y);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(c.name, x + 13, y);
+    boxes.push({ x0: mx - 8, y0: my - 18, x1: mx + c.w, y1: my + 18 });
   }
   ctx.textBaseline = 'alphabetic';
+  return boxes;
 }
 
 let siteLogo = null;
@@ -378,6 +564,11 @@ const loadSiteLogo = () =>
 // Downloads the imagery for these camera positions (and a coarser level for
 // the glides between them), so a recording never shows a missing tile.
 export function preloadBackdrop(backdrop, cams) {
+  roadViews = roadsWanted(cams);
+  const extras = ROADS ? [preloadRoads(cams, MAP.w, MAP.h), ...(cams.some((c) => c.k >= TOWN_K) ? [loadTowns()] : [])] : [];
+  return Promise.all([preloadImagery(backdrop, cams), ...extras]);
+}
+function preloadImagery(backdrop, cams) {
   const bd = BACKDROPS[backdrop];
   if (!bd?.url) return Promise.all([loadCities(), loadSiteLogo()]);
   const jobs = [loadCities(), loadSiteLogo(), ...(bd.counties ? [loadCounties()] : [])];
@@ -492,7 +683,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   // points: [{ at: world [x, y], color, r }] (storm reports); tracks: [{ from, to: world [x, y], color, width (px) }].
   // paths: [{ pts: world [x, y][], color, width (px) }] (surveyed tornado paths).
   // tags: [{ at: world [x, y], text, color }] (labels pinned to places).
-  return function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
+  const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = STATE_LABELS } = {}) {
     const cam = viewCam(camIn);
     camLog?.push(cam);
     const px = (p) => [MAP.w / 2 + (p[0] - cam.cx) * cam.k, MAP.h / 2 - (p[1] - cam.cy) * cam.k];
@@ -620,6 +811,26 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
     ctx.clip();
     ctx.drawImage(base.c, MAP.x, MAP.y);
+    const roadCells = ROADS ? roadsFor(cam, MAP.w, MAP.h) : [];
+    for (const w of roadCells.waiting || []) {
+      // Still downloading: the preview draws again once they're in (as with map tiles).
+      pending.add(w);
+      w.then(() => pending.delete(w));
+    }
+    const onMap = (fn) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
+      ctx.clip();
+      ctx.translate(MAP.x, MAP.y);
+      try {
+        fn();
+      } finally {
+        ctx.restore();
+      }
+    };
+    // Roads: on the imagery, under the weather data (its colors are never covered).
+    if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, MAP.w, MAP.h));
     for (const layer of layers) {
       let c = layerCache.get(layer.id);
       if (!c) {
@@ -737,7 +948,15 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     if (!LABELS) tags = [];
     if (stateLabels && LABELS) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
-    if (cityLabels && LABELS) drawCities(ctx, cam, px);
+    const labelBoxes = cityLabels && LABELS ? drawCities(ctx, cam, px) : [];
+    // Route shields, kept off the city labels.
+    if (roadCells.length && LABELS) {
+      // Also clear of the caption band, the brand badge and the credit strip (videos).
+      const keepOut = [...labelBoxes];
+      if (S.captionY != null) keepOut.push({ x0: 0, y0: S.captionY - MAP.y - 62, x1: MAP.w, y1: S.captionY - MAP.y + 62 });
+      if (FOOT_IN_MAP) keepOut.push({ x0: 0, y0: 0, x1: 560, y1: 120 }, { x0: 0, y0: MAP.h - 96, x1: MAP.w, y1: MAP.h });
+      onMap(() => drawShields(ctx, cam, roadCells, px, MAP.w, MAP.h, keepOut));
+    }
     // Tags: a pill above the spot, pointing down at it.
     for (const tg of tags) {
       const [x, y] = px(tg.at);
@@ -777,20 +996,26 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
     ctx.stroke();
   };
+  // In frame pixels, wherever the template's column is.
+  return (ctx, cam, opts) => absolute(ctx, () => drawMapHere(ctx, cam, opts));
 }
 
 export function drawBackground(ctx) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, S.bg);
   g.addColorStop(1, `rgb(${hexRgb(S.bg).map((v) => Math.min(255, Math.round(v * 1.12 + 6))).join(',')})`); // a touch lighter at the bottom
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, FW, H);
+  // From here the template draws in its column (moved and scaled in other shapes).
+  ctx.setTransform(COL.s, 0, 0, COL.s, COL.x, COL.y);
   if (FOOT_IN_MAP) {
+    // The panel the numbers sit in.
     ctx.fillStyle = 'rgba(255,255,255,0.045)';
     ctx.strokeStyle = 'rgba(255,255,255,0.09)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(28, MAP.y + MAP.h + 18, W - 56, 1494 - (MAP.y + MAP.h + 18), 24);
+    ctx.roundRect(28, CARD_Y - 10, W - 56, 364, 24);
     ctx.fill();
     ctx.stroke();
   }
@@ -820,13 +1045,13 @@ export function drawHeader(ctx, text, alpha = 1, y = 196, sub = null) {
     ctx.fillStyle = S.accent;
     ctx.font = `700 ${Math.round(34 * S.textScale)}px ${S.body}`;
     if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
-    ctx.fillText(String(sub).toUpperCase(), W / 2, MAP.y - 30, 1000);
+    ctx.fillText(String(sub).toUpperCase(), W / 2, 282, 1000);
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   }
   ctx.globalAlpha = 1;
   if (FOOT_IN_MAP) {
     ctx.fillStyle = S.accent;
-    ctx.fillRect(0, MAP.y - 6, W, 6);
+    absolute(ctx, () => (BAR === 'side' ? ctx.fillRect(MAP.x + MAP.w, 0, 6, H) : ctx.fillRect(MAP.x, MAP.y - 6, MAP.w, 6)));
   }
 }
 
@@ -834,8 +1059,26 @@ export function drawHeader(ctx, text, alpha = 1, y = 196, sub = null) {
 export const withImagery = (credit, backdrop) => (BACKDROPS[backdrop]?.credit ? `${credit.replace(/\.?$/, '.')} Imagery: ${BACKDROPS[backdrop].credit}.` : credit);
 
 // Footer: the logo (or name) and the data credit. opts: { logo, footer }.
-export function drawFooter(ctx, opts, credit) {
+export function drawFooter(ctx, opts, credit0) {
+  // Roads and town names come from the Census: credited when this piece shows them.
+  const credit = ROADS && roadViews ? `${credit0.replace(/\.?$/, '.')} Roads and places: US Census.` : credit0;
   if (FOOT_IN_MAP && !opts.noMap) {
+    // A template without a map, scaled to fit: its badge and credit scale with it (in its column).
+    if (COL_WHOLE) {
+      const keep = { ...MAP };
+      Object.assign(MAP, { x: 0, y: 312, w: 1080, h: 800 });
+      try {
+        return drawMapFooter(ctx, opts, credit);
+      } finally {
+        Object.assign(MAP, keep);
+      }
+    }
+    return absolute(ctx, () => drawMapFooter(ctx, opts, credit));
+  }
+  drawPlainFooter(ctx, opts, credit);
+}
+function drawMapFooter(ctx, opts, credit) {
+  {
     // The brand: logo and name in a badge at the map's top left.
     ctx.save();
     // Your own branding shows only what you gave it (no Weather Spectrum logo in its place).
@@ -888,8 +1131,9 @@ export function drawFooter(ctx, opts, credit) {
     ctx.textAlign = 'left';
     lines.forEach((line, i) => ctx.fillText(line, MAP.x + 24, MAP.y + MAP.h - 14 - (lines.length - 1 - i) * 25));
     ctx.restore();
-    return;
   }
+}
+function drawPlainFooter(ctx, opts, credit) {
   ctx.textAlign = 'center';
   if (opts.logo) {
     const lh = 70;

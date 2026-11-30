@@ -2,7 +2,7 @@ import { STATES } from '../warnings/history';
 import { CATEGORIES, DEFAULT_FILL, fetchOutlook } from '../broadcast/spc';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
-  preloadBackdrop, withImagery, cityList, font, S, wrapText, viewCam,
+  preloadBackdrop, withImagery, cityList, font, S, wrapText, viewCam, absolute, BELOW_Y,
 } from './canvas';
 import { listNames, inside } from './live';
 
@@ -79,7 +79,7 @@ function postHeader(ctx, title, subtitle) {
 }
 
 // items: [{ color, label }] in one or two centered rows under the map.
-function legend(ctx, items, y = MAP.y + MAP.h + 46) {
+function legend(ctx, items, y = BELOW_Y + 46) {
   ctx.font = font(600, 28);
   const widths = items.map((it) => 36 + ctx.measureText(it.label).width + 26);
   const rows = [[]];
@@ -130,8 +130,8 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
     drawBackground(ctx);
     postHeader(ctx, title, subtitle);
     drawMap(ctx, cam, { layers, points, cityLabels });
-    if (extra) extra(ctx, viewCam(cam)); // in your framing, like the map
-    const after = legendItems?.length ? legend(ctx, legendItems) : MAP.y + MAP.h;
+    if (extra) absolute(ctx, () => extra(ctx, viewCam(cam))); // on the map, in your framing
+    const after = legendItems?.length ? legend(ctx, legendItems) : BELOW_Y;
     if (factLines?.length) facts(ctx, factLines, after + 70);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop } from '../studio/canvas';
+import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -257,6 +257,30 @@ export default function Studio() {
   const [time, setTime] = useState(0);
 
   const uses = TEMPLATES.find((x) => x.id === template).uses;
+  const [format, setFormatState] = useState(() => (FORMATS[remembered('ws.studio.format', '9x16')] ? remembered('ws.studio.format', '9x16') : '9x16'));
+  const setFormat = (f) => {
+    setFormatState(f);
+    remember('ws.studio.format', f);
+  };
+  // The shape videos are built and drawn in (thumbnails: the landscape frame, the widest map).
+  const vFormat = thumbMode ? '16x9' : format;
+  setVideoFormat(vFormat, { noMap: uses === 'yoy' });
+  const vSize = FORMATS[vFormat].size;
+  // Graphics have their own shape (4:5 as they came).
+  const [gFormat, setGFormatState] = useState(() => (FORMATS[remembered('ws.studio.gformat', '4x5')] ? remembered('ws.studio.gformat', '4x5') : '4x5'));
+  const setGFormat = (f) => {
+    setGFormatState(f);
+    remember('ws.studio.gformat', f);
+  };
+  setGraphicFormat(gFormat);
+  // Roads and small towns on close-ups (a design setting).
+  const [roads, setRoadsState] = useState(() => remembered('ws.studio.roads', true));
+  const setRoadsOn = (on) => {
+    setRoadsState(on);
+    remember('ws.studio.roads', on);
+  };
+  setRoads(roads);
+  const gSize = FORMATS[gFormat].size;
   // The year vs last year picker starts the year after the first one; a period
   // in the current year can't be in a future month.
   useEffect(() => {
@@ -394,7 +418,7 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  })()), [rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo]); // eslint-disable-line react-hooks/exhaustive-deps
+  })()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -445,7 +469,9 @@ export default function Studio() {
   const drawVideo = (ctx, t) => (comp ? comp.draw(ctx, t) : video.draw(ctx, t));
   const cues = useMemo(() => (script && video?.draw && !video.still ? buildCues(script, { edits: capEdits, extra: capExtra }, duration) : []), [script, video, capEdits, capExtra, duration]);
   // Where captions sit: a template's own spot, or the bottom (or top) of the map.
-  const capY = video?.captionY || (capStyle.pos === 'top' ? CAPTION_TOP_Y : CAPTION_Y);
+  const capSpot = captionSpot(vFormat, uses === 'yoy', capStyle.pos, video?.captionY);
+  const capY = capSpot.y;
+  const capAt = { x: capSpot.x, maxW: capSpot.maxW, down: capStyle.pos === 'top' && !video?.captionY };
   // Download the map imagery the video uses, then draw it.
   useEffect(() => {
     let alive = true;
@@ -511,7 +537,7 @@ export default function Studio() {
     const c = video.callouts[drag.current.i];
     setFrame('briefing');
     if (drag.current.part === 'box') c.box = { x: x - drag.current.dx, y: y - drag.current.dy };
-    else c.at = lonLatAt(shownCam(), Math.max(8, Math.min(x, W - 8)), Math.max(204, Math.min(y, 196 + 880 - 8))); // the dot stays on the map
+    else c.at = lonLatAt(shownCam(), Math.max(MAP.x + 8, Math.min(x, MAP.x + MAP.w - 8)), Math.max(MAP.y + 8, Math.min(y, MAP.y + MAP.h - 8))); // the dot stays on the map
     drawAt(0);
   };
   const onPointerUp = (e) => {
@@ -527,7 +553,7 @@ export default function Studio() {
   };
   const addCallout = () => {
     setFrame('briefing');
-    const at = lonLatAt(shownCam(), W / 2, 196 + 440);
+    const at = lonLatAt(shownCam(), MAP.x + MAP.w / 2, MAP.y + MAP.h / 2);
     video.callouts.push({ text: 'Label', at, box: { x: 80, y: 260 }, color: style.accent || T.accentSolid });
     setCalloutTick((n) => n + 1);
     drawAt(0);
@@ -566,9 +592,10 @@ export default function Studio() {
       drawVideo(ctx, t);
     } finally {
       setCamAdjust(null);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
-    if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle);
+    if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
   };
   useEffect(() => {
     drawAt(time);
@@ -585,7 +612,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stop = () => {
     if (playing.current) cancelAnimationFrame(playing.current);
@@ -634,7 +661,7 @@ export default function Studio() {
   };
 
   const fileName = (ext) =>
-    `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}.${ext}`;
+    `${video.fileBase}${uses === 'period' ? `-${kind === 'year' ? year : `${year}-${String(month).padStart(2, '0')}`}` : ''}${!video.still && format !== '9x16' ? `-${format}` : ''}.${ext}`;
   // Thumbnail (YouTube, 1280 x 720) from the moment the preview is on: null
   // when closed; the words are for this thumbnail only (never saved).
   const [thumb, setThumb] = useState(null); // { headline, stat, edited }
@@ -648,8 +675,7 @@ export default function Studio() {
   const renderThumb = () => {
     if (!thumb || !video?.draw || video.still) return null;
     const frame = document.createElement('canvas');
-    frame.width = W;
-    frame.height = 1920;
+    [frame.width, frame.height] = vSize;
     setFrame('video');
     setStyle(style, fontDef, null, T.accentSolid);
     setMapLabels(false); // the map without names and tags, so the headline reads clean
@@ -723,7 +749,7 @@ export default function Studio() {
         drawAt(0);
       }
       const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
-      const name = `${video.fileBase}.png`;
+      const name = `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`;
       await deliver(blob, name, 'Image');
     } catch (err) {
       setMessage(err.message);
@@ -739,14 +765,14 @@ export default function Studio() {
       const drawFrame = (t) => {
         const ctx = canvas.current.getContext('2d');
         drawVideo(ctx, t);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
-        if (captions) drawCaptions(ctx, cues, t, capY, capStyle);
+        if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       if (comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
         const off = document.createElement('canvas');
-        off.width = W;
-        off.height = 1920;
+        [off.width, off.height] = vSize;
         const cams = collectCams(() => {
           for (let t = 0; t < duration; t += 0.4) comp.draw(off.getContext('2d'), t);
         });
@@ -843,7 +869,7 @@ export default function Studio() {
     },
     media: audio,
     view: postView,
-    design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId },
+    design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId, format, gFormat, roads },
   };
   const snapJson = JSON.stringify(snapshot);
   const applySnapshot = (st, notify = false) => {
@@ -888,6 +914,9 @@ export default function Studio() {
     if (ds.backdrop && BACKDROPS[ds.backdrop] && !BACKDROPS[ds.backdrop].hidden) setBackdrop(ds.backdrop);
     if (typeof ds.captions === 'boolean') setCaptions(ds.captions);
     if (ds.captionStyle) setCapStyle({ ...DEFAULT_CAPTION_STYLE, ...ds.captionStyle });
+    if (FORMATS[ds.format]) setFormat(ds.format);
+    if (FORMATS[ds.gFormat]) setGFormat(ds.gFormat);
+    if (typeof ds.roads === 'boolean') setRoadsOn(ds.roads);
     if ('kitId' in ds) {
       const found = ds.kitId && kits.some((k) => k.id === ds.kitId);
       setKitId(found ? ds.kitId : null);
@@ -994,8 +1023,7 @@ export default function Studio() {
     if (thumbMode) return previewOf(thumbCanvas.current);
     if (!video?.draw || video.still) return previewOf(canvas.current);
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = 1920;
+    [c.width, c.height] = vSize;
     setFrame('video');
     setStyle(style, fontDef, null, T.accentSolid);
     drawVideo(c.getContext('2d'), duration * 0.6);
@@ -1097,8 +1125,8 @@ export default function Studio() {
     setTemplate(id);
   };
   const activeInfo = thumbMode ? THUMB_ITEM : TEMPLATES.find((x) => x.id === template);
-  const format = thumbMode ? 'YouTube thumbnail, 1280 x 720' : isPost ? 'Feed post, 1080 x 1350 (4:5)' : 'Vertical video, 1080 x 1920 (9:16)';
-  const aspect = thumbMode ? 16 / 9 : isPost ? 1080 / 1350 : 1080 / 1920;
+  const formatText = thumbMode ? 'YouTube thumbnail, 1280 x 720' : isPost ? `${FORMATS[gFormat].label} graphic, ${gSize[0]} x ${gSize[1]}` : `${FORMATS[format].label} video, ${vSize[0]} x ${vSize[1]}`;
+  const aspect = thumbMode ? 16 / 9 : isPost ? gSize[0] / gSize[1] : vSize[0] / vSize[1];
   const isVideo = !!(video?.draw && !video.still);
 
   // Date, days and area for the tornado tracks post and Reel.
@@ -1896,8 +1924,7 @@ export default function Studio() {
   // The template's own camera at a moment of its timeline (for "start and end").
   const templateCamAt = (t) => {
     const off = document.createElement('canvas');
-    off.width = W;
-    off.height = 1920;
+    [off.width, off.height] = vSize;
     setFrame('video');
     setStyle(style, fontDef, null, T.accentSolid);
     const cams = collectCams(() => timed.draw(off.getContext('2d'), t));
@@ -2048,8 +2075,7 @@ export default function Studio() {
     if (!comp || !imageryReady || !fontReady || thumbMode) return undefined;
     const id = setTimeout(() => {
       const c = document.createElement('canvas');
-      c.width = W;
-      c.height = 1920;
+      [c.width, c.height] = vSize;
       setFrame('video');
       setStyle(style, fontDef, null, T.accentSolid);
       const out = {};
@@ -2439,15 +2465,15 @@ export default function Studio() {
             <div className={`relative overflow-hidden border border-slate-700 bg-black shadow-2xl ${isPost ? 'rounded-xl' : 'rounded-[22px]'} ${thumbMode ? 'hidden' : ''}`}>
               <canvas
                 ref={canvas}
-                width={W}
-                height={isPost ? 1350 : 1920}
+                width={isPost ? gSize[0] : vSize[0]}
+                height={isPost ? gSize[1] : vSize[1]}
                 className={`block h-auto w-full ${camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
               />
-              {showSafe && !isPost && (
+              {showSafe && !isPost && vFormat === '9x16' && (
                 // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
                 <div className="pointer-events-none absolute inset-0">
                   <div className="absolute inset-x-0 bottom-0 border-t border-dashed border-amber-300 bg-amber-400/25" style={{ top: `${(SAFE_BOTTOM / H) * 100}%` }} />
@@ -2475,9 +2501,11 @@ export default function Studio() {
                       {stamp(Math.floor(time))} / {stamp(Math.round(duration))}
                     </span>
                     <span className="flex-1" />
-                    <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
-                      Safe zone
-                    </button>
+                    {format === '9x16' && (
+                      <button type="button" className={chip(showSafe)} onClick={() => setShowSafe((v) => !v)} title="Show what TikTok, Reels and Shorts cover">
+                        Safe zone
+                      </button>
+                    )}
                     <button type="button" className={chip(captions)} onClick={() => setCaptions(!captions)} title="Captions from the script, burned into the video">
                       Captions
                     </button>
@@ -2505,7 +2533,27 @@ export default function Studio() {
           <div className="min-h-0 flex-1 lg:overflow-y-auto">
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
-              <p className="text-xs text-slate-500">{format}</p>
+              <p className="text-xs text-slate-500">{formatText}</p>
+              {video?.still && !thumbMode && (
+                <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Graphic shape">
+                  {['4x5', '1x1', '9x16', '16x9'].map((id) => (
+                    <button key={id} type="button" role="radio" aria-checked={gFormat === id} className={`${chip(gFormat === id)} text-left`} onClick={() => setGFormat(id)}>
+                      <span className="block">{FORMATS[id].label}</span>
+                      <span className="block text-[10px] font-normal text-slate-400">{GRAPHIC_USES[id]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {isVideo && !thumbMode && (
+                <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Video shape">
+                  {Object.entries(FORMATS).map(([id, f]) => (
+                    <button key={id} type="button" role="radio" aria-checked={format === id} className={`${chip(format === id)} text-left`} onClick={() => setFormat(id)}>
+                      <span className="block">{f.label}</span>
+                      <span className="block text-[10px] font-normal text-slate-400">{f.use}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <Section id="content" title={thumbMode ? 'Video and moment' : 'Data'}>
               {contentControls}
@@ -2550,6 +2598,11 @@ export default function Studio() {
                     </button>
                   ))}
                 </div>
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={roads} onChange={(e) => setRoadsOn(e.target.checked)} />
+                  Roads and small towns on close-ups
+                </label>
+                <p className="text-[11px] leading-snug text-slate-500">Interstates, US and state routes, and towns from the US Census. They appear as the map zooms in and sit under the weather data.</p>
               </Section>
             )}
             <Section id="style" title="Text style" open={false}>

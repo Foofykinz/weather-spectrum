@@ -132,8 +132,9 @@ export const CAPTION_PRESETS = [
 ];
 export const DEFAULT_CAPTION_STYLE = { preset: 'box', size: 1, pos: 'bottom', color: '#ffffff' };
 
-// The caption showing at time t (the latest one started), drawn with style cs; y: its center.
-export function drawCaptions(ctx, cues, t, y = CAPTION_Y, cs = DEFAULT_CAPTION_STYLE) {
+// The caption showing at time t (the latest one started), drawn with style cs;
+// y: its center; at: { x (center), maxW } in the frame (the map's middle).
+export function drawCaptions(ctx, cues, t, y = CAPTION_Y, cs = DEFAULT_CAPTION_STYLE, at = { x: W / 2, maxW: W - 80, down: cs?.pos === 'top' && y < 700 }) {
   let cap = null;
   for (const c of cues || []) if (c.on && c.text.trim() && t >= c.from && t < c.to) cap = c;
   if (!cap) return;
@@ -143,21 +144,22 @@ export function drawCaptions(ctx, cues, t, y = CAPTION_Y, cs = DEFAULT_CAPTION_S
   ctx.font = `800 ${px}px ${S.body}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const lines = wrapText(ctx, cap.text.trim(), W - 170).slice(0, 3);
+  const cx = at.x;
+  const lines = wrapText(ctx, cap.text.trim(), at.maxW - 90).slice(0, 3);
   const lh = Math.round(px * 1.2);
   const pad = Math.round(px * 0.4);
-  const w = Math.min(W - 80, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 48);
+  const w = Math.min(at.maxW, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 48);
   const h = lines.length * lh + pad;
   // One line sits centered on y; more lines grow away from the map edge
   // (up from the bottom, down from the top), clear of the credit and badge.
-  const top = cs?.pos === 'top' && y < 700 ? y - (lh + pad) / 2 : y + (lh + pad) / 2 - h;
+  const top = at.down ? y - (lh + pad) / 2 : y + (lh + pad) / 2 - h; // more lines grow away from the map's edge
   let color = cs?.color || '#ffffff';
   if (preset === 'box' || preset === 'highlight') {
     const fill = preset === 'highlight' ? S.accent : 'rgba(0,0,0,0.74)';
     if (preset === 'highlight') color = luminance(S.accent) > 0.4 ? '#0b1220' : '#ffffff';
     ctx.fillStyle = fill;
     ctx.beginPath();
-    ctx.roundRect(W / 2 - w / 2, top, w, h, 14);
+    ctx.roundRect(cx - w / 2, top, w, h, 14);
     ctx.fill();
   }
   if (preset === 'shadow') {
@@ -171,10 +173,10 @@ export function drawCaptions(ctx, cues, t, y = CAPTION_Y, cs = DEFAULT_CAPTION_S
       ctx.lineWidth = Math.max(6, px * 0.2);
       ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(0,0,0,0.92)';
-      ctx.strokeText(l, W / 2, ly, W - 120);
+      ctx.strokeText(l, cx, ly, at.maxW - 40);
     }
     ctx.fillStyle = color;
-    ctx.fillText(l, W / 2, ly, W - 120);
+    ctx.fillText(l, cx, ly, at.maxW - 40);
   });
   ctx.restore();
 }

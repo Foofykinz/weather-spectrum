@@ -73,6 +73,7 @@ export function compose(timed, scenes, items, brand) {
         timed.draw(ctx, it.scene.from + Math.min(local / it.len, 0.9999) * it.scene.len);
       } finally {
         setCamAdjust(null);
+        ctx.setTransform(1, 0, 0, 1, 0, 0); // back to frame pixels (templates draw in their column)
       }
     } else drawCard(ctx, it, local, brand);
   };
@@ -149,6 +150,8 @@ function blackout(ctx, a) {
 // ---------- Cards: your title on your branding.
 function drawCard(ctx, card, t, b) {
   const H = ctx.canvas.height;
+  const W = ctx.canvas.width; // any shape: everything centers on the frame
+  const wrapW = Math.min(1000, W - 160);
   const brand = { ...b, logo: b.logo || (b.siteLogo ? siteLogoImage() : null) }; // the site's logo loads in its own time
   ctx.save();
   ctx.fillStyle = S.bg;
@@ -171,7 +174,7 @@ function drawCard(ctx, card, t, b) {
     // Your logo big, your name and handle.
     if (brand.logo) {
       const lh = 220;
-      const lw = Math.min(W - 200, (brand.logo.naturalWidth / brand.logo.naturalHeight) * lh);
+      const lw = Math.min(wrapW, (brand.logo.naturalWidth / brand.logo.naturalHeight) * lh);
       const h = (lw / brand.logo.naturalWidth) * brand.logo.naturalHeight;
       ctx.drawImage(brand.logo, W / 2 - lw / 2, cy - h - 40 + rise, lw, h);
     }
@@ -183,7 +186,7 @@ function drawCard(ctx, card, t, b) {
     const px = Math.round(92 * S.titleScale);
     ctx.font = `${S.headWeight || 800} ${px}px ${S.head}`;
     ctx.fillStyle = S.title;
-    const lines = wrapText(ctx, title, W - 160).slice(0, 4);
+    const lines = wrapText(ctx, title, wrapW).slice(0, 4);
     const top = card.kind === 'outro' ? y + 40 + px : y - 170 + px;
     lines.forEach((l, i) => ctx.fillText(l, W / 2, top + i * px * 1.08 + rise, W - 120));
     y = top + (lines.length - 1) * px * 1.08;
@@ -192,14 +195,14 @@ function drawCard(ctx, card, t, b) {
     const px = Math.round(44 * S.textScale);
     ctx.font = `600 ${px}px ${S.body}`;
     ctx.fillStyle = S.sub;
-    wrapText(ctx, sub, W - 200)
+    wrapText(ctx, sub, wrapW - 40)
       .slice(0, 3)
       .forEach((l, i) => ctx.fillText(l, W / 2, y + 80 + i * px * 1.25 + rise, W - 160));
   }
   // The brand along the bottom (intro and title cards), clear of the apps' buttons.
   if (card.kind !== 'outro' && (brand.logo || brand.name)) {
     const lh = 64;
-    const by = 1380;
+    const by = Math.round(H * 0.72);
     ctx.font = `800 34px ${S.body}`;
     const lw = brand.logo ? (brand.logo.naturalWidth / brand.logo.naturalHeight) * lh : 0;
     const tw = brand.name ? ctx.measureText(brand.name).width : 0;
@@ -218,7 +221,7 @@ function drawCard(ctx, card, t, b) {
   } else if (card.kind === 'outro' && brand.handle && !title.includes(brand.handle)) {
     ctx.font = `700 40px ${S.body}`;
     ctx.fillStyle = S.accent;
-    ctx.fillText(brand.handle, W / 2, Math.min(1440, y + (sub ? 230 : 120)) + rise);
+    ctx.fillText(brand.handle, W / 2, Math.min(H * 0.8, y + (sub ? 230 : 120)) + rise);
   }
   ctx.restore();
 }

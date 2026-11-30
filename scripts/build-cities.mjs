@@ -13,6 +13,8 @@
 //     https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_populated_places_simple.geojson
 //
 // Every incorporated place of 10,000 people or more (2025 estimate) is kept.
+// Smaller towns (300 to 9,999 people) go in public/data/towns.json, for labels
+// on close-up maps only (never for "near ..." wording).
 //
 // Usage: node scripts/build-cities.mjs <gazetteer .txt> <sub-est2025.csv> <natural earth .geojson>
 // Output: [[name, state, lon, lat, rank population], ...], largest first.
@@ -24,6 +26,8 @@ if (!gazPath || !popPath || !nePath) throw new Error('Usage: node scripts/build-
 
 const FAR = new Set(['AK', 'HI', 'PR']);
 const MIN_POP = 10000;
+const TOWN_POP = 300;
+const towns = [];
 
 // "Moore city" -> "Moore"; "Nashville-Davidson metropolitan government (balance)" -> "Nashville";
 // "San Buenaventura (Ventura) city" -> "Ventura"; "Boise City city" -> "Boise".
@@ -60,7 +64,11 @@ for (const line of gaz.slice(1)) {
   const st = v[gi.USPS];
   if (FAR.has(st)) continue;
   const pop = popOf.get(v[gi.GEOID]);
-  if (!pop || pop < MIN_POP) continue;
+  if (!pop || pop < TOWN_POP) continue;
+  if (pop < MIN_POP) {
+    towns.push([cleanName(v[gi.NAME]), st, Math.round(+v[gi.INTPTLONG] * 1000) / 1000, Math.round(+v[gi.INTPTLAT] * 1000) / 1000, pop]);
+    continue;
+  }
   places.push({ name: cleanName(v[gi.NAME]), st, lon: Math.round(+v[gi.INTPTLONG] * 1000) / 1000, lat: Math.round(+v[gi.INTPTLAT] * 1000) / 1000, pop, rank: pop });
 }
 
@@ -110,4 +118,7 @@ for (const c of ne) {
 
 places.sort((a, b) => b.rank - a.rank);
 writeFileSync('public/data/cities.json', JSON.stringify(places.map((p) => [p.name, p.st, p.lon, p.lat, p.rank])));
+towns.sort((a, b) => b[4] - a[4]);
+writeFileSync('public/data/towns.json', JSON.stringify(towns));
+console.log(`towns.json: ${towns.length} towns`);
 console.log(`cities.json: ${places.length} places (${matched} ranked by metro area, ${added} from Natural Earth only)`);
