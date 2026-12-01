@@ -2,7 +2,7 @@ import { STATES } from '../warnings/history';
 import { CATEGORIES, DEFAULT_FILL, fetchOutlook } from '../broadcast/spc';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
-  preloadBackdrop, withImagery, cityList, font, S, wrapText, viewCam, absolute, BELOW_Y,
+  preloadBackdrop, withImagery, cityList, loadCities, font, S, wrapText, viewCam, absolute, BELOW_Y,
 } from './canvas';
 import { listNames, inside } from './live';
 
@@ -30,11 +30,11 @@ async function queryLayer(service, id) {
   return (j.features || []).filter((f) => f.geometry);
 }
 // "2026-11-28 12:00:00" (UTC) -> Date
-const utc = (s) => (s ? new Date(`${String(s).replace(' ', 'T')}Z`) : null);
+export const utc = (s) => (s ? new Date(`${String(s).replace(' ', 'T')}Z`) : null);
 const dayName = (d) => d.toLocaleDateString('en-US', { timeZone: CT, weekday: 'long' });
 const shortWhen = (d) => d.toLocaleString('en-US', { timeZone: CT, weekday: 'short', hour: 'numeric' });
 const dateWhen = (d) => d.toLocaleString('en-US', { timeZone: CT, month: 'short', day: 'numeric', hour: 'numeric' });
-const issuedAt = (d) => d.toLocaleString('en-US', { timeZone: CT, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+export const issuedAt = (d) => d.toLocaleString('en-US', { timeZone: CT, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // Cities (public/data/cities.json) inside a set of features, each with the
 // highest `rank(feature)` covering it, largest first.
@@ -124,15 +124,23 @@ function facts(ctx, lines, y) {
   });
 }
 
+// "Parts of Colorado and Utah", from the towns inside the areas; null when no
+// town is inside (a small area in the mountains), and the line is left out.
+function partsOf(feats, rank) {
+  const states = statesIn(citiesIn(feats, rank)).slice(0, 3);
+  return states.length ? `Parts of ${listNames(states)}` : null;
+}
+
 function makePost({ title, subtitle, layers = [], points = [], cityLabels = true, cam, legendItems, factLines, credit, opts, fileBase, extra }) {
   const drawMap = createMapRenderer(worldStates(opts.states), opts.accent || '#38bdf8', opts.backdrop);
+  const lines = factLines?.filter(Boolean);
   function draw(ctx) {
     drawBackground(ctx);
     postHeader(ctx, title, subtitle);
     drawMap(ctx, cam, { layers, points, cityLabels });
     if (extra) absolute(ctx, () => extra(ctx, viewCam(cam))); // on the map, in your framing
     const after = legendItems?.length ? legend(ctx, legendItems) : BELOW_Y;
-    if (factLines?.length) facts(ctx, factLines, after + 70);
+    if (lines?.length) facts(ctx, lines, after + 70);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }
   return { still: true, duration: 0, draw, cam, fileBase, preload: () => preloadBackdrop(opts.backdrop, [cam]) };
@@ -179,7 +187,7 @@ export function buildSeverePost({ day, outlook, d48 }, opts) {
       layers: [fillLayer('d48', sorted, colorOf)],
       cam: areaCam(feats),
       legendItems: [...new Set(sorted.map(pct))].map((v) => ({ color: colorOf(sorted.find((f) => pct(f) === v)), label: `${v}% chance of severe storms` })),
-      factLines: [`Up to a ${top}% chance within 25 miles`, cities.length ? `Including ${listNames(cities.map((c) => c.name))}` : `Parts of ${listNames(statesIn(citiesIn(feats, pct)).slice(0, 3))}`],
+      factLines: [`Up to a ${top}% chance within 25 miles`, cities.length ? `Including ${listNames(cities.map((c) => c.name))}` : partsOf(feats, pct)],
       credit: `Data: NOAA/NWS Storm Prediction Center day ${day} outlook.${p.ISSUE_ISO ? ` Issued ${issuedAt(new Date(p.ISSUE_ISO))}.` : ''}`,
       opts,
       fileBase: `severe-risk-day${day}`,
@@ -229,7 +237,7 @@ const RAIN_COLORS = [
   [0.01, '#c8f0c0'], [0.1, '#8fd88a'], [0.25, '#45b85a'], [0.5, '#1d8f4e'], [0.75, '#16736f'], [1, '#2563eb'], [1.5, '#4f46e5'],
   [2, '#7c3aed'], [2.5, '#a21caf'], [3, '#db2777'], [4, '#e11d48'], [5, '#f97316'], [7, '#f59e0b'], [10, '#facc15'], [15, '#fef08a'], [20, '#ffffff'],
 ];
-const rainColor = (v) => RAIN_COLORS.reduce((c, [t, col]) => (v >= t - 1e-6 ? col : c), RAIN_COLORS[0][1]);
+export const rainColor = (v) => RAIN_COLORS.reduce((c, [t, col]) => (v >= t - 1e-6 ? col : c), RAIN_COLORS[0][1]);
 const inches = (v) => `${v} ${v === 1 ? 'inch' : 'inches'}`;
 
 export const loadRain = (layer) => queryLayer('precip/wpc_qpf', layer).then((features) => ({ features, layer }));
@@ -272,7 +280,7 @@ const ERO = [
   { key: 'Moderate', level: 3, color: '#e5484d', name: 'Moderate Risk' },
   { key: 'High', level: 4, color: '#d946ef', name: 'High Risk' },
 ];
-const eroOf = (f) => ERO.find((e) => String(f.properties.outlook || '').startsWith(e.key));
+export const eroOf = (f) => ERO.find((e) => String(f.properties.outlook || '').startsWith(e.key));
 
 export const loadFlood = (day) => queryLayer('hazards/wpc_precip_hazards', day - 1).then((features) => ({ features, day }));
 
@@ -292,7 +300,7 @@ export function buildFloodPost({ features, day }, opts) {
     legendItems: ERO.filter((e) => feats.some((f) => eroOf(f) === e)).map((e) => ({ color: e.color, label: `${e.level} ${e.key}` })),
     factLines: [
       `${top.name} of rain heavy enough to cause flash flooding`,
-      inTop.length ? `Including ${listNames(inTop.slice(0, 3).map((c) => c.name))}` : `Parts of ${listNames(statesIn(citiesIn(feats, () => 1)).slice(0, 3))}`,
+      inTop.length ? `Including ${listNames(inTop.slice(0, 3).map((c) => c.name))}` : partsOf(feats, () => 1),
     ],
     credit: `Data: NOAA/NWS Weather Prediction Center excessive rainfall outlook. Issued ${issuedAt(utc(p.issue_time))}.`,
     opts,
@@ -313,7 +321,7 @@ const CHANCE = [
   { key: 'Moderate', label: 'Moderate (40-69%)', level: 2, color: '#3b82f6' },
   { key: 'High', label: 'High (70% or more)', level: 3, color: '#7c3aed' },
 ];
-const chanceOf = (f) => CHANCE.find((c) => String(f.properties.outlook || '').startsWith(c.key));
+export const chanceOf = (f) => CHANCE.find((c) => String(f.properties.outlook || '').startsWith(c.key));
 
 export const loadSnow = (day, kind) =>
   queryLayer('precip/wpc_prob_winter_precip', (day - 1) * 5 + SNOW_KINDS.find((k) => k.id === kind).offset).then((features) => ({ features, day, kind }));
@@ -335,7 +343,7 @@ export function buildSnowPost({ features, day, kind }, opts) {
     legendItems: CHANCE.filter((c) => feats.some((f) => chanceOf(f) === c)).map((c) => ({ color: c.color, label: c.label })),
     factLines: [
       `Highest chance: ${top.label.toLowerCase()}`,
-      inTop.length ? `Including ${listNames(inTop.slice(0, 3).map((c) => c.name))}` : `Parts of ${listNames(statesIn(citiesIn(feats, () => 1)).slice(0, 3))}`,
+      inTop.length ? `Including ${listNames(inTop.slice(0, 3).map((c) => c.name))}` : partsOf(feats, () => 1),
     ],
     credit: `Data: NOAA/NWS Weather Prediction Center winter weather probabilities. Issued ${issuedAt(utc(p.issue_time))}.`,
     opts,
@@ -372,6 +380,7 @@ async function cityForecast(c) {
 }
 
 export async function loadTemps() {
+  await loadCities(); // the cities to forecast for come from the city list
   const cities = spreadCities();
   const results = [];
   // A few at a time, to be gentle on the NWS API.

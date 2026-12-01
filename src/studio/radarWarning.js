@@ -113,16 +113,24 @@ export function buildRadarWarning(warn, radar, opts) {
     ctx.fillStyle = 'rgba(6,10,20,0.82)';
     ctx.fillRect(r.x, r.y, r.w, 46);
     ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.font = `800 ${Math.round(22 * S.textScale)}px ${S.body}`;
-    ctx.fillStyle = S.accent;
     const tilt = p.scan.details.elevation != null ? ` ${Number(p.scan.details.elevation).toFixed(1)}°` : '';
     const left = `${p.scan.prod.name}${tilt}`;
-    ctx.fillText(left, r.x + 16, r.y + 24, r.w * 0.55);
+    const right = `${radar.site.icao} · ${at(p.scan.scanTime)}`;
+    const leftFont = `800 ${Math.round(22 * S.textScale)}px ${S.body}`;
+    const rightFont = `700 ${Math.round(21 * S.textScale)}px ${S.body}`;
+    // The two labels share the strip with a gap between them; the radar and
+    // time keep their full width when they can, the product name squeezes.
+    const room = r.w - 32 - 18;
+    ctx.font = rightFont;
+    const rightW = Math.min(ctx.measureText(right).width, room * 0.48);
+    ctx.textAlign = 'left';
+    ctx.font = leftFont;
+    ctx.fillStyle = S.accent;
+    ctx.fillText(left, r.x + 16, r.y + 24, room - rightW);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.round(21 * S.textScale)}px ${S.body}`;
-    ctx.fillText(`${radar.site.icao} · ${at(p.scan.scanTime)}`, r.x + r.w - 16, r.y + 24, r.w * 0.42);
+    ctx.font = rightFont;
+    ctx.fillText(right, r.x + r.w - 16, r.y + 24, rightW);
     ctx.textBaseline = 'alphabetic';
   }
   // The product's colors, as on the radar page: a bar with its range.

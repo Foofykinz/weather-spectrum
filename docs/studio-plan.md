@@ -101,6 +101,7 @@ Each milestone is built, tested in headless Chrome against every template, previ
 | 10 | Thumbnail creator 2: four layouts (left, center, split, bottom band), second line, big number, outline, shadow, caps and headline color, your photo as an inset or the background, and the thumbnail at YouTube's small sizes to check it reads | Done, tested |
 | 11 | Your footage: add a clip as its own scene (trim start and end, fill or fit, its sound on or off) or as a picture-in-picture layer; clips play in the preview and are drawn frame by frame into the saved video with their sound in the mix; kept in saved projects | Done, tested |
 | 12 | Several at once: this video in other shapes; this graphic in every shape (one zip); today's forecast set (severe, rain, flooding rain, snow and ice, highs and lows, in one zip). Pieces with no data today are skipped and named; what you had on screen comes back after; phones share them together | Done, tested |
+| 13 | Custom forecasts: a third studio for drawing your own forecast on a real map. Thirteen templates on one engine; geographic drawing (areas, freehand, smooth contours, lines, arrows, circles, points, labels, fronts, isobars, pressure centers); categories and a legend built from them; issue and valid times with time zones; "Independent forecast" on every image; optional official reference layers; GeoJSON in and out; next-forecast copies and your own templates. Details, tests and limitations: docs/custom-forecasts.md | Done, tested |
 
 ## 7. Dependencies and costs
 

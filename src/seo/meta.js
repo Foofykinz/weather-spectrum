@@ -4,6 +4,7 @@
 
 import { CITIES, RADARS, STATION_PAGES, WFO_NAMES, stateName } from './places';
 import { EVENTS, eventPath, eventTitle } from './events';
+import { CUSTOM_FORECAST_FAQ } from './customForecastFaq';
 
 export const SITE = 'https://theweatherspectrum.com';
 export const SITE_NAME = 'Weather Spectrum';
@@ -49,7 +50,7 @@ const STATIC = {
   '/weather-graphics': {
     title: 'Weather Graphics Creator & Radar Video Maker | Weather Spectrum',
     description:
-      'Make weather graphics and radar videos from real NEXRAD radar and NWS alerts: headers, warning maps, labels and arrows, your logo, and captions written from the alerts. Free, in your browser.',
+      'Weather graphics maker for social media: radar posts and videos from real NEXRAD radar and NWS alerts, branded Studio graphics, and your own forecast maps drawn on a real map. Free, in your browser.',
     image: { src: '/examples/high-wind-warning-post.jpg', w: 1080, h: 1080 },
     jsonLd: [
       {
@@ -61,6 +62,27 @@ const STATIC = {
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
       },
       breadcrumbs([['Home', '/'], ['Weather graphics', '/weather-graphics']]),
+    ],
+  },
+  '/custom-forecast-map-maker': {
+    title: 'Custom Weather Forecast Map Maker | Draw Your Own Forecast | Weather Spectrum',
+    description:
+      'Draw your own weather forecast on a real map: snowfall accumulation maps, severe weather outlooks, rainfall, ice, temperatures, storm timing and surface maps with fronts. Branded graphics for social media, free in your browser.',
+    image: { src: '/examples/studio/custom-snowfall.webp', w: 720, h: 900 },
+    jsonLd: [
+      {
+        '@type': 'WebApplication',
+        name: 'Weather Spectrum custom forecast map maker',
+        url: `${SITE}/custom-forecast-map-maker`,
+        applicationCategory: 'DesignApplication',
+        operatingSystem: 'Any',
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: CUSTOM_FORECAST_FAQ.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+      },
+      breadcrumbs([['Home', '/'], ['Weather graphics', '/weather-graphics'], ['Custom forecast map maker', '/custom-forecast-map-maker']]),
     ],
   },
   '/about': {

@@ -22,3 +22,4 @@ Thumbs.db
 
 # Server-render bundle used only by the prerender step
 dist-ssr/
+dist-e2e/

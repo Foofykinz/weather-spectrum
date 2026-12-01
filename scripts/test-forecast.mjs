@@ -1,0 +1,362 @@
+// Tests for the custom forecast modules that don't need a browser:
+// projection, geometry, categories, times and the integrity rules.
+// Run: node scripts/test-forecast.mjs
+import assert from 'node:assert/strict';
+import * as P from '../src/studio/projection.js';
+import * as G from '../src/studio/forecast/geo.js';
+import { checkCategories, presetCategories, rangeText, clock } from '../src/studio/forecast/categories.js';
+import { wallToDate, dateToWall, formatWall, checkTimes, validText, zoneAbbr } from '../src/studio/forecast/times.js';
+import { wordingProblem, publishProblems, designation } from '../src/studio/forecast/integrity.js';
+import { newForecast, migrateForecast, forNewPeriod, asTemplate, newFeature, FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
+import { toGeoJSON, fromGeoJSON } from '../src/studio/forecast/geojson.js';
+
+let passed = 0;
+const failures = [];
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+  }
+}
+const near = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg || ''} ${a} vs ${b} (eps ${eps})`);
+
+// ---------- projection
+test('lon/lat -> world -> lon/lat round trip (1e-9 deg) across the map', () => {
+  for (let lat = -84; lat <= 84; lat += 3.7)
+    for (let lon = -179; lon <= 179; lon += 11.3) {
+      const [a, b] = P.worldToLonLat(P.lonLatToWorld([lon, lat]));
+      near(a, lon, 1e-9);
+      near(b, lat, 1e-9);
+    }
+});
+test('world matches the formula canvas.js used before (Mercator degrees)', () => {
+  const mercY = (lat) => (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 180) / Math.PI;
+  for (const lat of [24.4, 35, 49.4, 60, -33]) near(P.lonLatToWorld([-97, lat])[1], mercY(lat), 1e-12);
+});
+const shapes = { '4x5': { x: 0, y: 230, w: 1080, h: 790 }, '1x1': { x: 0, y: 230, w: 1080, h: 520 }, '9x16': { x: 0, y: 360, w: 1080, h: 990 }, '16x9': { x: 0, y: 0, w: 1040, h: 1080 } };
+test('frame <-> lon/lat round trip in every shape and zoom (< 0.01 px)', () => {
+  for (const M of Object.values(shapes))
+    for (const box of [{ w: -125, e: -66.9, s: 24.4, n: 49.4 }, { w: -98, e: -96, s: 35, n: 36.2 }, { w: -97.6, e: -97.4, s: 35.4, n: 35.5 }]) {
+      const cam = P.camForBox(box, M);
+      for (const p of [[-97.5, 35.45], [-90, 40], [-120, 30]]) {
+        const f = P.lonLatToFrame(p, cam, M);
+        const back = P.lonLatToFrame(P.frameToLonLat(f, cam, M), cam, M);
+        near(back[0], f[0], 0.01);
+        near(back[1], f[1], 0.01);
+      }
+    }
+});
+test('the framing box fits each shape and comes back exactly', () => {
+  const box = { w: -104, e: -94, s: 33, n: 40 };
+  for (const M of Object.values(shapes)) {
+    const cam = P.camForBox(box, M);
+    const vis = P.boxOfCam(cam, M);
+    assert.ok(vis.w <= box.w + 1e-9 && vis.e >= box.e - 1e-9 && vis.s <= box.s + 1e-9 && vis.n >= box.n - 1e-9, 'the whole box shows');
+    const again = P.camForBox(vis, M);
+    near(again.k, cam.k, 1e-9 * cam.k);
+    near(again.cx, cam.cx, 1e-9);
+    near(again.cy, cam.cy, 1e-9);
+  }
+});
+test('a place stays put on screen when the view pans (only the pan moves it)', () => {
+  const M = shapes['4x5'];
+  const cam = P.camForBox({ w: -100, e: -90, s: 30, n: 40 }, M);
+  const p = [-95, 35];
+  const a = P.lonLatToFrame(p, cam, M);
+  const panned = { ...cam, cx: cam.cx - 50 / cam.k, cy: cam.cy + 30 / cam.k };
+  const b = P.lonLatToFrame(p, panned, M);
+  near(b[0] - a[0], 50, 1e-6);
+  near(b[1] - a[1], 30, 1e-6);
+});
+test('client -> frame point with a CSS-scaled canvas (any device pixel ratio)', () => {
+  const rect = { left: 100, top: 50, width: 540, height: 675 };
+  const [x, y] = P.clientToFrame(100 + 270, 50 + 675, rect, 1080, 1350);
+  near(x, 540, 1e-9);
+  near(y, 1350, 1e-9);
+});
+
+// ---------- geometry
+test('distance and destination agree (100 mi east of OKC)', () => {
+  const okc = [-97.5164, 35.4676];
+  const d = G.destination(okc, 90, 100 * G.MI);
+  near(G.distance(okc, d) / G.MI, 100, 1e-6);
+});
+test('geodesic circle: every point at the radius, closed ring', () => {
+  const c = [-97, 38];
+  const ring = G.geodesicCircle(c, 50 * G.MI, 72);
+  assert.deepEqual(ring[0], ring[ring.length - 1]);
+  for (const p of ring) near(G.distance(c, p) / G.MI, 50, 1e-6);
+});
+test('spherical area of a 1x1 degree box at the equator (~12,364 km2)', () => {
+  near(G.sphericalArea([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]) / 1e6, 12364, 15);
+});
+test('orientRing makes outer rings counterclockwise', () => {
+  const cw = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]];
+  const r = G.orientRing(cw, true);
+  assert.ok(G.signedArea(r.map(P.lonLatToWorld)) > 0);
+});
+test('self-crossing found in a figure eight, not in a square', () => {
+  assert.equal(G.selfCrossings([[0, 0], [2, 2], [2, 0], [0, 2]]).length, 1);
+  assert.equal(G.selfCrossings([[0, 0], [2, 0], [2, 2], [0, 2]]).length, 0);
+});
+test('a figure eight splits into its two lobes', () => {
+  const parts = G.splitCrossings([[0, 0], [2, 2], [2, 0], [0, 2]], 0);
+  assert.equal(parts.length, 2);
+  for (const p of parts) assert.equal(G.selfCrossings(p).length, 0);
+  near(parts.reduce((s, p) => s + G.planarArea(p), 0), 2, 1e-9);
+});
+test('a tiny overshoot loop from freehand drawing is dropped', () => {
+  // A square whose last stroke overshoots the start and loops back.
+  const ring = [[0, 0], [10, 0], [10, 10], [0, 10], [0, -0.2], [0.3, -0.2], [0.3, 0.3]];
+  const parts = G.splitCrossings(ring);
+  assert.equal(parts.length, 1);
+  assert.equal(G.selfCrossings(parts[0]).length, 0);
+  near(G.planarArea(parts[0]), 100, 1.5);
+});
+test('repairPolygon returns valid simple pieces in lon/lat', () => {
+  const g = { type: 'Polygon', coordinates: [[[-100, 35], [-98, 37], [-98, 35], [-100, 37], [-100, 35]]] };
+  assert.equal(G.checkGeometry(g).crossings, 1);
+  const fixed = G.repairPolygon(g);
+  assert.equal(fixed.type, 'MultiPolygon');
+  const chk = G.checkGeometry(fixed);
+  assert.ok(chk.ok, chk.errors.join());
+  assert.equal(chk.crossings, 0);
+});
+test('Douglas-Peucker keeps corners, drops near-straight points', () => {
+  const line = [[0, 0], [1, 0.01], [2, -0.01], [3, 0], [3, 3]];
+  assert.deepEqual(G.simplifyLine(line, 0.1), [[0, 0], [3, 0], [3, 3]]);
+});
+test('simplifying a dense circle keeps its area within 1%', () => {
+  const ring = [];
+  for (let i = 0; i < 2000; i++) ring.push([Math.cos((i / 2000) * 2 * Math.PI) * 100, Math.sin((i / 2000) * 2 * Math.PI) * 100]);
+  const s = G.simplifyRingKeepArea(ring, 3, 0.01);
+  assert.ok(s.length < 200, `${s.length} points`);
+  near(G.planarArea(s) / G.planarArea(ring), 1, 0.01);
+});
+test('smoothing then restoring area keeps the drawn area', () => {
+  const ring = [];
+  for (let i = 0; i < 300; i++) {
+    const a = (i / 300) * 2 * Math.PI;
+    const r = 100 + (i % 2 ? 4 : -4); // a shaky hand
+    ring.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  const a0 = G.planarArea(ring);
+  const s = G.restoreArea(G.smoothPoints(ring, 3, true), a0);
+  near(G.planarArea(s) / a0, 1, 1e-9);
+});
+test('spline passes through the points placed', () => {
+  const pts = [[0, 0], [10, 5], [20, 0], [30, 8]];
+  const s = G.spline(pts, false, 8);
+  for (const p of pts) assert.ok(s.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-9), `through ${p}`);
+});
+test('points along a line, evenly spaced, with direction', () => {
+  const marks = G.alongLine([[0, 0], [100, 0], [100, 100]], 25);
+  assert.equal(marks.length, 8);
+  near(marks[0].p[0], 12.5, 1e-9);
+  near(marks[5].angle, Math.PI / 2, 1e-9);
+});
+test('checkGeometry: errors for bad input, ok for good', () => {
+  assert.equal(G.checkGeometry({ type: 'Polygon', coordinates: [[[0, 0], [1, 1], [0, 0]]] }).ok, false);
+  assert.equal(G.checkGeometry({ type: 'Point', coordinates: [200, 10] }).ok, false);
+  assert.equal(G.checkGeometry({ type: 'Point', coordinates: [NaN, 10] }).ok, false);
+  assert.equal(G.checkGeometry({ type: 'GeometryCollection', geometries: [] }).ok, false);
+  assert.equal(G.checkGeometry({ type: 'LineString', coordinates: [[0, 0], [0, 0]] }).ok, false);
+  assert.equal(G.checkGeometry({ type: 'Polygon', coordinates: [[[-100, 35], [-98, 35], [-98, 37], [-100, 35]]] }).ok, true);
+});
+test('point in polygon respects holes', () => {
+  const poly = [[[[0, 0], [10, 0], [10, 10], [0, 10]], [[4, 4], [6, 4], [6, 6], [4, 6]]]];
+  assert.equal(G.inPolygon([1, 1], poly), true);
+  assert.equal(G.inPolygon([5, 5], poly), false);
+});
+
+// ---------- categories
+test('presets have no errors', () => {
+  for (const k of ['severe', 'probability', 'snow', 'ice', 'rain', 'flood', 'temps', 'timing', 'ptype']) {
+    const r = checkCategories(presetCategories(k));
+    assert.deepEqual(r.errors, [], k);
+  }
+});
+test('probability validation: 0-100, low below high', () => {
+  const r = checkCategories([{ id: 'a', label: 'Bad', min: 30, max: 120, units: '%', color: '#ff0000' }, { id: 'b', label: 'Upside down', min: 20, max: 10, units: '%', color: '#ff0000' }]);
+  assert.equal(r.errors.length, 2);
+});
+test('overlapping ranges warn, duplicate labels error', () => {
+  const r = checkCategories([
+    { id: 'a', label: '1-3', min: 1, max: 3, units: 'in', color: '#ff0000' },
+    { id: 'b', label: '2-4', min: 2, max: 4, units: 'in', color: '#00ff00' },
+    { id: 'c', label: '1-3', min: 5, max: 6, units: 'in', color: '#0000ff' },
+  ]);
+  assert.ok(r.warnings.some((w) => w.includes('overlaps')));
+  assert.ok(r.errors.some((w) => w.includes('same label')));
+});
+test('range text', () => {
+  assert.equal(rangeText({ min: 1, max: 3, units: 'in' }), '1-3 in');
+  assert.equal(rangeText({ min: 30, max: null, units: '%' }), '30% or more');
+  assert.equal(rangeText({ min: 900, max: 1080, units: 'time' }), '3 PM-6 PM');
+  assert.equal(clock(0), 'midnight');
+  assert.equal(clock(570), '9:30 AM');
+});
+
+// ---------- times
+test('wall clock <-> instant in a time zone, across DST', () => {
+  const winter = wallToDate('2026-12-01T18:00', 'America/Chicago');
+  assert.equal(winter.toISOString(), '2026-12-02T00:00:00.000Z');
+  const summer = wallToDate('2026-07-01T18:00', 'America/Chicago');
+  assert.equal(summer.toISOString(), '2026-07-01T23:00:00.000Z');
+  assert.equal(dateToWall(summer, 'America/Chicago'), '2026-07-01T18:00');
+  assert.equal(zoneAbbr(winter, 'America/Chicago'), 'CST');
+  assert.equal(zoneAbbr(summer, 'America/New_York'), 'EDT');
+  assert.equal(wallToDate('2026-12-01T18:00', 'UTC').toISOString(), '2026-12-01T18:00:00.000Z');
+});
+test('formatted times carry the zone', () => {
+  assert.match(formatWall('2026-12-01T18:00', 'America/Chicago'), /Tue, Dec 1, 6 PM CST/);
+  assert.match(validText({ validFrom: '2026-12-02T06:00', validTo: '2026-12-03T06:00', tz: 'America/Denver' }), /^Valid Wed, Dec 2, 6 AM to Thu, Dec 3, 6 AM MST$/);
+});
+test('times are required; the valid period must run forward', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  assert.ok(checkTimes({ issued: '', validFrom: '', validTo: '', tz: 'America/Chicago' }, now).errors.length >= 2);
+  assert.ok(checkTimes({ issued: '2026-12-01T06:00', validFrom: '2026-12-02T06:00', validTo: '2026-12-01T06:00', tz: 'America/Chicago' }, now).errors.some((e) => e.includes('end after')));
+  assert.deepEqual(checkTimes({ issued: '2026-12-01T06:00', validFrom: '2026-12-01T06:00', validTo: '2026-12-02T06:00', tz: 'America/Chicago' }, now).errors, []);
+  assert.ok(checkTimes({ issued: '2026-11-01T06:00', validFrom: '2026-11-01T06:00', validTo: '2026-11-02T06:00', tz: 'America/Chicago' }, now).warnings.some((w) => w.includes('ended')));
+});
+
+// ---------- integrity
+test('official product names and agency issuance are refused', () => {
+  assert.ok(wordingProblem('Tornado Warning for Oklahoma County'));
+  assert.ok(wordingProblem('winter storm watch'));
+  assert.ok(wordingProblem('PARTICULARLY DANGEROUS SITUATION'));
+  assert.ok(wordingProblem('Issued by the National Weather Service'));
+  assert.ok(wordingProblem('SPC Day 1 Outlook', true));
+  assert.ok(wordingProblem('Official snow forecast', true));
+  assert.equal(wordingProblem('Tornado threat', true), null);
+  assert.equal(wordingProblem('Heavy snow likely', true), null);
+  assert.equal(wordingProblem('SPC has a 5% here', false), null); // commentary in a map label
+});
+test('a forecast cannot be finished without times, drawing and honest wording', () => {
+  const doc = newForecast('fSnow');
+  const p = publishProblems(doc, { now: new Date('2026-12-01T12:00:00Z') });
+  assert.ok(p.errors.some((e) => e.includes('issued')));
+  assert.ok(p.errors.some((e) => e.includes('Nothing is drawn')));
+  const ok = {
+    ...doc,
+    times: { issued: '2026-12-01T06:00', validFrom: '2026-12-01T06:00', validTo: '2026-12-02T06:00', tz: 'America/Chicago' },
+    features: [newFeature('zone', { type: 'Polygon', coordinates: [[[-100, 35], [-98, 35], [-98, 37], [-100, 35]]] }, { category: doc.categories[1].id })],
+  };
+  assert.deepEqual(publishProblems(ok, { now: new Date('2026-12-01T12:00:00Z') }).errors, []);
+  const hidden = { ...ok, legend: { ...ok.legend, hidden: [doc.categories[1].id] } };
+  assert.ok(publishProblems(hidden, { now: new Date('2026-12-01T12:00:00Z') }).errors.some((e) => e.includes('legend leaves out')));
+  const fake = { ...ok, title: 'Blizzard Warning' };
+  assert.ok(publishProblems(fake, { now: new Date('2026-12-01T12:00:00Z') }).errors.some((e) => e.includes('official')));
+});
+test('designation is always there', () => {
+  assert.equal(designation({ creator: { mode: 'independent' } }).main, 'Independent forecast');
+  assert.equal(designation({ creator: { mode: 'byline', name: 'Plains Wx' } }).main, 'Forecast by Plains Wx');
+  assert.equal(designation({ creator: { mode: 'byline', name: '' } }).main, 'Independent forecast');
+});
+
+// ---------- the document
+test('every template makes a valid document with no drawing', () => {
+  for (const t of FORECAST_TEMPLATES) {
+    const d = newForecast(t.id);
+    assert.equal(d.features.length, 0, t.id);
+    assert.deepEqual(checkCategories(d.categories).errors, [], t.id);
+    assert.equal(d.times.issued, '', t.id);
+  }
+});
+test('migration repairs old or damaged documents', () => {
+  const d = migrateForecast({ kind: 'nope', features: [{ type: 'Feature', geometry: null, properties: {} }, { type: 'Feature', geometry: { type: 'Point', coordinates: [-97, 35] }, properties: { role: 'point' } }], view: { w: 5, e: 1, s: 0, n: 1 } });
+  assert.equal(d.kind, 'fBlank');
+  assert.equal(d.features.length, 1);
+  assert.ok(d.features[0].id);
+  assert.equal(d.view.w, -125);
+  assert.ok(d.legend && d.map && d.times);
+});
+test('a new forecast period never keeps the old issue time; templates keep no drawing', () => {
+  const d = { ...newForecast('fRain'), times: { issued: '2026-11-01T06:00', validFrom: '2026-11-01T06:00', validTo: '2026-11-02T06:00', tz: 'America/Denver' }, features: [newFeature('point', { type: 'Point', coordinates: [-97, 35] })] };
+  const next = forNewPeriod(d);
+  assert.equal(next.times.issued, '');
+  assert.equal(next.times.validFrom, '');
+  assert.equal(next.times.tz, 'America/Denver');
+  assert.equal(next.features.length, 1);
+  assert.equal(next.basedOn.issued, '2026-11-01T06:00');
+  const tpl = asTemplate(d, 'My rain');
+  assert.equal(tpl.doc.features.length, 0);
+  assert.equal(tpl.doc.times.issued, '');
+});
+
+// ---------- GeoJSON
+test('GeoJSON export: independent, times, categories; circles and smooth shapes as drawn', () => {
+  const d = newForecast('fSnow');
+  d.times = { issued: '2026-12-01T06:00', validFrom: '2026-12-01T06:00', validTo: '2026-12-02T06:00', tz: 'America/Chicago' };
+  d.features = [
+    newFeature('zone', { type: 'Polygon', coordinates: [[[-100, 35], [-98, 35], [-98, 37], [-100, 37], [-100, 35]]] }, { category: d.categories[2].id, smooth: true }),
+    newFeature('circle', { type: 'Point', coordinates: [-97, 38] }, { radius: 50000 }),
+    newFeature('line', { type: 'LineString', coordinates: [[-100, 40], [-95, 41]] }, { front: 'cold', flip: true }),
+    newFeature('text', { type: 'Point', coordinates: [-96, 36] }, { text: 'Heavy snow', size: 44 }),
+    newFeature('zone', { type: 'Polygon', coordinates: [[[-90, 30], [-89, 30], [-89, 31], [-90, 30]]] }, { hidden: true }),
+  ];
+  const gj = toGeoJSON(d);
+  assert.equal(gj.type, 'FeatureCollection');
+  assert.equal(gj.forecast.independent, true);
+  assert.equal(gj.forecast.valid_to, '2026-12-02T06:00');
+  assert.equal(gj.features.length, 4, 'hidden features are left out');
+  assert.equal(gj.features[0].properties.category, '3-6"');
+  assert.ok(gj.features[0].geometry.coordinates[0].length > 20, 'the smooth curve, not its control points');
+  assert.equal(gj.features[1].geometry.type, 'Polygon');
+  assert.equal(gj.features[1].properties.radius_m, 50000);
+  for (const f of gj.features) assert.ok(G.checkGeometry(f.geometry).ok, f.properties.role);
+});
+test('GeoJSON round trip keeps shapes, roles, categories and labels', () => {
+  const d = newForecast('fSnow');
+  d.features = [
+    newFeature('zone', { type: 'Polygon', coordinates: [[[-100, 35], [-98, 35], [-98, 37], [-100, 37], [-100, 35]]] }, { category: d.categories[2].id }),
+    newFeature('circle', { type: 'Point', coordinates: [-97, 38] }, { radius: 50000 }),
+    newFeature('line', { type: 'LineString', coordinates: [[-100, 40], [-95, 41]] }, { front: 'warm' }),
+    newFeature('point', { type: 'Point', coordinates: [-94, 39] }, { symbol: 'L', value: '996' }),
+  ];
+  const back = fromGeoJSON(JSON.stringify(toGeoJSON(d)), newForecast('fSnow'));
+  assert.equal(back.skipped, 0);
+  assert.deepEqual(back.features.map((f) => f.properties.role), ['zone', 'circle', 'line', 'point']);
+  assert.equal(back.features[1].properties.radius, 50000);
+  assert.equal(back.features[2].properties.front, 'warm');
+  assert.equal(back.features[3].properties.value, '996');
+  assert.equal(back.categories.length, 0, 'matched to the existing "3-6" category');
+  const target = newForecast('fSnow');
+  const again = fromGeoJSON(JSON.stringify(toGeoJSON(d)), target);
+  assert.equal(target.categories.find((c) => c.id === again.features[0].properties.category)?.label, '3-6"');
+  const ring = back.features[0].geometry.coordinates[0];
+  assert.deepEqual(ring.slice(0, 1).concat(ring.slice(-1)), [ring[0], ring[0]]);
+});
+test('GeoJSON import: plain files work, bad input is refused or skipped, times are not imported', () => {
+  const blank = newForecast('fBlank');
+  const plain = fromGeoJSON(JSON.stringify({ type: 'Polygon', coordinates: [[[-100, 35], [-98, 35], [-98, 37], [-100, 35]]] }), blank);
+  assert.equal(plain.features[0].properties.role, 'zone');
+  assert.throws(() => fromGeoJSON('not json', blank));
+  assert.throws(() => fromGeoJSON('{"type":"Topology"}', blank));
+  const mixed = fromGeoJSON(
+    JSON.stringify({
+      type: 'FeatureCollection',
+      forecast: { issued: '2020-01-01T00:00', categories: [{ label: 'Heavy', color: '#ff0000' }] },
+      features: [
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [500, 10] }, properties: {} },
+        { type: 'Feature', geometry: { type: 'GeometryCollection', geometries: [] }, properties: {} },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [[[-100, 35], [-98, 37], [-98, 35], [-100, 37], [-100, 35]]] }, properties: { category: 'Heavy', fill: 'javascript:alert(1)', text: '<script>' } },
+        { type: 'Feature', geometry: { type: 'Point', coordinates: [-97, 36] }, properties: { text: 'x'.repeat(500) } },
+      ],
+    }),
+    blank
+  );
+  assert.equal(mixed.skipped, 2);
+  assert.equal(mixed.features.length, 2);
+  assert.equal(mixed.features[0].geometry.type, 'MultiPolygon', 'a crossing outline is split');
+  assert.equal(mixed.features[0].properties.fill, undefined, 'only real colors are kept');
+  assert.equal(mixed.categories[0].label, 'Heavy');
+  assert.equal(mixed.features[1].properties.text.length, 120);
+  assert.ok(!('times' in mixed) && !JSON.stringify(mixed).includes('2020-01-01'));
+});
+
+console.log(`${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log(`  FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);

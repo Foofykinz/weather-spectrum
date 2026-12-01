@@ -1,6 +1,7 @@
 import { periodRange, periodLabel } from '../warnings/history';
 import { roadsFor, drawRoadLines, drawShields, preloadRoads, roadsWanted } from './roads';
 import { renderLevel3View } from '../radar/providers/level3';
+import { lonLatToWorld } from './projection.js';
 
 // Roads and small towns on close-up maps (on unless turned off in Studio).
 let ROADS = true;
@@ -41,6 +42,8 @@ const FRAMES = {
   post: { h: 1350, map: { x: 40, y: 250, w: 1000, h: 700, r: 28 }, foot: 1262, creditW: 1000, footInMap: false, stateLabels: false },
   // Forecast briefings: the map edge to edge between the header band and the facts strip.
   briefing: { h: 1350, map: { x: 0, y: 196, w: 1080, h: 880, r: 0 }, foot: 1268, creditW: 1020, footInMap: false, stateLabels: true },
+  // Custom forecasts: a title band, the map edge to edge, then the legend, times and credit.
+  forecast: { h: 1350, map: { x: 0, y: 230, w: 1080, h: 790, r: 0 }, foot: 1290, creditW: 1020, footInMap: false, stateLabels: true },
 };
 // Video formats. Every video template lays out a 1080-wide column: its title
 // (top 312 px), the map, and its numbers from CARD_Y (about 430 px). Other
@@ -91,6 +94,7 @@ export function captionSpot(id, noMap, pos, captionY) {
 const GRAPHIC = {
   post: { head: 250, below: 400, mapX: 40, mapW: 1000, r: 28, footOff: 88 },
   briefing: { head: 196, below: 274, mapX: 0, mapW: 1080, r: 0, footOff: 82 },
+  forecast: { head: 230, below: 330, mapX: 0, mapW: 1080, r: 0, footOff: 60 },
 };
 export const GRAPHIC_USES = { '4x5': 'Instagram, Facebook feeds', '1x1': 'Feeds', '9x16': 'Stories', '16x9': 'X, websites, YouTube posts' };
 export function graphicLayout(kind, id) {
@@ -101,14 +105,14 @@ export function graphicLayout(kind, id) {
     const s = (fw - mw) / 1080;
     const colH = g.head + g.below;
     const map = kind === 'post' ? { x: 40, y: 40, w: mw - 60, h: fh - 80, r: 28 } : { x: 0, y: 0, w: mw, h: fh, r: 0 };
-    return { fw, fh, col: { x: mw, y: (fh - colH * s) / 2, s }, map, head: g.head, below: g.head + 6, foot: g.head + g.below - g.footOff };
+    return { fw, fh, col: { x: mw, y: (fh - colH * s) / 2, s }, map, head: g.head, below: g.head + 6, belowH: g.below, foot: g.head + g.below - g.footOff };
   }
   const top = id === '9x16' ? 130 : 0;
   const bottom = id === '9x16' ? 240 : 0;
   // Square posts: the spare room under the facts goes to the map.
   const below = id === '1x1' && kind === 'post' ? g.below - 60 : g.below;
   const mh = fh - top - bottom - g.head - below;
-  return { fw, fh, col: { x: 0, y: top, s: 1 }, map: { x: g.mapX, y: top + g.head, w: g.mapW, h: mh, r: g.r }, head: g.head, below: g.head + mh, foot: g.head + mh + below - g.footOff };
+  return { fw, fh, col: { x: 0, y: top, s: 1 }, map: { x: g.mapX, y: top + g.head, w: g.mapW, h: mh, r: g.r }, head: g.head, below: g.head + mh, belowH: below, foot: g.head + mh + below - g.footOff };
 }
 let graphicFormat = '4x5';
 export function setGraphicFormat(id) {
@@ -116,6 +120,7 @@ export function setGraphicFormat(id) {
 }
 export let HEAD_H = 250; // graphics: the title band's height (in the column)
 export let BELOW_Y = 950; // graphics: where the legend and facts start (in the column)
+export let BELOW_H = 400; // graphics: how tall that strip is
 export let FW = 1080; // the frame's width (H: its height)
 export let CARD_Y = 1140; // where each template's numbers start (in the column)
 let COL = { x: 0, y: 0, s: 1 }; // the column's place and scale in the frame
@@ -141,7 +146,7 @@ export function setFrame(kind) {
   CARD_Y = 1140;
   BAR = 'top';
   COL_WHOLE = false;
-  if (kind === 'post' || kind === 'briefing') {
+  if (kind === 'post' || kind === 'briefing' || kind === 'forecast') {
     const L = graphicLayout(kind, graphicFormat);
     FW = L.fw;
     H = L.fh;
@@ -149,6 +154,7 @@ export function setFrame(kind) {
     COL = L.col;
     HEAD_H = L.head;
     BELOW_Y = L.below;
+    BELOW_H = L.belowH;
     FOOT_Y = L.foot;
   }
   if (kind === 'video' || !FRAMES[kind]) {
@@ -164,6 +170,12 @@ export function setFrame(kind) {
   }
   US_CAMERA = cameraFor(LOWER_48);
 }
+// Back to drawing in the column (after something drew in frame pixels).
+export function inColumn(ctx) {
+  ctx.setTransform(COL.s, 0, 0, COL.s, COL.x, COL.y);
+}
+// The column's place and scale in the frame (frame pixels = col.x + column pixels * col.s).
+export const columnBox = () => ({ ...COL });
 // Drawing in frame pixels (the map, the badge, bars), whatever the column's place.
 export function absolute(ctx, fn) {
   ctx.save();
@@ -213,8 +225,8 @@ export const clamp01 = (x) => Math.max(0, Math.min(1, x));
 export const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 export const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export const fmt1 = (n) => (n >= 100 ? fmt(n) : String(Math.round(n * 10) / 10));
-const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
-export const toWorld = ([lon, lat]) => [lon, (mercY(lat) * 180) / Math.PI];
+// [lon, lat] -> world [x, y] (projection.js: Mercator in degrees).
+export const toWorld = lonLatToWorld;
 // The same array for the same shape every time (so its bounding box can be cached).
 const ringsCache = new WeakMap();
 export const ringsOf = (geometry) => {
@@ -343,6 +355,7 @@ export function registerBackdrop(key, def) {
 }
 let countyLines = null; // world-coordinate lines, once loaded
 let countyLoad = null;
+let countyDone = false; // loaded or given up on (drawn without them)
 function loadCounties() {
   if (!countyLoad) {
     countyLoad = fetch('/data/county-lines.json')
@@ -350,7 +363,10 @@ function loadCounties() {
       .then((g) => {
         if (g) countyLines = g.geometry.coordinates.filter((l) => l.length > 1).map((l) => l.map(toWorld));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        countyDone = true;
+      });
   }
   return countyLoad;
 }
@@ -509,10 +525,10 @@ function loadTowns() {
   return townLoad;
 }
 // Draws the city (and town) labels in view; returns their boxes (map pixels).
-function drawCities(ctx, cam, px) {
+function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff') {
   const boxes = [];
   if (!cities) return boxes;
-  if (ROADS && cam.k >= TOWN_K && !towns) {
+  if (townsOn && cam.k >= TOWN_K && !towns) {
     const w = loadTowns();
     pending.add(w);
     w.then(() => pending.delete(w));
@@ -520,7 +536,7 @@ function drawCities(ctx, cam, px) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  for (const c of ROADS && towns && cam.k >= TOWN_K ? cities.concat(towns) : cities) {
+  for (const c of townsOn && towns && cam.k >= TOWN_K ? cities.concat(towns) : cities) {
     if (cam.k < c.minK) continue;
     ctx.font = c.town ? TOWN_FONT : CITY_FONT;
     const [mx, my] = px([c.x, c.y]);
@@ -539,7 +555,7 @@ function drawCities(ctx, cam, px) {
     ctx.lineWidth = 6;
     ctx.strokeStyle = 'rgba(0,0,0,0.72)';
     ctx.strokeText(c.name, x + 13, y);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = color;
     ctx.fillText(c.name, x + 13, y);
     boxes.push({ x0: mx - 8, y0: my - 18, x1: mx + c.w, y1: my + 18 });
   }
@@ -591,8 +607,19 @@ function preloadImagery(backdrop, cams) {
 // drawMap(ctx, cam, { focus: 'OK' | null, layers: [{ id, key, items, fill(item), shown, alpha }] })
 // items: [{ rings (world) , ... }]; key: changes when the layer's look changes.
 // backdrop: a BACKDROPS key (Terrain by default).
-export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDROP) {
+// look (custom forecasts; null = the standard look): { states, counties,
+//   cities, towns, interstates, highways, stateLabels, land, water (plain
+//   map colors), boundary (state lines), labelColor }.
+// A layer can also paint itself: { id, key, paint(ctx, px) } (drawn into its
+// cached canvas, redrawn when its key or the camera changes).
+export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDROP, look = null) {
   const bd = BACKDROPS[backdrop] || BACKDROPS[DEFAULT_BACKDROP];
+  const rgba = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex || '') ? fade(hex, a) : null);
+  const countiesOn = look ? !!look.counties : !!bd.counties;
+  const roadKinds = look ? new Set([...(look.interstates ? ['I'] : []), ...(look.highways ? ['F', 'U', 'S'] : [])]) : null;
+  const roadsOn = () => (look ? roadKinds.size > 0 : ROADS);
+  const townsOn = () => (look ? !!look.towns : ROADS);
+  const labelColor = look?.labelColor || '#ffffff';
   const canvasOf = () => {
     const c = document.createElement('canvas');
     c.width = MAP.w;
@@ -644,6 +671,27 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       });
       c.closePath();
     }
+  };
+  // County lines (downloaded the first time they're wanted).
+  const drawCounties = (b, cam, px, color) => {
+    if (!countyLines) {
+      const w = loadCounties();
+      pending.add(w);
+      w.then(() => pending.delete(w));
+      return;
+    }
+    b.strokeStyle = color;
+    b.lineWidth = cam.k > 30 ? 1.1 : 0.7;
+    b.lineJoin = 'round';
+    b.beginPath();
+    for (const line of countyLines) {
+      line.forEach((p, j) => {
+        const [x, y] = px(p);
+        if (j) b.lineTo(x, y);
+        else b.moveTo(x, y);
+      });
+    }
+    b.stroke();
   };
 
   // Where each state's name goes: the middle of its largest piece (a few set by hand).
@@ -703,7 +751,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.strokeText(name, MAP.x + x, MAP.y + y);
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillStyle = look ? labelColor : 'rgba(255,255,255,0.9)';
       ctx.fillText(name, MAP.x + x, MAP.y + y);
     }
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
@@ -781,31 +829,19 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
           b.fillStyle = `rgba(8,14,28,${bd.tint})`;
           b.fillRect(0, 0, MAP.w, MAP.h);
         }
-        if (bd.counties && countyLines) {
-          // Fainter when the whole country is on screen.
-          b.strokeStyle = `rgba(10,10,10,${Math.min(0.75, 0.25 + cam.k / 60)})`;
-          b.lineWidth = cam.k > 30 ? 1.1 : 0.7;
-          b.lineJoin = 'round';
-          b.beginPath();
-          for (const line of countyLines) {
-            line.forEach((p, j) => {
-              const [x, y] = px(p);
-              if (j) b.lineTo(x, y);
-              else b.moveTo(x, y);
-            });
-          }
-          b.stroke();
-        }
+        if (countiesOn) drawCounties(b, cam, px, `rgba(10,10,10,${Math.min(0.75, 0.25 + cam.k / 60)})`);
         b.restore();
       } else {
-        b.fillStyle = '#0d1526';
+        b.fillStyle = look?.water || '#0d1526';
         b.fillRect(0, 0, MAP.w, MAP.h);
         for (const rings of Object.values(stateShapes)) {
           trace(b, rings, px);
-          b.fillStyle = '#162238';
+          b.fillStyle = look?.land || '#162238';
           b.fill('evenodd');
         }
+        if (countiesOn) drawCounties(b, cam, px, rgba(look?.boundary, Math.min(0.32, 0.12 + cam.k / 300)) || 'rgba(226,232,240,0.2)');
       }
+      if (countiesOn && !countyLines && !countyDone) complete = false; // drawn again once they're in
       if (focus && stateShapes[focus]) {
         trace(b, stateShapes[focus], px);
         b.fillStyle = 'rgba(56,189,248,0.14)';
@@ -815,10 +851,10 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       l.clearRect(0, 0, MAP.w, MAP.h);
       l.lineJoin = 'round';
       for (const [code, rings] of Object.entries(stateShapes)) {
-        if (code === focus) continue;
+        if (code === focus || look?.states === false) continue;
         trace(l, rings, px);
-        l.strokeStyle = 'rgba(226,232,240,0.38)';
-        l.lineWidth = 1.4;
+        l.strokeStyle = (look && rgba(look.boundary, 0.6)) || 'rgba(226,232,240,0.38)';
+        l.lineWidth = look ? 1.7 : 1.4;
         l.stroke();
       }
       if (focus && stateShapes[focus]) {
@@ -843,7 +879,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.roundRect(MAP.x, MAP.y, MAP.w, MAP.h, MAP.r);
     ctx.clip();
     ctx.drawImage(base.c, MAP.x, MAP.y);
-    const roadCells = ROADS ? roadsFor(cam, MAP.w, MAP.h) : [];
+    const roadCells = roadsOn() ? roadsFor(cam, MAP.w, MAP.h) : [];
     for (const w of roadCells.waiting || []) {
       // Still downloading: the preview draws again once they're in (as with map tiles).
       pending.add(w);
@@ -884,7 +920,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         }
       });
     // Roads: on the imagery (and radar), under the weather data (its colors are never covered).
-    if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, MAP.w, MAP.h));
+    if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, MAP.w, MAP.h, roadKinds));
     for (const layer of layers) {
       let c = layerCache.get(layer.id);
       if (!c) {
@@ -892,6 +928,22 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         layerCache.set(layer.id, c);
       }
       const lk = `${key}|${layer.key || ''}`;
+      // A layer that paints itself (custom forecast areas).
+      if (layer.paint) {
+        if (lk !== c.key) {
+          c.key = lk;
+          c.ctx.clearRect(0, 0, MAP.w, MAP.h);
+          c.ctx.save();
+          layer.paint(c.ctx, px);
+          c.ctx.restore();
+        }
+        if ((layer.alpha ?? 1) > 0.001) {
+          ctx.globalAlpha = layer.alpha ?? 1;
+          ctx.drawImage(c.c, MAP.x, MAP.y);
+          ctx.globalAlpha = 1;
+        }
+        continue;
+      }
       // merge: one area of one color, drawn as a single fill with one outer
       // edge (no lines between the zones it's made of).
       if (layer.merge) {
@@ -1021,14 +1073,14 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     if (!LABELS) tags = [];
     if (stateLabels && LABELS) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
-    const labelBoxes = cityLabels && LABELS ? drawCities(ctx, cam, px) : [];
+    const labelBoxes = cityLabels && LABELS ? drawCities(ctx, cam, px, townsOn(), labelColor) : [];
     // Route shields, kept off the city labels.
     if (roadCells.length && LABELS) {
       // Also clear of the caption band, the brand badge and the credit strip (videos).
       const keepOut = [...labelBoxes];
       if (S.captionY != null) keepOut.push({ x0: 0, y0: S.captionY - MAP.y - 62, x1: MAP.w, y1: S.captionY - MAP.y + 62 });
       if (FOOT_IN_MAP) keepOut.push({ x0: 0, y0: 0, x1: 560, y1: 120 }, { x0: 0, y0: MAP.h - 96, x1: MAP.w, y1: MAP.h });
-      onMap(() => drawShields(ctx, cam, roadCells, px, MAP.w, MAP.h, keepOut));
+      onMap(() => drawShields(ctx, cam, roadCells, px, MAP.w, MAP.h, keepOut, roadKinds));
     }
     // Tags: a pill above the spot, pointing down at it.
     for (const tg of tags) {

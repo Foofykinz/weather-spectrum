@@ -1,5 +1,8 @@
+import { FORECAST_TEMPLATES } from './forecast/model.js';
+
 // Studio's templates and how the library groups them. uses: the data a
-// template loads; group: live / content (videos) or posts (graphics).
+// template loads; group: live / content (videos), posts (graphics) or
+// forecast (custom forecasts: your own forecast on a map, no official data needed).
 
 export const TEMPLATES = [
   { id: 'live', label: 'Warnings right now', blurb: 'Every active NWS warning on one map', uses: 'live', group: 'live' },
@@ -24,6 +27,7 @@ export const TEMPLATES = [
   { id: 'pFlood', label: 'Flooding rain risk', blurb: 'WPC excessive rainfall outlook', uses: 'post', group: 'posts' },
   { id: 'pSnow', label: 'Snow and ice chances', blurb: 'WPC winter weather probabilities', uses: 'post', group: 'posts' },
   { id: 'pTemps', label: 'Highs and lows', blurb: 'NWS forecast highs and lows', uses: 'post', group: 'posts' },
+  ...FORECAST_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'forecast', group: 'forecast' })),
 ];
 // The YouTube thumbnail is a graphic made from one of the videos.
 export const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '1280 x 720, from any video' };
@@ -38,6 +42,12 @@ export const CATEGORIES = {
     { id: 'forecast', label: 'Forecasts and outlooks', ids: ['bThreat', 'pSevere', 'pRain', 'pFlood', 'pSnow', 'pTemps'] },
     { id: 'history', label: 'History and engagement', ids: ['bTracks'] },
     { id: 'youtube', label: 'YouTube', ids: ['thumb'] },
+  ],
+  forecast: [
+    { id: 'blank', label: 'Start from scratch', ids: ['fBlank'] },
+    { id: 'severe', label: 'Severe weather', ids: ['fSevere', 'fTornado', 'fHail', 'fWind'] },
+    { id: 'precip', label: 'Rain, snow and ice', ids: ['fSnow', 'fIce', 'fRain', 'fFlood', 'fPtype'] },
+    { id: 'more', label: 'Temperature, timing and analysis', ids: ['fTemps', 'fTiming', 'fSurface'] },
   ],
 };
 // Days each forecast post offers.

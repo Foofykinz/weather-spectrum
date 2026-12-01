@@ -122,12 +122,14 @@ const STYLE = {
 const fadeIn = (k, from) => Math.max(0, Math.min(1, (k - from) / (from * 0.35)));
 
 // Road lines (under the weather data). px: world -> map pixels.
-export function drawRoadLines(ctx, cam, cellsHere, px, w, h) {
+// kinds: a Set of the kinds to draw ('I', 'F', 'U', 'S'); null = all.
+export function drawRoadLines(ctx, cam, cellsHere, px, w, h, kinds = null) {
   const vx0 = cam.cx - w / 2 / cam.k;
   const vx1 = cam.cx + w / 2 / cam.k;
   const vy0 = cam.cy - h / 2 / cam.k;
   const vy1 = cam.cy + h / 2 / cam.k;
   for (const kind of ['S', 'F', 'U', 'I']) {
+    if (kinds && !kinds.has(kind)) continue;
     const a = fadeIn(cam.k, ROAD_K[kind]);
     if (a <= 0) continue;
     const [cw, lw, color] = STYLE[kind];
@@ -163,7 +165,7 @@ export function drawRoadLines(ctx, cam, cellsHere, px, w, h) {
 // the labels already drawn (avoid: [{ x0, y0, x1, y1 }] in map pixels) and
 // off each other. Interstates first, then US routes, then state routes.
 const GAP = { I: 340, U: 420, S: 520 };
-export function drawShields(ctx, cam, cellsHere, px, w, h, avoid = []) {
+export function drawShields(ctx, cam, cellsHere, px, w, h, avoid = [], kinds = null) {
   const taken = avoid.slice();
   const hits = (b) => taken.some((t) => b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0);
   const vx0 = cam.cx - w / 2 / cam.k;
@@ -171,6 +173,7 @@ export function drawShields(ctx, cam, cellsHere, px, w, h, avoid = []) {
   const vy0 = cam.cy - h / 2 / cam.k;
   const vy1 = cam.cy + h / 2 / cam.k;
   for (const kind of ['I', 'U', 'S']) {
+    if (kinds && !kinds.has(kind)) continue;
     const a = fadeIn(cam.k, ROAD_K[kind] * 1.15);
     if (a <= 0) continue;
     const gap = GAP[kind];

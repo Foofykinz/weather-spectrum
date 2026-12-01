@@ -14,6 +14,7 @@ import TornadoWarnings from './pages/TornadoWarnings';
 import StormLabPro from './pages/StormLabPro';
 import LightningPage from './pages/LightningPage';
 import WeatherGraphics from './pages/WeatherGraphics';
+import CustomForecastMapMaker from './pages/CustomForecastMapMaker';
 import TornadoSeason from './pages/TornadoSeason';
 import CookieConsent from './components/CookieConsent';
 import { initOneSignal } from './utils/oneSignalConfig';
@@ -125,6 +126,7 @@ export function AppShell() {
           <Route path="/storm-lab-pro" element={<StormLabPro />} />
           <Route path="/lightning" element={<LightningPage />} />
           <Route path="/weather-graphics" element={<WeatherGraphics />} />
+          <Route path="/custom-forecast-map-maker" element={<CustomForecastMapMaker />} />
           <Route path="/admin" element={<Suspense fallback={null}><Admin /></Suspense>} />
           <Route path="/broadcast" element={<Suspense fallback={loading}><BroadcastPage /></Suspense>} />
           <Route path="/studio" element={<Suspense fallback={null}><Studio /></Suspense>} />

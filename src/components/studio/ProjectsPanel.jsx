@@ -76,8 +76,13 @@ export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, o
                         <button type="button" className={btn} onClick={() => onOpen(p)}>
                           Open
                         </button>
-                        <button type="button" className={btn} onClick={() => onDuplicate(p).then(load)}>
-                          Copy
+                        <button
+                          type="button"
+                          className={btn}
+                          onClick={() => onDuplicate(p).then(load)}
+                          title={p.state?.forecast ? 'A copy for the next forecast period: the drawing and design are kept, the issue and valid times start empty' : 'A copy of this project'}
+                        >
+                          {p.state?.forecast ? 'Next forecast' : 'Copy'}
                         </button>
                         <button type="button" className={btn} onClick={() => setConfirm(p.id)}>
                           Delete

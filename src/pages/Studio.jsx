@@ -40,7 +40,13 @@ import { remembered, remember } from '../studio/remember';
 import Section from '../components/studio/Section';
 import Timeline from '../components/studio/Timeline';
 import ProjectsPanel from '../components/studio/ProjectsPanel';
-import { putProject, newProjectId, previewOf } from '../studio/projects';
+import { putProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
+import useForecast from '../components/studio/forecast/useForecast';
+import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
+import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
+import ForecastGuide from '../components/studio/forecast/ForecastGuide';
+import { buildForecastGraphic } from '../studio/forecast/render';
+import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
 // voiceover script. Not linked anywhere and kept out of search engines
@@ -87,6 +93,10 @@ export default function Studio() {
   const renderAt = performance.now(); // when this update started (see the undo history)
   const now = useMemo(() => new Date(), []);
   const [template, setTemplateState] = useState(() => {
+    // /studio?forecast=fSnow (or =1): straight into a custom forecast template (links from the landing pages).
+    const q = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('forecast') : null;
+    const isFc = (id) => TEMPLATES.some((x) => x.id === id && x.group === 'forecast');
+    if (q) return isFc(q) ? q : isFc(remembered('ws.studio.last.forecast', null)) ? remembered('ws.studio.last.forecast', null) : 'fBlank';
     const t = remembered('ws.studio.template', 'top3');
     return TEMPLATES.some((x) => x.id === t) ? t : 'top3';
   });
@@ -95,7 +105,8 @@ export default function Studio() {
     setPostView(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     remember('ws.studio.template', t);
-    remember(`ws.studio.last.${TEMPLATES.find((x) => x.id === t).group === 'posts' ? 'posts' : 'video'}`, t);
+    const g = TEMPLATES.find((x) => x.id === t).group;
+    remember(`ws.studio.last.${g === 'posts' || g === 'forecast' ? g : 'video'}`, t);
   };
   // YouTube thumbnail (a Posts item): made from one of the videos, so the
   // template stays that video while the Posts tab is shown.
@@ -295,6 +306,11 @@ export default function Studio() {
   };
   setRoads(roads);
   const gSize = FORMATS[gFormat].size;
+  // Custom forecasts (src/studio/forecast): the document, the editor and the tools.
+  const redrawNow = useRef(null);
+  const fx = useForecast({ active: tplGroup === 'forecast', template, canvasRef: canvas, redraw: () => redrawNow.current?.(), brandName: kit?.brandName || '' });
+  const fcLook = fx.doc ? JSON.stringify(fx.doc.map) : '';
+  const fcReady = !!fx.doc && fx.doc.kind === template;
   // The year vs last year picker starts the year after the first one; a period
   // in the current year can't be in a future month.
   useEffect(() => {
@@ -321,9 +337,14 @@ export default function Studio() {
                 ? ['t', trackDay, trackDays]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
-                  : ['c', hazard]
+                  : uses === 'forecast'
+                    ? ['f']
+                    : ['c', hazard]
   );
-  const isPost = tplGroup === 'posts';
+  // Custom forecasts are graphics too (shapes, export), drawn from your own forecast.
+  const isForecast = tplGroup === 'forecast';
+  const isPost = tplGroup === 'posts' || isForecast;
+  const fcBlocked = isForecast && fx.problems.errors.length > 0; // not finished: no image yet
   const isBriefing = !!TEMPLATES.find((x) => x.id === template).briefing;
   const postDayN = Math.min(postDay, POST_DAYS[template] || 1);
   const isLive = uses === 'live' || uses === 'outlook' || uses === 'reports' || (uses === 'radarLoop' && radarSrc === 'live');
@@ -347,7 +368,9 @@ export default function Studio() {
       return { list, warn: list.find((w) => w.key === radarKey) || list[0] };
     };
     const job =
-      uses === 'radarLoop'
+      uses === 'forecast'
+        ? loadCities().then(() => ({ asOf: new Date() })) // your own forecast: nothing official to load
+        : uses === 'radarLoop'
         ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: await loadRadarLoop(warn, radarProd), asOf: new Date() }))
         : uses === 'live'
         ? Promise.all([fetchLiveWarnings(), loadCities()]).then(([live]) => ({ live, asOf: new Date() }))
@@ -423,7 +446,11 @@ export default function Studio() {
     try {
       if (data.key !== loadKey) return null;
       const o = { hook: hook.trim() || null, accent: style.accent || T.accentSolid, footer: T.footName, logo: isPost ? T.logo : badgeLogo, branded: T.branded, backdrop };
-      setFrame(isBriefing ? 'briefing' : isPost ? 'post' : 'video');
+      setFrame(isForecast ? 'forecast' : isBriefing ? 'briefing' : isPost ? 'post' : 'video');
+      if (isForecast) {
+        if (!fcReady) return null;
+        return buildForecastGraphic({ getDoc: fx.getDoc, refs: fx.refData, opts: { ...o, logo: T.logo, states: data.states, brandName: kit?.brandName || '' }, look: JSON.parse(fcLook) });
+      }
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => briefRef.current };
         if (template === 'bRadar') return buildRadarWarning(data.post.warn, data.post.radar, po);
@@ -458,7 +485,7 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  })()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo]); // eslint-disable-line react-hooks/exhaustive-deps
+  })()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -498,6 +525,7 @@ export default function Studio() {
     return { frame: { x: 0, y: 0, w: c?.width || 1080, h: c?.height || 1920 }, map: { x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h } };
   };
   const [layerImgs, setLayerImgs] = useState({}); // mediaId -> Image
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { setUserLayers }; // the end-to-end tests
   // Your framing of a graphic's map: { px, py, zoom } on top of the template's (null = as it comes).
   const [postView, setPostView] = useState(null);
   const [camMode, setCamMode] = useState(false); // dragging the preview frames the map
@@ -593,7 +621,36 @@ export default function Studio() {
     setCamAdjust(null);
     return cam;
   };
+  // Custom forecasts: the drawing tools get the pointer; two fingers (or the
+  // Move tool, or Frame the map) move the map instead.
+  const forecastDown = (e) => {
+    const pt = canvasPoint(e);
+    fx.pointers.set(e.pointerId, pt);
+    if (fx.pointers.size >= 2) {
+      fx.editor.cancelGesture();
+      const [first] = [...fx.pointers.entries()].filter(([id]) => id !== e.pointerId);
+      if (first && !camGesture.current?.pts.has(first[0])) camGesture.current = { pts: new Map([first]) };
+      return camDown(e);
+    }
+    if (camMode || fx.editor.state.tool === 'pan') return camDown(e);
+    if (fx.editor.state.tool === 'select') {
+      const R0 = layerAreas();
+      const hitL = hitLayer(userLayers, pt[0], pt[1], R0, null, selLayer);
+      if (hitL) {
+        setSelLayer(hitL.id);
+        fx.editor.select(null);
+        const orig = userLayers.find((l) => l.id === hitL.id);
+        layerDrag.current = { ...hitL, x0: pt[0], y0: pt[1], orig, abs: toAbs(orig, R0) };
+        canvas.current.setPointerCapture(e.pointerId);
+        return undefined;
+      }
+    }
+    if (selLayer) setSelLayer(null);
+    if (fx.editor.down(pt, e)) canvas.current.setPointerCapture(e.pointerId);
+    return undefined;
+  };
   const onPointerDown = (e) => {
+    if (video?.forecast && fx.doc) return forecastDown(e);
     if (camMode) return camDown(e);
     const [px0, py0] = canvasPoint(e);
     const c0 = canvas.current;
@@ -618,7 +675,11 @@ export default function Studio() {
     canvas.current.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e) => {
-    if (camMode) return camMove(e);
+    if (video?.forecast && fx.doc) {
+      if (fx.pointers.has(e.pointerId)) fx.pointers.set(e.pointerId, canvasPoint(e));
+      if (camGesture.current?.pts.has(e.pointerId)) return camMove(e);
+      if (!layerDrag.current) return fx.editor.move(canvasPoint(e));
+    } else if (camMode) return camMove(e);
     if (layerDrag.current) {
       // In frame pixels; measured again (on the map or the frame) as it moves.
       const d = layerDrag.current;
@@ -668,7 +729,11 @@ export default function Studio() {
     drawAt(0);
   };
   const onPointerUp = (e) => {
-    if (camMode) return camUp(e);
+    if (video?.forecast && fx.doc) {
+      fx.pointers.delete(e.pointerId);
+      if (camGesture.current?.pts.has(e.pointerId)) return camUp(e);
+      if (!layerDrag.current) return fx.editor.up(canvasPoint(e));
+    } else if (camMode) return camUp(e);
     if (layerDrag.current) {
       layerDrag.current = null;
       drawAt(time);
@@ -717,9 +782,10 @@ export default function Studio() {
   const drawAt = (t, clean = false) => {
     const c = canvas.current;
     if (!c || !video?.draw) return;
-    setFrame(video.briefing ? 'briefing' : video.still ? 'post' : 'video');
+    setFrame(video.frame || (video.briefing ? 'briefing' : video.still ? 'post' : 'video'));
     setStyle(style, fontDef, captions && !video.still ? capY : null, T.accentSolid);
     const ctx = c.getContext('2d');
+    if (video.forecast) video.mode = clean ? 'export' : 'preview'; // reference layers you keep out of the file
     setCamAdjust(video.still && postView ? (cam) => adjustCam(cam, postView) : null);
     try {
       drawVideo(ctx, t);
@@ -730,7 +796,13 @@ export default function Studio() {
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     const R = layerAreas();
     drawLayers(ctx, userLayers, video.still ? null : t, { ...layerImgs, ...Object.fromEntries(exportEls.current || clipEls.current) }, R);
+    // What has to stay readable (a forecast's designation, times and credit) goes over your layers.
+    if (video.overlay) {
+      video.overlay(ctx);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
+    if (!clean && video.forecast) fx.editor.drawOverlay(ctx);
     if (!clean) {
       const s = userLayers.find((l) => l.id === selLayer);
       if (s && visibleAt(s, video.still ? null : t)) drawSelection(ctx, s, R);
@@ -761,7 +833,9 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs, clipTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  redrawNow.current = () => drawAt(time);
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video }; // the end-to-end tests
 
   const clipsAt = (t) => {
     const out = [];
@@ -947,6 +1021,7 @@ export default function Studio() {
 
   // A finished file waiting for a tap on phones: { blob, name, kind }.
   const [ready, setReady] = useState(null);
+  const [fcSaved, setFcSaved] = useState(false); // the first forecast image saved (the guide's last step)
   useEffect(() => setReady(null), [video]);
   // Phones: the share sheet (Save to Photos). If the browser won't open it
   // (the tap that started this was too long ago), a "Save to phone" button
@@ -974,8 +1049,14 @@ export default function Studio() {
     setMessage(savedMessage(kind));
   };
   const makeImage = async () => {
+    // An independent forecast is only saved finished: times, designation, honest wording.
+    if (video?.forecast) {
+      const first = fx.problems.errors[0];
+      if (first) throw new Error(first);
+    }
     drawAt(0, true);
-    await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 2000))]); // sharp map tiles and radar
+    // Sharp map tiles and radar (a forecast's reference imagery can take longer).
+    await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, video?.forecast ? 8000 : 2000))]);
     drawAt(0, true);
     const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
     return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png` };
@@ -985,6 +1066,7 @@ export default function Studio() {
     try {
       const { blob, name } = await makeImage();
       await deliver(blob, name, 'Image');
+      if (isForecast) setFcSaved(true);
     } catch (err) {
       setMessage(err.message);
     }
@@ -1100,7 +1182,7 @@ export default function Studio() {
   // ---------- Projects and undo. The editor as one snapshot: data choices,
   // your wording and design, kept apart. Playback, time and panels aren't in it.
   const snapshot = {
-    v: 1,
+    v: SNAPSHOT_VERSION,
     template,
     thumbMode,
     data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest },
@@ -1115,6 +1197,8 @@ export default function Studio() {
     media: audio,
     view: postView,
     layers: userLayers,
+    // A custom forecast: your own geometry, categories, times and settings (never official data).
+    forecast: isForecast ? fx.doc : null,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId, format, gFormat, roads },
   };
   const snapJson = JSON.stringify(snapshot);
@@ -1150,6 +1234,7 @@ export default function Studio() {
       video.callouts.splice(0, video.callouts.length, ...w.callouts.list.map((c) => ({ ...c, box: c.box && { ...c.box } })));
       setCalloutTick((n) => n + 1);
     } else pending.current.callouts = w.callouts ? { ...w.callouts, notify } : null;
+    if (st.forecast) fx.load(st.forecast);
     setAudio(st.media || null);
     setPostView(st.view || null);
     setUserLayers(st.layers || []);
@@ -1312,12 +1397,17 @@ export default function Studio() {
     setShowProjects(false);
     setMessage(null);
     resetHistory();
-    applySnapshot(p.state, true);
+    applySnapshot(migrateSnapshot(p.state), true);
     setProject({ id: p.id, name: p.name, created: p.created });
     setSaveState('saved');
     setTime(0);
   };
-  const duplicateProject = (p) => putProject({ ...p, id: newProjectId(), name: `${p.name} (copy)`, created: Date.now(), updated: Date.now() });
+  // A copy; a forecast's copy is for a new forecast period, so its times are cleared.
+  const duplicateProject = (p) => {
+    const st = migrateSnapshot(p.state);
+    const fc = st.forecast;
+    return putProject({ ...p, id: newProjectId(), name: `${p.name} (${fc ? 'next forecast' : 'copy'})`, created: Date.now(), updated: Date.now(), state: fc ? { ...st, forecast: forNewPeriod(fc) } : st });
+  };
   const newProject = () => {
     stop();
     setShowProjects(false);
@@ -1333,6 +1423,7 @@ export default function Studio() {
     setUserLayers([]);
     setSelLayer(null);
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
+    if (isForecast) fx.reset();
     setThumb(thumbMode ? { ...THUMB_DEFAULTS, headline: video?.title || '', stat: '', sub: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
     setRebuild((n) => n + 1);
@@ -1351,7 +1442,8 @@ export default function Studio() {
   };
 
   // Where things are in the library.
-  const studio = group === 'posts' ? 'graphics' : 'video';
+  const studio = group === 'forecast' ? 'forecast' : group === 'posts' ? 'graphics' : 'video';
+  const isVideoTpl = (x) => x.group !== 'posts' && x.group !== 'forecast';
   const activeId = thumbMode ? 'thumb' : template;
   const lastOf = (key, ok, fallback) => {
     const v = remembered(key, null);
@@ -1361,14 +1453,20 @@ export default function Studio() {
     if (s === studio) return;
     if (s === 'video') {
       setThumbMode(false);
-      if (tplGroup === 'posts') setTemplate(lastOf('ws.studio.last.video', (x) => x.group !== 'posts', 'top3'));
-    } else setTemplate(lastOf('ws.studio.last.posts', (x) => x.group === 'posts', 'bAlerts'));
+      if (!isVideoTpl({ group: tplGroup })) setTemplate(lastOf('ws.studio.last.video', isVideoTpl, 'top3'));
+    } else if (s === 'forecast') {
+      setThumbMode(false);
+      setTemplate(lastOf('ws.studio.last.forecast', (x) => x.group === 'forecast', 'fBlank'));
+    } else {
+      setThumbMode(false);
+      setTemplate(lastOf('ws.studio.last.posts', (x) => x.group === 'posts', 'bAlerts'));
+    }
   };
   const pick = (id) => {
     setLibOpen(false);
     if (id === 'thumb') {
       setThumbMode(true);
-      if (tplGroup === 'posts') setTemplate(lastOf('ws.studio.last.video', (x) => x.group !== 'posts', 'top3'));
+      if (!isVideoTpl({ group: tplGroup })) setTemplate(lastOf('ws.studio.last.video', isVideoTpl, 'top3'));
       return;
     }
     setThumbMode(false);
@@ -1434,7 +1532,7 @@ export default function Studio() {
         <div>
           <span className={label}>Made from</span>
           <select value={template} onChange={(e) => setTemplate(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Made from">
-            {TEMPLATES.filter((x) => x.group !== 'posts').map((x) => (
+            {TEMPLATES.filter(isVideoTpl).map((x) => (
               <option key={x.id} value={x.id}>
                 {x.label}
               </option>
@@ -2313,6 +2411,7 @@ export default function Studio() {
   };
   // The view being framed and how to change it: { get, set, label } or null.
   const framing = () => {
+    if (video?.forecast && fx.doc) return { get: () => fx.cam(), set: (v) => fx.setCam(v), kind: 'world', label: 'This forecast' };
     if (video?.still) return video.cam ? { get: () => postView || { px: 0, py: 0, zoom: 1 }, set: (v) => setPostView(v), kind: 'adjust', label: 'This graphic' } : null;
     if (!camScene) return null;
     const k = comp.items.indexOf(camScene) + 1;
@@ -2369,6 +2468,7 @@ export default function Studio() {
     if (fr) fr.set(zoomBy(fr.get(), fr.kind, f));
   };
   const resetFraming = () => {
+    if (video?.forecast) return fx.zoomTo({ w: -125, e: -66.9, s: 24.4, n: 49.4 });
     if (video?.still) return setPostView(null);
     if (!camScene) return;
     if (camScene.cam?.mode === 'custom') setSceneCam(camScene, 'custom');
@@ -2376,6 +2476,13 @@ export default function Studio() {
   };
   const wheelRef = useRef(null);
   wheelRef.current = (e) => {
+    if (video?.forecast && fx.doc) {
+      // Forecasts: the wheel always zooms, around the place under the pointer.
+      e.preventDefault();
+      markUser(e);
+      fx.zoomAt(canvasPoint(e), Math.exp(-e.deltaY * 0.0015));
+      return;
+    }
     if (!camMode) return;
     e.preventDefault();
     markUser(e);
@@ -3100,12 +3207,14 @@ export default function Studio() {
       )}
       {video?.still && (
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={chip(false)} onClick={makeAllGraphicShapes} disabled={!!batch} title="Portrait, square, story and landscape, in one zip">
+          <button type="button" className={chip(false)} onClick={makeAllGraphicShapes} disabled={!!batch || fcBlocked} title="Portrait, square, story and landscape, in one zip">
             This graphic in every shape
           </button>
-          <button type="button" className={chip(false)} onClick={makeForecastSet} disabled={!!batch} title="Severe risk, rain, flooding rain, snow and ice, highs and lows for today, in this shape">
-            Today&apos;s forecast set
-          </button>
+          {!isForecast && (
+            <button type="button" className={chip(false)} onClick={makeForecastSet} disabled={!!batch} title="Severe risk, rain, flooding rain, snow and ice, highs and lows for today, in this shape">
+              Today&apos;s forecast set
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -3114,9 +3223,10 @@ export default function Studio() {
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
+      {isForecast && fx.doc && <ForecastChecklist problems={fx.problems} />}
       {video?.draw && video.still && (
-        <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady} className={primary}>
-          {!fontReady ? 'Loading font...' : imageryReady ? 'Save image' : 'Loading map imagery...'}
+        <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady || fcBlocked} className={primary}>
+          {!fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : fcBlocked ? 'Finish the forecast to save' : 'Save image'}
         </button>
       )}
       {isVideo && !thumbMode && (
@@ -3187,6 +3297,7 @@ export default function Studio() {
     <div
       className="bg-slate-950 text-slate-200"
       onPointerDownCapture={markUser}
+      onPointerMoveCapture={(e) => e.buttons && markUser(e)} // a long drag stays one change of yours (one undo step)
       onPointerUpCapture={markUser}
       onKeyDownCapture={markUser}
       onInputCapture={markUser}
@@ -3196,17 +3307,18 @@ export default function Studio() {
       {/* Top bar: studio, project, undo. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-4 py-2.5">
         <h1 className="text-lg font-bold text-white">Studio</h1>
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1" role="tablist" aria-label="Studio">
+        <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1" role="tablist" aria-label="Studio">
           {[
             ['video', 'Video'],
             ['graphics', 'Graphics'],
+            ['forecast', 'Custom forecasts'],
           ].map(([id, l]) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={studio === id}
-              className={`rounded-md px-4 py-1.5 text-sm font-semibold ${studio === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`rounded-md px-3 py-1.5 text-sm font-semibold sm:px-4 ${studio === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
               onClick={() => switchStudio(id)}
             >
               {l}
@@ -3284,7 +3396,13 @@ export default function Studio() {
 
         {/* Preview and timeline. */}
         <section className="flex min-w-0 flex-col items-center gap-3 px-4 py-4 lg:overflow-y-auto" aria-label="Preview">
-          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 360 + 32 * audioRows.length : 210}px) * ${aspect}))` }}>
+          {isForecast && fx.doc && (
+            <div className="w-full max-w-3xl space-y-2">
+              <ForecastGuide fx={fx} saved={fcSaved} />
+              <ForecastToolbar fx={fx} onZoom={zoomStep} />
+            </div>
+          )}
+          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 360 + 32 * audioRows.length : isForecast ? 330 : 210}px) * ${aspect}))` }}>
             {thumbMode && (
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
                 {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
@@ -3314,11 +3432,13 @@ export default function Studio() {
                 ref={canvas}
                 width={isPost ? gSize[0] : vSize[0]}
                 height={isPost ? gSize[1] : vSize[1]}
-                className={`block h-auto w-full ${camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
+                className={`block h-auto w-full ${video?.forecast ? `touch-none ${camMode || fx.tool === 'pan' ? 'cursor-move' : fx.tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}` : camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
+                aria-label={video?.forecast ? 'Forecast map. Use the drawing tools above it; the shapes are also listed in the panel.' : undefined}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={onPointerUp}
+                onPointerLeave={() => video?.forecast && fx.editor.leave()}
               />
               {showSafe && !isPost && vFormat === '9x16' && (
                 // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
@@ -3332,7 +3452,7 @@ export default function Studio() {
             </div>
           </div>
 
-          {video?.still && video.cam && <div className="w-full max-w-3xl">{framingBar}</div>}
+          {video?.still && video.cam && !video.forecast && <div className="w-full max-w-3xl">{framingBar}</div>}
           {isVideo && !thumbMode && <div className="w-full max-w-3xl">{framingBar}</div>}
           {isVideo && (
             <div className="w-full max-w-3xl space-y-2">
@@ -3402,9 +3522,56 @@ export default function Studio() {
                 </div>
               )}
             </div>
-            <Section id="content" title={thumbMode ? 'Video and moment' : 'Data'}>
-              {contentControls}
-            </Section>
+            {isForecast ? (
+              fx.doc && (
+                <>
+                  <Section id="fcDetails" title="Forecast" aside={fx.doc.times.issued && fx.doc.times.validTo ? 'Times set' : 'Times needed'}>
+                    <ForecastDetails
+                      fx={fx}
+                      brandName={kit?.brandName || ''}
+                      onNext={() => {
+                        // A new forecast period: same drawing and design, empty times, a new (unsaved) project.
+                        setProject(null);
+                        setSaveState(null);
+                        setFcSaved(false);
+                        fx.setDoc(forNewPeriod(fx.doc));
+                        setMessage('This is a new forecast based on the last one. Set its times, update the drawing, then save it. The earlier forecast is unchanged.');
+                      }}
+                    />
+                  </Section>
+                  <Section id="fcShapes" title="Your shapes" aside={fx.doc.features.length ? `${fx.doc.features.length}` : 'None'}>
+                    <ForecastShapes fx={fx} brandName={kit?.brandName || ''} />
+                  </Section>
+                  <Section id="fcCats" title="Categories" aside={`${fx.doc.categories.length}`}>
+                    <ForecastCategories fx={fx} />
+                  </Section>
+                  <Section id="fcTemplates" title="My forecast templates" open={false}>
+                    <ForecastTemplates
+                      fx={fx}
+                      onUse={(t) => {
+                        // A new forecast from your template: its look and categories, nothing drawn, no times.
+                        const d = migrateForecast({ ...t, features: [], times: { issued: '', validFrom: '', validTo: '', tz: t.times?.tz }, basedOn: null });
+                        setProject(null);
+                        setSaveState(null);
+                        setFcSaved(false);
+                        setTemplate(d.kind);
+                        fx.load(d);
+                      }}
+                    />
+                  </Section>
+                  <Section id="fcLegend" title="Legend" open={false}>
+                    <ForecastLegend fx={fx} />
+                  </Section>
+                  <Section id="fcRefs" title="Official reference layers" aside={fx.doc.refs.filter((r) => r.on).length ? `${fx.doc.refs.filter((r) => r.on).length} on` : 'Off'} open={false}>
+                    <ForecastReferences fx={fx} />
+                  </Section>
+                </>
+              )
+            ) : (
+              <Section id="content" title={thumbMode ? 'Video and moment' : 'Data'}>
+                {contentControls}
+              </Section>
+            )}
             {thumbMode ? (
               <Section id="thumbtext" title="Thumbnail text">
                 {thumbWords}
@@ -3445,11 +3612,17 @@ export default function Studio() {
                     </button>
                   ))}
                 </div>
-                <label className="flex items-center gap-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={roads} onChange={(e) => setRoadsOn(e.target.checked)} />
-                  Roads and small towns on close-ups
-                </label>
-                <p className="text-[11px] leading-snug text-slate-500">Interstates, US and state routes, and towns from the US Census. They appear as the map zooms in and sit under the weather data.</p>
+                {isForecast && fx.doc ? (
+                  <ForecastMap fx={fx} />
+                ) : (
+                  <>
+                    <label className="flex items-center gap-2 text-xs text-slate-300">
+                      <input type="checkbox" checked={roads} onChange={(e) => setRoadsOn(e.target.checked)} />
+                      Roads and small towns on close-ups
+                    </label>
+                    <p className="text-[11px] leading-snug text-slate-500">Interstates, US and state routes, and towns from the US Census. They appear as the map zooms in and sit under the weather data.</p>
+                  </>
+                )}
               </Section>
             )}
             {video?.draw && !thumbMode && (

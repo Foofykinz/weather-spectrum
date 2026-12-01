@@ -5,6 +5,19 @@
 // stored: it loads again from the source when the project opens.
 
 import { run as runIn, newId } from './db';
+import { migrateForecast } from './forecast/model.js';
+
+// The editor snapshot's version. 1: the original; 2: + forecast (a custom
+// forecast document, or null). Older snapshots are brought up to date when
+// a project opens, so every saved project keeps opening.
+export const SNAPSHOT_VERSION = 2;
+export function migrateSnapshot(st) {
+  if (!st || typeof st !== 'object') return st;
+  let s = { ...st };
+  if (!s.v || s.v < 2) s = { ...s, v: 2, forecast: null };
+  if (s.forecast) s.forecast = migrateForecast(s.forecast);
+  return s;
+}
 
 const run = (mode, fn) => runIn('projects', mode, fn);
 
