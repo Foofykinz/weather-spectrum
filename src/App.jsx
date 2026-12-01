@@ -84,6 +84,12 @@ function Footer() {
                 <Link key={c.slug} to={cityPath(c)} className="hover:text-white transition-colors">{c.name} radar</Link>
               ))}
             </nav>
+            <nav aria-label="Sister sites" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-slate-400">
+              <span className="text-slate-500">Sister sites:</span>
+              <a href="https://tornadospectrum.com" target="_blank" rel="noopener" className="hover:text-white transition-colors">Tornado Spectrum</a>
+              <a href="https://floodspectrum.com" target="_blank" rel="noopener" className="hover:text-white transition-colors">Flood Spectrum</a>
+              <a href="https://firespectrum.com" target="_blank" rel="noopener" className="hover:text-white transition-colors">Fire Spectrum</a>
+            </nav>
           </div>
         </div>
         <p className="mt-8 text-xs leading-relaxed text-slate-500">
