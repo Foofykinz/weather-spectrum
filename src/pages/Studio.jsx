@@ -32,6 +32,8 @@ import { createRenderContext, renderComposition, createMapPanels } from '../stud
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
 import { forecastParts } from '../studio/composition/convert';
+import { designFrom, applyDesign } from '../studio/composition/designs';
+import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
 import { Inspector, LayerList } from '../components/studio/composition/Inspector';
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
@@ -1190,6 +1192,7 @@ export default function Studio() {
     frameProblems({
       doc: compRef.current,
       size: [canvas.current.width, canvas.current.height],
+      format: shapeNow.current,
       elements: compEditor.view(compRef.current),
       templateCredit: video?.forecast || thumbMode || !templateShown() ? null : creditBox(),
       hasWords: (el) => !!boundText(el),
@@ -1247,7 +1250,7 @@ export default function Studio() {
         text: boundText,
         table: tableOf,
         // A forecast's legend: its categories and fronts, laid out in the element's box.
-        legend: (c, el, b) => {
+        legend: (c, el, b, rc) => {
           const doc = fxNow.current?.doc;
           if (!el.source?.forecast || !doc) return false;
           const st = el.style || {};
@@ -1262,7 +1265,7 @@ export default function Studio() {
           const pad = st.padding ?? 12;
           // scale: how big the legend's type is drawn (1 = as the forecast template draws it at 1080 wide).
           // (The inspector's Size sets st.size: 24 is the template's own.)
-          const sc = (st.scale || 1) * ((st.size || 24) / 24);
+          const sc = (st.scale || 1) * ((st.size || 24) / 24) * (rc?.k || 1);
           c.save();
           c.translate(b.x + pad, b.y + pad);
           c.scale(sc, sc);
@@ -3571,10 +3574,58 @@ export default function Studio() {
     const cur = compRef.current;
     // Your own elements stay, on top, where they are in this shape.
     const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
+    // Every other shape gets the template's own arrangement as its layout
+    // (the same parts, in the same order), with its own type scale.
+    const variants = {};
+    for (const f of Object.keys(FORMATS)) {
+      if (f === gFormat) continue;
+      const Lf = graphicLayout('forecast', f);
+      const pf = forecastParts({ doc, layout: Lf, style, accent: style.accent || T.accentSolid, backdrop, refs: doc.refs || [], logo: !!T.logo, badgeText: des.sub ? `${des.main} · ${des.sub}` : des.main });
+      variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])) };
+    }
     markUser();
-    setComp({ ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants: {}, elements: [...parts, ...mine] });
+    setComp({ ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
     compEditor.actions.clear();
     setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation, times and credit stay required. Undo (Ctrl+Z) puts the template back.');
+  };
+  // ---------- Your designs and components (designs.js), kept in this browser.
+  const [designs, setDesigns] = useState([]);
+  const reloadDesigns = () => listDesigns().then(setDesigns).catch(() => {});
+  useEffect(() => {
+    reloadDesigns();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveDesign = async (kind) => {
+    const doc = compRef.current;
+    const sel = kind === 'component' ? compEditor.state.sel : null;
+    const first = sel && doc.elements.find((e) => e.id === sel[0]);
+    const name = kind === 'component' ? first?.name || 'My component' : `${activeInfo.label} layout, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+    try {
+      await putDesign(designFrom(doc, { name, kind, ids: sel }));
+      await reloadDesigns();
+      setMessage(kind === 'component' ? `Saved "${name}" to Elements > Yours.` : `Saved this layout to Elements > Yours. Its data, times and kept values aren't in it: they come fresh each time.`);
+    } catch (err) {
+      setMessage(err.message);
+    }
+  };
+  // Can this design go on what's open now? (A customized forecast needs a forecast.)
+  const canApply = (d) => d.kind === 'component' || d.overTemplate || (d.templateKind === 'forecast' && isForecast && !!fx.doc);
+  const applyMyDesign = (d) => {
+    if (!canApply(d)) return setMessage('This layout was made from a custom forecast. Open Custom forecasts to use it.');
+    const a = applyDesign(d, { offset: d.kind === 'component' ? 24 : 0 });
+    if (d.kind === 'component') return addElements(a.elements);
+    const cur = compRef.current;
+    markUser();
+    if (d.overTemplate) {
+      // Your elements over this template, as in the design (any elements of yours here now are replaced).
+      const tpl = cur.elements.filter((e) => e.type === 'template');
+      setComp({ ...cur, elements: [...tpl, ...a.elements], variants: a.variants, canvas: { ...cur.canvas, ...a.canvas, background: cur.canvas.background } });
+    } else setComp({ ...cur, kind: d.templateKind, canvas: a.canvas, variants: a.variants, elements: a.elements });
+    compEditor.actions.clear();
+    setMessage(`Applied "${d.name}". Its weather values are live, and a forecast's words and times are this forecast's own.`);
+  };
+  const removeDesign = async (d) => {
+    await deleteDesign(d.id);
+    reloadDesigns();
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
@@ -3766,6 +3817,18 @@ export default function Studio() {
             Customize layout
           </button>
           <p className="mt-1 text-[11px] leading-snug text-slate-500">Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.</p>
+        </div>
+      )}
+      {userEls.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={chip(false)} onClick={() => saveDesign('layout')} title="Keep this arrangement to apply to other pieces (Elements > Yours)">
+            Save layout as my design
+          </button>
+          {selIds.length > 0 && (
+            <button type="button" className={chip(false)} onClick={() => saveDesign('component')} title="Keep the selected element or group to reuse (Elements > Yours)">
+              Save selection as a component
+            </button>
+          )}
         </div>
       )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
@@ -4116,6 +4179,10 @@ export default function Studio() {
                 addBlocked={addBlocked}
                 onAddPreset={addPreset}
                 inForecast={isForecast && !!fx.doc}
+                designs={designs}
+                canApply={canApply}
+                onUseDesign={applyMyDesign}
+                onDeleteDesign={removeDesign}
                 onAddImage={() => layerFile.current?.click()}
                 onAddClip={() => addClip('layer')}
                 canClip={isVideo}

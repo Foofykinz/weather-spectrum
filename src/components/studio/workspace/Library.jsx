@@ -34,7 +34,8 @@ function PresetPreview({ id, accent }) {
   return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
 }
 
-export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false }) {
+export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign }) {
+  const [confirm, setConfirm] = useState(null);
   const [q, setQ] = useState('');
   const query = q.trim().toLowerCase();
   const presets = useMemo(() => PRESETS.filter((p) => !query || `${p.label} ${p.blurb} ${p.group}`.toLowerCase().includes(query)), [query]);
@@ -58,6 +59,35 @@ export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBl
       {tab === 'elements' && (
         <div className="space-y-3 px-3 py-3">
           {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
+          {designs.filter((d) => !query || d.name.toLowerCase().includes(query)).length > 0 && (
+            <div>
+              <h3 className="pb-1 text-xs font-semibold text-slate-500">Yours</h3>
+              <ul className="space-y-1">
+                {designs
+                  .filter((d) => !query || d.name.toLowerCase().includes(query))
+                  .map((d) => (
+                    <li key={d.id} className="flex items-center gap-1.5 rounded-md border border-slate-800 px-2 py-1">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-slate-200">{d.name}</span>
+                        <span className="block text-[11px] text-slate-500">{d.kind === 'component' ? 'Component' : d.overTemplate ? 'Layout over a template' : 'Whole layout'}</span>
+                      </span>
+                      <button type="button" disabled={!!addBlocked || !canApply(d)} onClick={() => onUseDesign(d)} className="rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40" title={canApply(d) ? '' : 'Made from a custom forecast: open Custom forecasts to use it'}>
+                        {d.kind === 'component' ? 'Insert' : 'Apply'}
+                      </button>
+                      {confirm === d.id ? (
+                        <button type="button" onClick={() => (onDeleteDesign(d), setConfirm(null))} className="rounded border border-red-400/60 px-1.5 py-0.5 text-[11px] font-semibold text-red-200">
+                          Delete?
+                        </button>
+                      ) : (
+                        <button type="button" onClick={() => setConfirm(d.id)} className="rounded px-1 text-[11px] text-slate-500 hover:text-red-200" aria-label={`Delete ${d.name}`}>
+                          ✕
+                        </button>
+                      )}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
           {groups.map((g) => (
             <div key={g}>
               <h3 className="pb-1 text-xs font-semibold text-slate-500">{g}</h3>

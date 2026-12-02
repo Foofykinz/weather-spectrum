@@ -15,6 +15,7 @@ import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integ
 import { impersonationProblem, wordingProblem } from '../src/studio/forecast/integrity.js';
 import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
+import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
 
 let passed = 0;
@@ -633,6 +634,44 @@ test('frame checks: required pieces may not cover one another', () => {
   assert.ok(probs(d).some((p) => p.id === 'v' && /overlaps/.test(p.message)));
   const apart = applyCommand(d, { type: 'setBox', id: 'v', box: { x: 100, y: 1180, w: 800, h: 40 } });
   assert.deepEqual(probs(apart), []);
+});
+test('designs keep the design only: pinned values go back to live, no template, pictures listed', () => {
+  let d = newComposition({ format: '4x5' });
+  d = applyCommand(d, { type: 'add', elements: [newElement('template', { id: 'template' }), ...presetElements('mapPair', { w: 1080, h: 1350 }), newElement('value', { id: 'v', bind: { source: 'warnings', field: '*', mode: 'pinned', pinned: { text: '12', retrieved: '2026-12-02T10:00:00Z' } } }), newElement('image', { id: 'img', asset: 'a1' })] });
+  d = applyCommand(d, { type: 'setVariantBox', format: '16x9', size: [1920, 1080], id: 'v', box: { x: 1, y: 2, w: 3, h: 4 } });
+  const des = designFrom(d, { name: 'Two maps', kind: 'layout' });
+  assert.ok(!des.elements.some((e) => e.type === 'template'));
+  assert.ok(des.overTemplate);
+  const v = des.elements.find((e) => e.id === 'v');
+  assert.equal(v.bind.mode, 'live');
+  assert.equal(v.bind.pinned, null);
+  assert.deepEqual(des.assets, ['a1']);
+  assert.deepEqual(des.variants['16x9'].boxes.v, { x: 1, y: 2, w: 3, h: 4 });
+  assert.deepEqual(JSON.parse(JSON.stringify(des)), des); // plain JSON
+});
+test('applying a design makes fresh copies: new ids, credits still bound to their own maps, links not shared', () => {
+  let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: presetElements('mapPair', { w: 1080, h: 1350 }) });
+  const [m1, m2] = d.elements.filter((e) => e.type === 'map');
+  d = applyCommand(d, { type: 'updateMany', patches: { [m1.id]: { map: { ...m1.map, link: 'k1' } }, [m2.id]: { map: { ...m2.map, link: 'k1' } } } });
+  const des = designFrom(d, { name: 'x' });
+  const a = applyDesign(des);
+  const b2 = applyDesign(des);
+  assert.ok(a.elements.every((e) => !d.elements.some((x) => x.id === e.id)) && a.elements.every((e) => !b2.elements.some((x) => x.id === e.id)));
+  const maps = a.elements.filter((e) => e.type === 'map');
+  for (const m of maps) assert.ok(a.elements.some((e) => e.type === 'credit' && e.source.map === m.id), 'credit follows its map');
+  assert.equal(maps[0].map.link, maps[1].map.link);
+  assert.notEqual(maps[0].map.link, 'k1');
+  assert.notEqual(maps[0].map.link, b2.elements.find((e) => e.type === 'map').map.link);
+  assert.deepEqual(checkComposition({ ...d, elements: a.elements }), []);
+});
+test('a component keeps a group and its members only', () => {
+  let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: [...presetElements('lowerThird', { w: 1080, h: 1350 }), newElement('rect', { id: 'other' })] });
+  const g = d.elements.find((e) => e.type === 'group');
+  const c = designFrom(d, { name: 'Lower third', kind: 'component', ids: [g.id] });
+  assert.equal(c.elements.length, 5);
+  assert.ok(!c.elements.some((e) => e.id === 'other'));
+  const a = applyDesign(c, { offset: 20 });
+  assert.equal(a.elements.filter((e) => e.parent === a.elements.find((x) => x.type === 'group').id).length, 4);
 });
 test('contrast ratios match WCAG (white on black 21:1)', () => {
   assert.ok(Math.abs(contrast([255, 255, 255], [0, 0, 0]) - 21) < 0.01);

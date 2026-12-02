@@ -37,7 +37,8 @@ export function renderComposition(rc, doc) {
   // Sizes in styles (text size, line widths, corners) follow the shape's width
   // against the composition's own, as the whole layout does; shadows follow
   // the frame's width against 1080 (as Studio's layers always have).
-  rc.k = size[0] / doc.canvas.w;
+  // (A shape's own layout can set its own scale: a customized template's, say.)
+  rc.k = doc.variants?.[format]?.k ?? size[0] / doc.canvas.w;
   rc.frameK = size[0] / 1080;
   ctx.save();
   ctx.setTransform(rc.width / size[0], 0, 0, rc.height / size[1], 0, 0);

@@ -44,10 +44,10 @@ export const over = ([r, g, b, a = 1], [br, bg, bb]) => [r * a + br * (1 - a), g
 const intersects = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const NAMES = { credit: 'The source credit', validity: 'The valid times', designation: 'The "Independent forecast" designation' };
 
-export function frameProblems({ doc, size, elements, templateCredit = null, hasWords = () => true, background = () => null }) {
+export function frameProblems({ doc, size, elements, templateCredit = null, hasWords = () => true, background = () => null, format = null }) {
   const out = [];
   const [w, h] = size;
-  const k = w / doc.canvas.w; // sizes follow the shape's width
+  const k = (format && doc.variants?.[format]?.k) ?? w / doc.canvas.w; // sizes follow the shape (its own scale, or its width)
   // Readable size follows the image's shorter side (how small it is on a screen).
   const minPx = MIN_TEXT_PX * (Math.min(w, h) / 1080);
   const hidden = hiddenSet(elements);

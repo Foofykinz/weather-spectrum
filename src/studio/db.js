@@ -2,8 +2,8 @@
 // kits. Nothing is uploaded.
 
 const DB = 'ws-studio';
-const VERSION = 3; // 1: projects; 2: + brandKits; 3: + media (your audio files)
-const STORES = ['projects', 'brandKits', 'media'];
+const VERSION = 4; // 1: projects; 2: + brandKits; 3: + media (your audio files); 4: + designs (your layouts and components)
+const STORES = ['projects', 'brandKits', 'media', 'designs'];
 let dbPromise = null;
 
 function open() {

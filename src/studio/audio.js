@@ -14,7 +14,7 @@ export const getMedia = (id) => run('media', 'readonly', (s) => s.get(id));
 // Deletes files (audio, layer images, thumbnail photos) no saved project uses (and that aren't in use now), once
 // they're an hour old: what was added and never saved.
 export async function sweepMedia(keep = []) {
-  const [projects, media] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('media', 'readonly', (s) => s.getAll())]);
+  const [projects, media, designs] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('media', 'readonly', (s) => s.getAll()), run('designs', 'readonly', (s) => s.getAll()).catch(() => [])]);
   const used = new Set(keep.filter(Boolean));
   for (const p of projects || []) for (const t of Object.values(p.state?.media || {})) if (t?.mediaId) used.add(t.mediaId);
   for (const p of projects || []) for (const l of p.state?.layers || []) if (l?.mediaId) used.add(l.mediaId); // layer images
@@ -22,6 +22,7 @@ export async function sweepMedia(keep = []) {
   for (const p of projects || []) for (const a of p.state?.composition?.assets || []) if (a?.id) used.add(a.id); // the composition's asset list
   for (const p of projects || []) if (p.state?.words?.thumb?.photoId) used.add(p.state.words.thumb.photoId); // thumbnail photos
   for (const p of projects || []) for (const it of p.state?.words?.edits?.scenes || []) if (it?.mediaId) used.add(it.mediaId); // clip scenes
+  for (const d of designs || []) for (const a of d.assets || []) used.add(a); // your saved designs' pictures
   const old = (media || []).filter((m) => !used.has(m.id) && Date.now() - m.created > 3600e3);
   for (const m of old) await run('media', 'readwrite', (s) => s.delete(m.id));
   return old.length;

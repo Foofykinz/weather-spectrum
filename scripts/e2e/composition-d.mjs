@@ -64,6 +64,35 @@ try {
     await b.sleep(800);
     ok(`${f}: undo puts the template back`, await b.eval(`__studio.comp().elements.some(e => e.type === 'template')`));
   }
+  // ---------- Customized once, every shape keeps the template's own arrangement.
+  await clickText('button', shapeBtn['4x5']);
+  await b.sleep(1000);
+  await clickText('button', 'Customize layout');
+  await b.sleep(1000);
+  for (const f of ['1x1', '9x16', '16x9']) {
+    await clickText('button', shapeBtn[f]);
+    await b.sleep(1500);
+    const now = await grab();
+    writeFileSync(`${OUT}/convert-${f}-from-4x5.png`, Buffer.from(now.split(',')[1], 'base64'));
+    const ref = 'data:image/png;base64,' + (await import('node:fs')).readFileSync(`${OUT}/convert-${f}-template.png`).toString('base64');
+    const diff = await b.eval(`(async () => {
+      const load = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+      const [a, c] = await Promise.all([load(${JSON.stringify(ref)}), load(${JSON.stringify(now)})]);
+      if (a.width !== c.width) return 100;
+      const px = (img) => { const k = document.createElement('canvas'); k.width = img.width; k.height = img.height; const g = k.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, img.width, img.height).data; };
+      const A = px(a), C = px(c); let n = 0; for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - C[i]), Math.abs(A[i + 1] - C[i + 1]), Math.abs(A[i + 2] - C[i + 2])) > 40) n++;
+      return (100 * n) / (A.length / 4);
+    })()`);
+    ok(`customized in 4:5, the ${f} shape still looks like its template (${diff.toFixed(1)}%)`, diff < 12, `${diff.toFixed(2)}%`);
+    const issues = await b.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+    ok(`and ${f} has nothing to fix`, !issues, issues.slice(0, 160));
+  }
+  // (Changing shape is an undo step of its own: undo until the template is back.)
+  for (let i = 0; i < 8 && !(await b.eval(`__studio.comp().elements.some(e => e.type === 'template')`)); i++) {
+    await b.key('z', { modifiers: 2 });
+    await b.sleep(600);
+  }
+
   // ---------- Customized: still the forecast, every part editable.
   await clickText('button', shapeBtn['4x5']);
   await b.sleep(1000);
@@ -113,3 +142,70 @@ try {
   b.close();
 }
 console.log(results.join('\n'));
+
+// ---------- Your designs and components.
+{
+  const g = await launch({ profile: `${OUT}/profile-comp-dd`, port: 9417 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  const click = (sel, text) => g.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+  try {
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Highs and lows').click()`);
+    await g.waitFor(`!!window.__studio?.video?.draw`, 90000);
+    await g.sleep(800);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+    await g.sleep(300);
+    await g.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Lower third').click()`);
+    await g.sleep(400);
+    await click('button', 'Save selection as a component');
+    await g.waitFor(`[...document.querySelectorAll('li')].some(l => l.textContent.includes('Lower third') && l.textContent.includes('Component'))`, 5000).catch(() => {});
+    ok2('a selection saves as a component, listed under Yours', await g.eval(`[...document.querySelectorAll('li')].some(l => l.textContent.includes('Lower third') && l.textContent.includes('Component'))`));
+    const n0 = await g.eval(`__studio.comp().elements.length`);
+    await g.eval(`[...document.querySelectorAll('li')].find(l => l.textContent.includes('Lower third') && l.textContent.includes('Component')).querySelector('button').click()`);
+    await g.sleep(400);
+    const els = await g.eval(`__studio.comp().elements`);
+    const groups = els.filter((e) => e.type === 'group');
+    ok2('Insert adds a fresh copy (new ids, its own group)', els.length === n0 + 5 && groups.length === 2 && groups[0].id !== groups[1].id);
+    // A pinned value in the layout: saved as live.
+    await g.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Tornado warnings now').click()`);
+    await g.sleep(2500);
+    const vid = await g.eval(`__studio.comp().elements.find(e => e.type === 'value').id`);
+    await g.eval(`__studio.compEditor.actions.select(['${vid}'])`);
+    await g.sleep(300);
+    await click('[aria-label="Weather value properties"] button', 'Pin this value');
+    await g.sleep(300);
+    await click('button', 'Save layout as my design');
+    await g.sleep(800);
+    const saved = await g.eval(`import('/src/studio/designStore.js').then(m => m.listDesigns()).then(l => l.find(d => d.kind === 'layout'))`);
+    ok2('a layout saves without kept values (pinned goes back to live)', saved && saved.elements.find((e) => e.type === 'value')?.bind.mode === 'live' && !saved.elements.some((e) => e.type === 'template'));
+    // A new project: apply it.
+    await click('button', 'Projects');
+    await g.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'New project')`);
+    await click('button', 'New project');
+    await g.sleep(800);
+    ok2('a new project starts with nothing of yours', (await g.eval(`__studio.comp().elements.filter(e => e.type !== 'template').length`)) === 0);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+    await g.sleep(300);
+    await g.eval(`[...document.querySelectorAll('li')].find(l => l.textContent.includes('Whole layout') || l.textContent.includes('Layout over a template')).querySelector('button').click()`);
+    await g.sleep(600);
+    const applied = await g.eval(`__studio.comp().elements`);
+    ok2('applying the layout brings its elements back as new copies, the template kept', applied.some((e) => e.type === 'template') && applied.filter((e) => e.type !== 'template').length === saved.elements.length && !applied.some((e) => saved.elements.some((x) => x.id === e.id)));
+    ok2('its weather value is live', applied.find((e) => e.type === 'value')?.bind.mode === 'live');
+    // Delete a design.
+    await g.eval(`[...document.querySelectorAll('li')].find(l => l.textContent.includes('Component')).querySelector('[aria-label^="Delete "]').click()`);
+    await g.sleep(200);
+    await g.eval(`[...document.querySelectorAll('li')].find(l => l.textContent.includes('Component')).querySelector('button:last-child').click()`);
+    await g.sleep(500);
+    ok2('a design can be deleted (after asking)', !(await g.eval(`import('/src/studio/designStore.js').then(m => m.listDesigns()).then(l => l.some(d => d.kind === 'component'))`)));
+    const errs = g.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('designs: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL designs crashed: ${err.stack || err.message}`);
+  } finally {
+    g.close();
+  }
+  console.log(res.join('\n'));
+}
