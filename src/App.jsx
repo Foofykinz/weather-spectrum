@@ -134,7 +134,10 @@ export function AppShell() {
         </Routes>
         </PageErrorBoundary>
       </main>
-      <Footer />
+      {/* Studio on a phone is a full-screen workspace: no site footer to scroll into. */}
+      <div className={pathname === '/studio' ? 'hidden lg:block' : undefined}>
+        <Footer />
+      </div>
       {!isBroadcast() && <CookieConsent />}
     </div>
   );

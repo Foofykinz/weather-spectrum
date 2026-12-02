@@ -157,3 +157,23 @@ a.ws-glass:not(.ws-glass-active):hover {
     transition: none;
   }
 }
+
+/* Studio on phones: drawers slide up from the bottom bar. */
+.ws-sheet {
+  animation: ws-sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes ws-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-sheet {
+    animation: none;
+  }
+}

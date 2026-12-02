@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
@@ -3743,6 +3743,16 @@ export default function Studio() {
     }, 500);
     return () => clearTimeout(id);
   }, [comp, imageryReady, fontReady, style, thumbMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Phones: the top of a drawer (a handle, what it is, and closing it).
+  const sheetHead = (title) => (
+    <div className="relative flex shrink-0 items-center border-b border-slate-800 px-4 pb-2 pt-4 lg:hidden">
+      <span className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-slate-700" aria-hidden="true" />
+      <p className="flex-1 text-sm font-semibold text-white">{title}</p>
+      <button type="button" onClick={() => setSheet(null)} className="-mr-1.5 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200" aria-label="Close">
+        <X className="h-5 w-5" />
+      </button>
+    </div>
+  );
   const smallBtn = 'rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-30';
   const sceneControls = comp && (
     <div className="space-y-3">
@@ -4767,59 +4777,74 @@ export default function Studio() {
       onChangeCapture={markUser}
     >
       {/* Top bar: studio, project, undo. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-4 py-2.5">
-        <h1 className="text-lg font-bold text-white">Studio</h1>
-        <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1" role="tablist" aria-label="Studio">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-3 py-2 sm:px-4 sm:py-2.5">
+        <h1 className="hidden text-lg font-bold text-white sm:block">Studio</h1>
+        <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto" role="tablist" aria-label="Studio">
           {[
             ['video', 'Video'],
             ['graphics', 'Graphics'],
-            ['forecast', 'Custom forecasts'],
-          ].map(([id, l]) => (
+            ['forecast', 'Custom forecasts', 'Forecasts'],
+          ].map(([id, l, short]) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={studio === id}
               data-tour={`tab-${id}`}
-              className={`rounded-md px-3 py-1.5 text-sm font-semibold sm:px-4 ${studio === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              className={`whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-semibold sm:px-4 ${studio === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
               onClick={() => switchStudio(id)}
+              aria-label={l}
             >
-              {l}
+              {short ? (
+                <>
+                  <span className="hidden sm:inline">{l}</span>
+                  <span className="sm:hidden">{short}</span>
+                </>
+              ) : (
+                l
+              )}
             </button>
           ))}
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
           {project ? (
             <input
               value={project.name}
               onChange={(e) => setProject((pr) => ({ ...pr, name: e.target.value }))}
               maxLength={80}
-              className="w-40 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-white hover:border-slate-700 focus:border-slate-600 focus:bg-slate-900 focus:outline-none sm:w-60"
+              className="w-24 min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-white hover:border-slate-700 focus:border-slate-600 focus:bg-slate-900 focus:outline-none sm:w-60"
               aria-label="Project name"
             />
           ) : (
-            <span className="px-2 text-sm text-slate-400">Untitled</span>
+            <span className="truncate px-1 text-sm text-slate-400 sm:px-2">Untitled</span>
           )}
-          <span className={`text-xs ${saveState && saveState !== 'saving' && saveState !== 'saved' ? 'text-red-300' : 'text-slate-500'}`}>
+          <span className={`truncate text-xs ${saveState && saveState !== 'saving' && saveState !== 'saved' ? 'text-red-300' : 'text-slate-500'} ${saveState ? '' : 'hidden sm:inline'}`}>
             {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : saveState || 'Not saved'}
           </span>
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
-          <button type="button" className={chip(false)} onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
-            Undo
+        {/* On phones: icons (the words from a small screen up). */}
+        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+          <button type="button" className={chip(false)} onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <Undo2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Undo</span>
           </button>
-          <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
-            Redo
+          <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+            <Redo2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Redo</span>
           </button>
-          <button type="button" className={chip(false)} onClick={() => setShowTour(true)} title="A quick tour of Studio">
-            Tour
+          <button type="button" className={chip(false)} onClick={() => setShowTour(true)} title="A quick tour of Studio" aria-label="Tour">
+            <HelpCircle className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Tour</span>
           </button>
-          <button type="button" className={chip(false)} onClick={() => setShowProjects(true)} data-tour="projects">
-            Projects
+          <button type="button" className={chip(false)} onClick={() => setShowProjects(true)} data-tour="projects" aria-label="Projects">
+            <FolderOpen className="h-4 w-4 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Projects</span>
           </button>
           {!project && (
-            <button type="button" className={chip(true)} onClick={saveAsProject}>
-              Save project
+            <button type="button" className={`${chip(true)} flex items-center gap-1`} onClick={saveAsProject} aria-label="Save project">
+              <Save className="h-4 w-4 sm:hidden" aria-hidden="true" />
+              <span className="hidden sm:inline">Save project</span>
+              <span className="sm:hidden">Save</span>
             </button>
           )}
         </div>
@@ -4831,9 +4856,11 @@ export default function Studio() {
       >
         {/* Library: templates, elements, media. On phones, a drawer. */}
         <aside
-          className={`border-slate-800 lg:relative lg:block lg:overflow-y-auto lg:border-r ${sheet === 'library' ? 'fixed inset-x-0 bottom-14 z-40 block max-h-[70dvh] overflow-y-auto rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          className={`border-slate-800 lg:relative lg:block lg:overflow-y-auto lg:border-r ${sheet === 'library' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex max-h-[72dvh] flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
           aria-label="Templates"
         >
+          {sheetHead('Library')}
+          <div className="min-h-0 flex-1 overflow-y-auto lg:h-full lg:overflow-visible">
           {panels.leftOpen ? (
             <>
               <Library
@@ -4903,6 +4930,7 @@ export default function Studio() {
               »<span className="text-xs [writing-mode:vertical-rl]">Library</span>
             </button>
           )}
+          </div>
         </aside>
 
         {/* Preview and timeline. */}
@@ -5017,11 +5045,13 @@ export default function Studio() {
 
         {/* Properties. */}
         <aside
-          className={`min-h-0 flex-col border-slate-800 lg:relative lg:flex lg:border-l ${sheet === 'properties' ? 'fixed inset-x-0 bottom-14 z-40 flex h-[72dvh] rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          className={`min-h-0 flex-col border-slate-800 lg:relative lg:flex lg:border-l ${sheet === 'properties' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex h-[72dvh] rounded-t-2xl border-t bg-slate-950 shadow-2xl' : sheet === 'export' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex max-h-[72dvh] flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
           aria-label="Properties"
         >
+          {sheetHead(sheet === 'export' ? 'Save and export' : selIds.length ? 'Edit element' : 'Properties')}
           <div className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize lg:block" onPointerDown={dragPanel('right')} role="separator" aria-orientation="vertical" aria-label="Properties width" />
-          <div className="min-h-0 flex-1 lg:overflow-y-auto">
+          {/* (Export on a phone: only the saving part.) */}
+          <div className={`min-h-0 flex-1 overflow-y-auto ${sheet === 'export' ? 'hidden lg:block' : ''}`}>
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
               <p className="text-xs text-slate-500">{formatText}</p>
@@ -5258,25 +5288,23 @@ export default function Studio() {
       )}
       {/* Phones: the canvas stays in view; the library and properties open as drawers from this bar. */}
       {sheet && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSheet(null)} aria-hidden="true" />}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid h-14 grid-cols-3 border-t border-slate-800 bg-slate-950/95 backdrop-blur lg:hidden" aria-label="Workspace">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 gap-1 border-t border-slate-800 bg-slate-950/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Workspace">
         {[
-          ['library', 'Library'],
-          ['properties', selIds.length ? 'Edit element' : 'Properties'],
-        ].map(([id, l]) => (
-          <button key={id} type="button" aria-pressed={sheet === id} onClick={() => setSheet(sheet === id ? null : id)} className={`text-sm font-semibold ${sheet === id ? 'text-sky-300' : 'text-slate-300'}`}>
+          ['library', 'Library', LayoutGrid],
+          ['properties', selIds.length ? 'Edit element' : 'Properties', SlidersHorizontal],
+          ['export', 'Export', Download],
+        ].map(([id, l, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={sheet === id}
+            onClick={() => setSheet(sheet === id ? null : id)}
+            className={`my-1 flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${sheet === id ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400 active:bg-slate-800'}`}
+          >
+            <Icon className="h-5 w-5" aria-hidden="true" />
             {l}
           </button>
         ))}
-        <button
-          type="button"
-          onClick={() => {
-            setSheet('properties');
-            requestAnimationFrame(() => document.querySelector('[data-export]')?.scrollIntoView({ block: 'end' }));
-          }}
-          className="text-sm font-semibold text-slate-300"
-        >
-          Export
-        </button>
       </nav>
       {inlineEdit &&
         (() => {
