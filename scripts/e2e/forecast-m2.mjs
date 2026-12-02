@@ -139,7 +139,7 @@ try {
   await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Next forecast')`);
   await clickText('button', 'Next forecast');
   await b.sleep(800);
-  const list = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects()).then(l => l.map(p => ({ name: p.name, times: p.state.forecast?.times, n: p.state.forecast?.features?.length })))`);
+  const list = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects().then(l => Promise.all(l.map(p => m.getProject(p.id))))).then(l => l.map(p => ({ name: p.name, times: p.state.forecast?.times, n: p.state.forecast?.features?.length })))`);
   const copy = list.find((p) => p.name.includes('next forecast'));
   ok('duplicate is a next forecast with the times cleared', copy && copy.times.issued === '' && copy.times.validTo === '' && copy.n === 2, JSON.stringify(list));
   await b.key('Escape');

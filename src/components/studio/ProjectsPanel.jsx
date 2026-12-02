@@ -1,10 +1,95 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { listProjects, deleteProject } from '../../studio/projects';
+import { makeBackup, restoreBackup } from '../../studio/backup';
+import { saveFile } from '../../utils/saveFile';
+
+const mb = (n) => `${Math.max(0.1, Math.round(n / 104857.6) / 10)} MB`;
+
+// How much this browser holds for Studio, backups and restoring, and asking the browser to keep it.
+function Storage({ onRestored }) {
+  const [est, setEst] = useState(null);
+  const [kept, setKept] = useState(null);
+  const [withFiles, setWithFiles] = useState(true);
+  const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState(null);
+  const file = useRef(null);
+  const measure = () => {
+    navigator.storage?.estimate?.().then(setEst).catch(() => {});
+    navigator.storage?.persisted?.().then(setKept).catch(() => {});
+  };
+  useEffect(measure, []);
+  const backUp = async () => {
+    setNote(null);
+    setBusy('Making the backup...');
+    try {
+      const { blob, counts } = await makeBackup({ media: withFiles, onProgress: (d, t) => t && setBusy(`Making the backup: file ${Math.min(d + 1, t)} of ${t}...`) });
+      saveFile(blob, `studio-backup-${new Date().toISOString().slice(0, 10)}.json`);
+      setNote(`Backup saved: ${counts.projects} projects, ${counts.designs} designs, ${counts.brandKits} brand kits${withFiles ? `, ${counts.media} files` : ' (your files left out)'}, ${mb(blob.size)}.`);
+    } catch (err) {
+      setNote(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const restore = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setNote(null);
+    setBusy('Checking the backup...');
+    try {
+      const r = await restoreBackup(f, { onProgress: (d, t) => setBusy(`Restoring ${d} of ${t}...`) });
+      const a = r.added;
+      setNote(
+        `Restored ${a.projects} projects, ${a.designs} designs, ${a.brandKits} brand kits and ${a.media} files.${r.kept ? ` ${r.kept} already here were left as they are.` : ''}${r.skipped.length ? ` Left out: ${r.skipped.slice(0, 3).join('; ')}${r.skipped.length > 3 ? ` and ${r.skipped.length - 3} more` : ''}.` : ''}`
+      );
+      onRestored?.();
+      measure();
+    } catch (err) {
+      setNote(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const btn = 'rounded-md border border-slate-700/80 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40';
+  return (
+    <section className="mt-6 space-y-2 border-t border-slate-800 pt-4" aria-label="Storage and backups">
+      <h3 className="text-sm font-semibold text-slate-200">Storage and backups</h3>
+      <p className="text-xs text-slate-500">
+        {est?.usage != null ? `Studio and this site use ${mb(est.usage)} of about ${mb(est.quota || 0)} this browser allows.` : "This browser doesn't say how much storage is used."}{' '}
+        {kept ? 'The browser keeps it even when space runs low.' : 'The browser may clear it if space runs low; a backup keeps your work safe.'}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btn} disabled={!!busy} onClick={backUp}>
+          Save a backup
+        </button>
+        <label className="flex items-center gap-1.5 text-xs text-slate-300">
+          <input type="checkbox" checked={withFiles} onChange={(e) => setWithFiles(e.target.checked)} />
+          With your files (pictures, clips, sound)
+        </label>
+        <button type="button" className={btn} disabled={!!busy} onClick={() => file.current?.click()}>
+          Restore from a backup
+        </button>
+        <input ref={file} type="file" accept="application/json,.json" className="hidden" onChange={restore} aria-label="Backup file" />
+        {kept === false && navigator.storage?.persist && (
+          <button type="button" className={btn} onClick={() => navigator.storage.persist().then(setKept).catch(() => {})} title="Ask the browser not to clear Studio's storage when space runs low">
+            Keep my work in this browser
+          </button>
+        )}
+      </div>
+      {(busy || note) && (
+        <p className="text-xs text-slate-300" role="status">
+          {busy || note}
+        </p>
+      )}
+    </section>
+  );
+}
 
 const when = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // "My projects": every saved project in this browser, newest first.
-export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, onClose }) {
+export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, onClose, onRestored }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(null); // id waiting for "Delete?"
@@ -79,10 +164,10 @@ export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, o
                         <button
                           type="button"
                           className={btn}
-                          onClick={() => onDuplicate(p).then(load)}
-                          title={p.state?.forecast ? 'A copy for the next forecast period: the drawing and design are kept, the issue and valid times start empty' : 'A copy of this project'}
+                          onClick={() => onDuplicate(p).then(load).catch((err) => setError(err.message))}
+                          title={p.forecast ? 'A copy for the next forecast period: the drawing and design are kept, the issue and valid times start empty' : 'A copy of this project'}
                         >
-                          {p.state?.forecast ? 'Next forecast' : 'Copy'}
+                          {p.forecast ? 'Next forecast' : 'Copy'}
                         </button>
                         <button type="button" className={btn} onClick={() => setConfirm(p.id)}>
                           Delete
@@ -94,6 +179,12 @@ export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, o
               </div>
             ))}
           </div>
+          <Storage
+            onRestored={() => {
+              load();
+              onRestored?.();
+            }}
+          />
         </div>
       </div>
     </div>

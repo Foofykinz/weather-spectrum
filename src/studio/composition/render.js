@@ -49,10 +49,11 @@ export function renderComposition(rc, doc) {
   ctx.save();
   ctx.setTransform(rc.width / size[0], 0, 0, rc.height / size[1], 0, 0);
   const bg = doc.canvas.background;
-  if (bg?.type === 'solid' && rc.resources.transparent !== true) {
+  if (rc.resources.transparent === true) ctx.clearRect(0, 0, size[0], size[1]);
+  else if (bg?.type === 'solid') {
     ctx.fillStyle = bg.color || '#0b1220';
     ctx.fillRect(0, 0, size[0], size[1]);
-  } else if (bg?.type === 'gradient' && rc.resources.transparent !== true) {
+  } else if (bg?.type === 'gradient') {
     ctx.fillStyle = gradientOf(ctx, { x: 0, y: 0, w: size[0], h: size[1] }, bg);
     ctx.fillRect(0, 0, size[0], size[1]);
   }

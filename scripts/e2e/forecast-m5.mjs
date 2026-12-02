@@ -76,7 +76,7 @@ try {
   d = await doc();
   ok('"Start the next forecast": same drawing, times cleared, marked as based on the last one', d.features.length === 3 && d.times.issued === '' && d.basedOn?.issued === '2026-12-01T06:00');
   ok('...as a new, unsaved project (the saved one is untouched)', await b.eval(`document.body.innerText.includes('Untitled') && document.body.innerText.includes('Not saved')`));
-  const saved = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects()).then(l => l[0].state.forecast.times.issued)`);
+  const saved = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects().then(l => Promise.all(l.map(p => m.getProject(p.id))))).then(l => l[0].state.forecast.times.issued)`);
   ok('the saved project still has its own issue time', saved === '2026-12-01T06:00', saved);
   // Shortcuts list.
   ok('the toolbar lists the keyboard shortcuts', await b.eval(`[...document.querySelectorAll('[role=toolbar] summary')].some(s => s.textContent === 'Shortcuts') && document.querySelector('[role=toolbar] dl').textContent.includes('Esc')`));

@@ -17,6 +17,8 @@ import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
 import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
+import { checkBackup, BACKUP_FORMAT, BACKUP_VERSION } from '../src/studio/backup.js';
+import { projectIndexOf } from '../src/studio/db.js';
 import { windowAt, poseAt, posedBox, poseFor, keyed, mixView, withKey } from '../src/studio/composition/animate.js';
 
 let passed = 0;
@@ -923,6 +925,38 @@ test('motion: the editor shows elements where they are now and records a key whe
   ed.actions.setBox(r.id, null, 30);
   assert.equal(doc.elements[0].anim.keys.find((x) => x.t === 1).rotation, 30, 'a turn at 1 s is a key too');
   assert.equal(doc.elements[0].rotation, 0);
+});
+
+// ---------- Storage (Milestone F): the project index, backups checked before anything is restored.
+test('storage: the project list entry holds no body', () => {
+  const e = projectIndexOf({ id: 'p', name: 'N', label: 'L', template: 't', created: 1, updated: 2, preview: 'data:', state: { forecast: { x: 1 }, big: 'x'.repeat(1000) } });
+  assert.deepEqual(e, { id: 'p', name: 'N', label: 'L', template: 't', created: 1, updated: 2, preview: 'data:', forecast: true });
+});
+test('backups: only a Studio backup of a known version is used; damaged parts are left out and named', () => {
+  assert.match(checkBackup({ format: 'other' }).problems[0], /isn't a Weather Spectrum Studio backup/);
+  assert.match(checkBackup({ format: BACKUP_FORMAT, version: BACKUP_VERSION + 1 }).problems[0], /newer Studio/);
+  const comp = newComposition({ format: '9x16' });
+  const broken = { ...comp, elements: [{ id: 'x', type: 'nope', box: {} }] };
+  const r = checkBackup({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    projects: [
+      { id: 'a', name: 'Good', state: { v: 3, composition: comp } },
+      { id: 'b', name: 'Broken design', state: { v: 3, composition: broken } },
+      { id: 'c', name: 'No state' },
+    ],
+    designs: [{ id: 'd', name: 'D', elements: [], canvas: { w: 1, h: 1 } }, { name: 'Half' }],
+    brandKits: [{ id: 'k' }, { name: 'no id' }],
+    media: [{ id: 'm', name: 'pic.png', type: 'image/png', data: 'AAAA' }, { id: 'n', name: 'no data' }],
+  });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.ok.projects.map((p) => p.id), ['a']);
+  assert.equal(r.ok.designs.length, 1);
+  assert.equal(r.ok.brandKits.length, 1);
+  assert.equal(r.ok.media.length, 1);
+  assert.equal(r.skipped.length, 5);
+  assert.ok(r.skipped.some((x) => x.startsWith('Broken design: its design is damaged')));
+  assert.match(checkBackup({ format: BACKUP_FORMAT, version: BACKUP_VERSION, projects: 'x', designs: [], brandKits: [], media: [] }).problems[0], /projects are damaged/);
 });
 
 for (const [name, fn] of asyncTests) {

@@ -39,7 +39,19 @@ export function recordAnimation(canvas, draw, duration, { onProgress, audio } = 
     const start = performance.now();
     const tick = (now) => {
       const t = (now - start) / 1000;
-      draw(Math.min(t, duration));
+      try {
+        draw(Math.min(t, duration));
+      } catch (err) {
+        // Cancelled (or a frame couldn't be drawn): stop, keep nothing.
+        src?.stop();
+        rec.onstop = () => {
+          stream.getTracks().forEach((x) => x.stop());
+          ac?.close();
+        };
+        rec.stop();
+        reject(err);
+        return;
+      }
       onProgress?.(Math.min(1, t / duration));
       if (t < duration + 0.3) requestAnimationFrame(tick);
       else rec.stop();
@@ -95,9 +107,18 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, 
   const frames = Math.round(duration * fps);
   for (let i = 0; i <= frames; i += 1) {
     if (failure) throw failure;
-    // draw may wait (your video clips are placed on the exact frame first).
-    const pend = draw(i / fps);
-    if (pend?.then) await pend;
+    // draw may wait (your video clips are placed on the exact frame first); it throws when cancelled.
+    try {
+      const pend = draw(i / fps);
+      if (pend?.then) await pend;
+    } catch (err) {
+      try {
+        encoder.close();
+      } catch {
+        // already closed
+      }
+      throw err;
+    }
     const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
     encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
     frame.close();

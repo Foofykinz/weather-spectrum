@@ -200,7 +200,7 @@ try {
   await b.waitFor(`document.body.innerText.includes('Saved')`);
   await b.sleep(1800);
   const before = await b.eval(`JSON.stringify(__studio.comp().elements)`);
-  const stored = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects()).then(l => ({ v: l[0].state.v, layers: 'layers' in l[0].state, n: l[0].state.composition.elements.length }))`);
+  const stored = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects().then(l => Promise.all(l.map(p => m.getProject(p.id))))).then(l => ({ v: l[0].state.v, layers: 'layers' in l[0].state, n: l[0].state.composition.elements.length }))`);
   ok('saved as version 3 with the composition (no separate layer list)', stored.v === 3 && !stored.layers && stored.n === JSON.parse(before).length, JSON.stringify(stored));
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Projects')`);

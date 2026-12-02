@@ -163,6 +163,7 @@ export async function loadReference(id, { view } = {}) {
           label: ref.label,
           short: `NEXRAD ${site.icao} reflectivity ${res.validTime ? res.validTime.toLocaleTimeString('en-US', { timeZone: CT, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : ''}`.trim(),
           site: site.id,
+          scanKey: keys[keys.length - 1], // this exact scan in the NOAA archive (for keeping it: snapshots.js)
           radar: { details: res.details },
           credit: official(`NOAA NEXRAD ${site.icao} Level III reflectivity, scan ${at(res.validTime)}`),
           cite: `NOAA NEXRAD ${site.icao} reflectivity scanned ${at(res.validTime)}`,

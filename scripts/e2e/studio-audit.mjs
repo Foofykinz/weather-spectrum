@@ -93,7 +93,7 @@ try {
   await clickText('button', 'Save project');
   await b.waitFor(`document.body.innerText.includes('Saved')`);
   await b.sleep(1800);
-  const saved = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects()).then(l => l[0].state.data)`);
+  const saved = await b.eval(`import('/src/studio/projects.js').then(m => m.listProjects().then(l => Promise.all(l.map(p => m.getProject(p.id))))).then(l => l[0].state.data)`);
   ok('a saved "Warning on radar" project keeps the source, date and panels', saved.radarSrc === 'past' && saved.radarDate === '2023-03-31' && saved.radarPanes === 'both', JSON.stringify({ src: saved.radarSrc, date: saved.radarDate, panes: saved.radarPanes, prod: saved.radarProd }));
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Projects')`);

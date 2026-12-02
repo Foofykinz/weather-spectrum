@@ -2,6 +2,7 @@
 // Audio). The same mix plays with the preview and goes into the saved video.
 // Your files stay in this browser (IndexedDB, see media below).
 import { run, newId } from './db';
+import { inUseElsewhere } from './inUse.js';
 
 // ---------- Media files (this browser only).
 export const MAX_AUDIO_BYTES = 60e6;
@@ -35,6 +36,7 @@ export async function mediaUsers(id) {
 // Deletes a file only when nothing saved uses it. -> null, or why not.
 export async function deleteMediaSafely(id, inUseNow = false) {
   const users = await mediaUsers(id);
+  if (inUseElsewhere().has(id)) users.unshift('work open in another Studio tab');
   if (inUseNow) users.unshift('this piece');
   if (users.length) return `It's used by ${users.slice(0, 3).join(', ')}${users.length > 3 ? ` and ${users.length - 3} more` : ''}. Remove it there first.`;
   await run('media', 'readwrite', (s) => s.delete(id));
@@ -42,9 +44,10 @@ export async function deleteMediaSafely(id, inUseNow = false) {
 }
 // Deletes files (audio, layer images, thumbnail photos) no saved project uses (and that aren't in use now), once
 // they're an hour old: what was added and never saved.
+// Files open in another Studio tab (inUse.js) are kept too.
 export async function sweepMedia(keep = []) {
   const [projects, media, designs] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('media', 'readonly', (s) => s.getAll()), run('designs', 'readonly', (s) => s.getAll()).catch(() => [])]);
-  const used = new Set(keep.filter(Boolean));
+  const used = new Set([...keep.filter(Boolean), ...inUseElsewhere()]);
   for (const p of projects || []) for (const t of Object.values(p.state?.media || {})) if (t?.mediaId) used.add(t.mediaId);
   for (const p of projects || []) for (const l of p.state?.layers || []) if (l?.mediaId) used.add(l.mediaId); // layer images
   for (const p of projects || []) for (const el of p.state?.composition?.elements || []) if (el?.asset) used.add(el.asset); // elements' pictures and clips

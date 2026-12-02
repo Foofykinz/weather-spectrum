@@ -34,7 +34,7 @@ export function postParts({ parts, layout: L, view, style = {}, backdrop = 'plai
   const text = { font: style.font || 'inter', color: style.text || '#ffffff', shadow: false, valign: 'middle', lineHeight: 1.12, letterSpacing: 0, case: 'none', fit: 'shrink', padding: 0, align: 'center' };
   const mapId = newId('m');
   const els = [
-    newElement('rect', { name: 'Background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    newElement('rect', { name: 'Background', role: 'background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
     newElement('text', { name: 'Title', source: { template: 'title' }, box: box(40, 56, 1000, 140), style: { ...text, size: 62 * s, weight: 800, color: style.title || '#ffffff', fit: 'wrap' } }),
     newElement('text', { name: 'Second line', source: { template: 'subtitle' }, box: box(40, 198, 1000, 44), style: { ...text, size: 32 * s, weight: 600, color: fade(style.text, 0.6) } }),
     newElement('map', {
@@ -87,7 +87,7 @@ export function briefingParts({ parts, layout: L, base, view, style = {}, header
   const hasSub = !!(subtitle ?? parts.subtitle);
   const mapId = newId('m');
   const els = [
-    newElement('rect', { name: 'Background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    newElement('rect', { name: 'Background', role: 'background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
     newElement('rect', { name: 'Header band', box: box(0, 0, 1080, L.head - (banner ? 0 : 8)), style: { fill: banner ? color : style.bg || '#0b1220', stroke: null, strokeW: 0, radius: 0, shadow: false } }),
     ...(banner ? [] : [newElement('rect', { name: 'Accent bar', box: box(0, L.head - 8, 1080, 8), style: { fill: color, stroke: null, strokeW: 0, radius: 0, shadow: false } })]),
     newElement('text', { name: 'Title', source: { template: 'title' }, box: box(20, hasSub ? 36 : 56, 1040, 82), style: { ...text, size: 76 * s, weight: 900, case: 'upper', letterSpacing: 1, color: banner ? (lightBanner ? '#0b1220' : '#ffffff') : style.title || '#ffffff' } }),
@@ -128,7 +128,7 @@ export function forecastParts({ doc, layout: L, style = {}, accent = '#38bdf8', 
   const text = { font: style.font || 'inter', color: style.text || '#ffffff', shadow: false, valign: 'middle', lineHeight: 1.1, letterSpacing: 0, case: 'none', fit: 'shrink', padding: 0 };
   const mapId = newId('m');
   const els = [];
-  els.push(newElement('rect', { name: 'Background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }));
+  els.push(newElement('rect', { name: 'Background', role: 'background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }));
   els.push(newElement('rect', { name: 'Accent bar', box: box(0, L.head - 8, 1080, 8), style: { fill: accent, stroke: null, strokeW: 0, radius: 0, shadow: false } }));
   const sub = String(doc.subtitle || '').trim();
   els.push(newElement('text', { name: 'Title', source: { forecast: 'title' }, box: box(30, sub ? 90 : 96, 1020, sub ? 80 : 100), style: { ...text, size: 68 * s, weight: 900, color: style.title || '#ffffff', align: 'center' } }));

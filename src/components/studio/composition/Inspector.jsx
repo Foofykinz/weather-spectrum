@@ -139,6 +139,22 @@ function MapSection({ el, set, map }) {
             <p className={`text-[11px] ${p.status === 'failed' ? 'text-amber-200' : 'text-slate-500'}`} role="status">
               {p.status === 'loading' ? 'Loading...' : p.status === 'failed' ? `Not shown: ${p.error}` : p.data?.credit || 'Shown'}
             </p>
+            {map.pin && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {p.ref.pin ? (
+                  <>
+                    <span className="text-[11px] text-amber-200">Kept as it was{p.data?.pinnedAt ? ` on ${new Date(p.data.pinnedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+                    <button type="button" className={chipCls(false)} onClick={() => map.unpin(el, i)} title="Show the newest version again">
+                      Use the newest
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className={chipCls(false)} disabled={p.status !== 'ready'} onClick={() => map.pin(el, i, p.data)} title="This project keeps showing this version (its issue time stays in the credit)">
+                    Keep this version
+                  </button>
+                )}
+              </div>
+            )}
             <Slider label="Opacity" value={p.ref.opacity ?? 0.6} min={0.1} max={1} step={0.05} onChange={(v) => setMap({ layers: m.layers.map((l, j) => (j === i ? { ...l, opacity: v } : l)) })} show={(v) => `${Math.round(v * 100)}%`} />
           </div>
         ))}

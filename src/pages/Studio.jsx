@@ -51,6 +51,8 @@ const loadRecorder = () => import('../studio/record');
 const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
+import { publishInUse, startInUse } from '../studio/inUse';
+import { snapshotOf, putSnapshot, loadSnapshot, sweepSnapshots } from '../studio/snapshots';
 import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
 import { saveFile, savedMessage, isPhone, saveAll } from '../utils/saveFile';
@@ -59,7 +61,7 @@ import { remembered, remember } from '../studio/remember';
 import Section from '../components/studio/Section';
 import Timeline from '../components/studio/Timeline';
 import ProjectsPanel from '../components/studio/ProjectsPanel';
-import { putProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
+import { putProject, getProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, trimHistory } from '../studio/undoHistory';
 import { overBudget, audioBytes, imageBytes, AUDIO_BUDGET, IMAGE_BUDGET } from '../studio/budget';
 import useForecast from '../components/studio/forecast/useForecast';
@@ -1009,6 +1011,20 @@ export default function Studio() {
     mode: mapMode,
     setMode: setMapMode,
     setView: (el, view) => setMapView(el, view),
+    // Keep a product as it is now (pin) or go back to the newest.
+    pin: async (el, i, data) => {
+      try {
+        const rec = await putSnapshot(snapshotOf(el.map.layers[i].ref, data));
+        markUser();
+        compEditor.actions.update(el.id, { map: { ...el.map, layers: el.map.layers.map((l, j) => (j === i ? { ...l, pin: rec.id } : l)) } });
+      } catch (err) {
+        setMessage(err.message);
+      }
+    },
+    unpin: (el, i) => {
+      markUser();
+      compEditor.actions.update(el.id, { map: { ...el.map, layers: el.map.layers.map((l, j) => (j === i ? { ...l, pin: null } : l)) } });
+    },
     link: linkMaps,
   };
   const onPointerDown = (e) => {
@@ -1131,7 +1147,8 @@ export default function Studio() {
   const [, setMapTick] = useState(0);
   const mapData = useRef(null);
   mapData.current ||= createMapData({
-    load: (refId, { view }) => loadReference(refId, { view }),
+    // A pinned product ("pin:<id>") loads the version you kept, never the newest.
+    load: (refId, { view }) => (refId.startsWith('pin:') ? loadSnapshot(refId.slice(4)) : loadReference(refId, { view })),
     keyOf: (refId, view) => (refId === 'radar' ? `radar|${radarSiteFor(view)?.id || ''}` : refId),
     onChange: () => {
       setMapTick((n) => n + 1);
@@ -1147,7 +1164,7 @@ export default function Studio() {
   // A panel's products now: [{ ref (its settings), refId, label, status, data, error }].
   const panelProducts = (el) => {
     const list = (el.map.layers || []).filter((l) => l.ref);
-    const got = mapData.current.want(list.map((l) => ({ refId: l.ref, view: el.map.view })));
+    const got = mapData.current.want(list.map((l) => ({ refId: l.pin ? `pin:${l.pin}` : l.ref, view: el.map.view })));
     return list.map((l, i) => ({ ref: l, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
   };
   // What a panel draws: areas, radar, and a satellite picture as its background.
@@ -1381,6 +1398,7 @@ export default function Studio() {
         scene: sceneSpan,
         duration: durNow.current,
         onlyScene,
+        transparent: transparentNow.current,
         images: (id) => (id === 'brand:logo' ? T.logo || (T.branded ? null : siteLogoImage()) : layerImgs[id] || null),
         videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
         maps: compMaps.current,
@@ -1454,7 +1472,9 @@ export default function Studio() {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     try {
-      const r = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template') });
+      // A transparent image leaves out the background (the canvas color and a full-size background box at the bottom).
+      const bgEl = (e) => e.role === 'background' || (e.type === 'rect' && e.locked && e.name === 'Background' && e.box.x <= 0 && e.box.y <= 0 && e.box.w >= doc.canvas.w && e.box.h >= doc.canvas.h);
+      const r = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template' && !(transparentNow.current && bgEl(e))) });
       if (main && onlyScene) sceneReport.current = r;
       else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing] } : r;
     } finally {
@@ -1816,6 +1836,17 @@ export default function Studio() {
     if (!failed.length) return pending.resolve('go');
     setRefChoice({ ...pending, labels: failed });
   };
+  // ---------- What an image is saved as: PNG, JPEG (smaller), or PNG with a transparent background
+  // (only when the piece is all your elements: a template draws its own background).
+  const [imageType, setImageTypeState] = useState(() => remembered('ws.studio.imageType', 'png'));
+  const setImageType = (v) => {
+    remember('ws.studio.imageType', v);
+    setImageTypeState(v);
+  };
+  const canTransparent = () => !templateShown();
+  const typeNow = () => (imageType === 'transparent' && !canTransparent() ? 'png' : imageType);
+  const transparentNow = useRef(false);
+  const cancelExport = useRef(false);
   const makeImage = async () => {
     // An independent forecast is only saved finished: times, designation, honest wording.
     let missing = [];
@@ -1837,8 +1868,22 @@ export default function Studio() {
     drawAt(0, true);
     const issues = frameIssues(true);
     if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
-    const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
-    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`, missing };
+    const type = typeNow();
+    let blob;
+    try {
+      // Transparent: drawn again without the background (the checks above ran on the full frame).
+      if (type === 'transparent') {
+        transparentNow.current = true;
+        drawAt(0, true);
+      }
+      blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), type === 'jpeg' ? 'image/jpeg' : 'image/png', 0.92));
+    } finally {
+      if (transparentNow.current) {
+        transparentNow.current = false;
+        drawAt(0, true);
+      }
+    }
+    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}${type === 'transparent' ? '-transparent' : ''}.${type === 'jpeg' ? 'jpg' : 'png'}`, missing };
   };
   const saveImage = async () => {
     setMessage(null);
@@ -1859,6 +1904,7 @@ export default function Studio() {
       setFrame('video');
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       const drawFrame = async (t) => {
+        if (cancelExport.current) throw new Error('Cancelled.');
         await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
         clock.current = t;
@@ -1897,6 +1943,7 @@ export default function Studio() {
     const busy = loadingProducts();
     if (busy.length) return setMessage(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
     if ((await askAboutRefs()) === 'cancel') return setMessage('Not saved.');
+    cancelExport.current = false;
     setRecording(0);
     try {
       await compMaps.current?.ready();
@@ -1919,7 +1966,7 @@ export default function Studio() {
         setMessage(savedMessage('Video'));
       }
     } catch (err) {
-      setMessage(err.message);
+      setMessage(err.message === 'Cancelled.' ? 'Cancelled. Nothing was saved.' : err.message);
     } finally {
       setRecording(null);
       setTime(0);
@@ -2224,7 +2271,10 @@ export default function Studio() {
     hist.current = freshHistory();
     setHistTick((n) => n + 1);
   };
-  const openProject = (p) => {
+  // p: the project list's entry (the body loads now) or a whole project.
+  const openProject = async (entry) => {
+    const p = entry.state ? entry : await getProject(entry.id).catch(() => null);
+    if (!p?.state) return setMessage("That project couldn't be opened: it's no longer saved in this browser.");
     stop();
     setShowProjects(false);
     setMessage(null);
@@ -2235,7 +2285,9 @@ export default function Studio() {
     setTime(0);
   };
   // A copy; a forecast's copy is for a new forecast period, so its times are cleared.
-  const duplicateProject = (p) => {
+  const duplicateProject = async (entry) => {
+    const p = entry.state ? entry : await getProject(entry.id);
+    if (!p) throw new Error("That project is no longer saved in this browser.");
     const st = migrateSnapshot(p.state);
     const fc = st.forecast;
     return putProject({ ...p, id: newProjectId(), name: `${p.name} (${fc ? 'next forecast' : 'copy'})`, created: Date.now(), updated: Date.now(), state: fc ? { ...st, forecast: forNewPeriod(fc) } : st });
@@ -4061,6 +4113,23 @@ export default function Studio() {
     await loadMedia();
     return why;
   };
+  // ---------- Other Studio tabs: the files this tab's work uses, so their cleanup and Delete leave them alone.
+  useEffect(() => startInUse(), []);
+  // Kept versions of products no saved work uses any more (and this tab's don't count as unused).
+  useEffect(() => {
+    sweepSnapshots(new Set(compRef.current.elements.flatMap((e) => (e.map?.layers || []).map((l) => l.pin)).filter(Boolean))).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    publishInUse([
+      ...cdoc.elements.map((e) => e.asset).filter((a) => a && !String(a).startsWith('brand:')),
+      ...cdoc.elements.flatMap((e) => (e.map?.layers || []).map((l) => l.pin)), // kept product versions
+      ...(cdoc.assets || []).map((a) => a?.id),
+      audio?.music?.mediaId,
+      audio?.voice?.mediaId,
+      ...(sceneItems || []).filter((it) => it.type === 'clip').map((it) => it.mediaId),
+      thumb?.photoId,
+    ]);
+  }, [cdoc, audio, sceneItems, thumb?.photoId]);
   // ---------- Your brand on what's selected: its font, text color and accent.
   const brandPalette = kit ? [...new Set([kit.colors?.primary, kit.colors?.accent, kit.style?.accent, kit.style?.title, kit.style?.text, kit.style?.bg].filter((c) => /^#[0-9a-f]{6}$/i.test(c || '')).map((c) => c.toLowerCase()))] : [];
   const applyBrand = (sel) => {
@@ -4348,15 +4417,24 @@ export default function Studio() {
     files.forEach((f, i) => setTimeout(() => saveFile(f.blob, f.name), i * 600));
     return `${files.length} ${kind.toLowerCase()} saved to your downloads folder.`;
   };
+  // Several files in turn. The editor is locked while they're made (nothing can
+  // change between them) and the batch can be cancelled; at the end, what was
+  // made and what was skipped, and why.
   const runBatch = async (steps, make, zipName, kind) => {
     stop();
     setMessage(null);
+    cancelExport.current = false;
     const files = [];
     const skipped = [];
+    let cancelled = false;
     const restore = { template, format, gFormat, thumbMode };
     try {
       for (let i = 0; i < steps.length; i++) {
-        setBatch({ text: `Making ${steps[i].label} (${i + 1} of ${steps.length})...` });
+        if (cancelExport.current) {
+          cancelled = true;
+          break;
+        }
+        setBatch({ text: `Making ${steps[i].label} (${i + 1} of ${steps.length})...`, done: i, of: steps.length });
         const prev = live.current.video;
         // Already on screen: made as it is (nothing to load).
         const L = live.current;
@@ -4369,6 +4447,10 @@ export default function Studio() {
         try {
           files.push(await (make === 'video' ? live.current.makeVideo() : live.current.makeImage()));
         } catch (err) {
+          if (err.message === 'Cancelled.') {
+            cancelled = true;
+            break;
+          }
           skipped.push(`${steps[i].label}: ${err.message}`);
         } finally {
           setRecording(null);
@@ -4382,8 +4464,9 @@ export default function Studio() {
       setThumbMode(restore.thumbMode);
       setTime(0);
     }
+    if (cancelled) return setMessage(`Cancelled. Nothing was saved (${files.length} of ${steps.length} had been made).`);
     const said = await handOver(files, zipName, kind);
-    setMessage(`${said}${skipped.length ? ` Skipped: ${skipped.map((x) => x.replace(/\.$/, '')).join('; ')}.` : ''}`);
+    setMessage(`${said} ${files.length} of ${steps.length} made.${skipped.length ? ` Skipped: ${skipped.map((x) => x.replace(/\.$/, '')).join('; ')}.` : ''}`);
   };
   const otherShapes = Object.keys(FORMATS).filter((f) => f !== format);
   const makeShapes = () =>
@@ -4457,6 +4540,18 @@ export default function Studio() {
     <div className="space-y-2">
       {isForecast && fx.doc && <ForecastChecklist problems={fx.problems} />}
       {video?.draw && video.still && (
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="text-slate-400">Save as</span>
+          <select value={typeNow()} onChange={(e) => setImageType(e.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label="Image file type">
+            <option value="png">PNG (sharpest)</option>
+            <option value="jpeg">JPEG (smaller file)</option>
+            <option value="transparent" disabled={!canTransparent()}>
+              PNG, transparent background{canTransparent() ? '' : ' (after Customize layout)'}
+            </option>
+          </select>
+        </label>
+      )}
+      {video?.draw && video.still && (
         <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady || fcBlocked} className={primary}>
           {!fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : fcBlocked ? 'Finish the forecast to save' : 'Save image'}
         </button>
@@ -4489,7 +4584,25 @@ export default function Studio() {
         </div>
       )}
       {batchBlock}
-      {batch && <p className="text-xs text-sky-300">{batch.text}</p>}
+      {(batch || recording != null) && (
+        <button type="button" className={chip(false)} onClick={() => (cancelExport.current = true)} aria-label="Cancel saving">
+          Cancel
+        </button>
+      )}
+      {batch && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" aria-label="Saving">
+          <div className="w-72 space-y-2 rounded-xl border border-slate-700 bg-slate-950 p-4 shadow-2xl">
+            <p className="text-sm text-sky-200">{batch.text}</p>
+            <div className="h-1.5 overflow-hidden rounded bg-slate-800" role="progressbar" aria-valuenow={Math.round(((batch.done || 0) / (batch.of || 1)) * 100)} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full bg-sky-400" style={{ width: `${(((batch.done || 0) + (recording || 0)) / (batch.of || 1)) * 100}%` }} />
+            </div>
+            <p className="text-[11px] text-slate-500">Studio is locked until these are made, so nothing changes between them.</p>
+            <button type="button" className={chip(false)} onClick={() => (cancelExport.current = true)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       {ready && (
         <div className="space-y-1.5">
           <button
@@ -5030,7 +5143,17 @@ export default function Studio() {
           Export
         </button>
       </nav>
-      {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}
+      {showProjects && <ProjectsPanel
+          currentId={project?.id}
+          onOpen={openProject}
+          onDuplicate={duplicateProject}
+          onNew={newProject}
+          onClose={() => setShowProjects(false)}
+          onRestored={() => {
+            reloadDesigns();
+            listKits().then(setKits).catch(() => {});
+          }}
+        />}
     </div>
   );
 }

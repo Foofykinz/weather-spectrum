@@ -3,8 +3,10 @@
 // state, preview }, where state is the editor snapshot (see Studio.jsx):
 // data choices, your wording and design, kept apart. The data itself is not
 // stored: it loads again from the source when the project opens.
+// The list reads only the index (projectIndex: name, label, dates, picture),
+// so it stays quick however big the projects are; a body loads when opened.
 
-import { run as runIn, newId } from './db.js';
+import { run as runIn, runAll, newId, projectIndexOf } from './db.js';
 import { migrateForecast } from './forecast/model.js';
 
 // The editor snapshot's version. 1: the original; 2: + forecast (a custom
@@ -24,10 +26,40 @@ export function migrateSnapshot(st) {
 
 const run = (mode, fn) => runIn('projects', mode, fn);
 
-export const listProjects = () => run('readonly', (s) => s.getAll()).then((list) => (list || []).sort((a, b) => b.updated - a.updated));
+// -> [{ id, name, label, template, created, updated, preview, forecast }] newest first.
+export async function listProjects() {
+  const [index, ids] = await runAll(['projectIndex', 'projects'], 'readonly', (st) => {
+    const a = st.projectIndex.getAll();
+    const b = st.projects.getAllKeys();
+    return { get result() {
+      return [a.result, b.result];
+    } };
+  });
+  let list = index || [];
+  // A project saved without its index entry (written by an older copy of Studio): indexed now.
+  const known = new Set(list.map((p) => p.id));
+  const missing = (ids || []).filter((id) => !known.has(id));
+  if (missing.length) {
+    const bodies = await Promise.all(missing.map((id) => getProject(id)));
+    const add = bodies.filter(Boolean).map(projectIndexOf);
+    await runAll(['projectIndex'], 'readwrite', (st) => add.forEach((x) => st.projectIndex.put(x)));
+    list = [...list, ...add];
+  }
+  const live = new Set(ids || []);
+  return list.filter((p) => live.has(p.id)).sort((a, b) => b.updated - a.updated);
+}
 export const getProject = (id) => run('readonly', (s) => s.get(id));
-export const putProject = (p) => run('readwrite', (s) => s.put(p)).then(() => p);
-export const deleteProject = (id) => run('readwrite', (s) => s.delete(id));
+// The body and its index entry together (both or neither).
+export const putProject = (p) =>
+  runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
+    st.projects.put(p);
+    st.projectIndex.put(projectIndexOf(p));
+  }).then(() => p);
+export const deleteProject = (id) =>
+  runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
+    st.projects.delete(id);
+    st.projectIndex.delete(id);
+  });
 export const newProjectId = newId;
 
 // A small picture of the preview for the project list.

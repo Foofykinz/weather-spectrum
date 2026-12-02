@@ -8,10 +8,10 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 |---|---|
 | A. Foundations | Done December 2, 2026 (local commit, not pushed) |
 | B. Workspace and object editing | Done December 2, 2026 (local commits) |
-| C. Maps and data | Done December 2, 2026 (local commits), except pinned map products, which need the data snapshot store (Milestone F) |
+| C. Maps and data | Done December 2, 2026 (local commits); pinned map products added in F (snapshot store) |
 | D. Templates and reuse | Done. Done: Customize layout for custom forecasts (parts measured 1.6 to 3.8% from the template). Done also: every shape laid out at once, your designs and components. Done also: forecast posts as parts (every shape, measured). Done also: briefings as parts (callouts on their places). Done also: media library, brand colors and "Apply my brand". Done also: Warning on radar as parts (one panel per radar scan, measured 1.8 to 4.1%). |
 | E. Video compositions | Done December 2, 2026 (local commit): motion (entrances, exits, keyframes, camera moves), editing at a moment, your scenes in the scene list (blank, from a design, copy, remove). Scenes from a custom forecast are not offered (they need the forecast data in a video). |
-| F. Persistence, export, hardening | Not started |
+| F. Persistence, export, hardening | Done December 2, 2026 (local commit): project index apart from bodies, storage-full messages and usage, backups and checked restore, files safe across tabs, kept (pinned) map products, JPEG and transparent PNG, batches locked, cancellable and summarized, video saving cancellable. Not done: high-resolution and custom-size exports, off-screen batch exports (reasons in docs/studio-composition.md). |
 
 ## Milestone A: what exists
 
