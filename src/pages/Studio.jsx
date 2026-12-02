@@ -39,6 +39,7 @@ import { drawPostLegend } from '../studio/posts';
 import { designFrom, applyDesign } from '../studio/composition/designs';
 import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
 import { Inspector, LayerList } from '../components/studio/composition/Inspector';
+import InlineText, { inlineEditable } from '../components/studio/composition/InlineText';
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
 import { presetElements } from '../studio/composition/presets';
@@ -515,10 +516,10 @@ export default function Studio() {
       setFrame(isForecast ? 'forecast' : isBriefing ? 'briefing' : isPost ? 'post' : 'video');
       if (isForecast) {
         if (!fcReady) return null;
-        return buildForecastGraphic({ getDoc: fx.getDoc, refs: fx.refData, opts: { ...o, logo: T.logo, states: data.states, brandName: kit?.brandName || '' }, look: JSON.parse(fcLook) });
+        return buildForecastGraphic({ getDoc: () => typingGetDoc(), refs: fx.refData, opts: { ...o, logo: T.logo, states: data.states, brandName: kit?.brandName || '' }, look: JSON.parse(fcLook) });
       }
       if (isPost) {
-        const po = { ...o, states: data.states, brief: () => briefRef.current };
+        const po = { ...o, states: data.states, brief: () => typingBrief() }; // (read at each draw: typing over a title draws it blank)
         if (template === 'bRadar') {
           if (!data.post.warn) throw new Error(MISSING_WARNING);
           return buildRadarWarning(data.post.warn, data.post.radar, po);
@@ -995,10 +996,94 @@ export default function Studio() {
     setMapView(el, boxOfCam({ k, cx: w[0] - (p[0] - b.x - b.w / 2) / k, cy: w[1] + (p[1] - b.y - b.h / 2) / k }, b));
     return true;
   };
+  // ---------- Typing on the canvas: double-click a text (or a callout) to edit its words in place.
+  // { id, text, field?: 'title' | 'subtitle', of?: 'forecast' | 'template', el? (a template's own title: where it's drawn) }
+  const [inlineEdit, setInlineEdit] = useState(null);
+  const inlineRef = useRef(null);
+  inlineRef.current = inlineEdit;
+  // Which words an element shows: its own, or a title or second line it's filled with.
+  const wordsOf = (el) => {
+    const s = el.type === 'text' ? el.source : null;
+    if (s?.forecast === 'title' || s?.forecast === 'subtitle') return { field: s.forecast, of: 'forecast', text: String(fx.getDoc()?.[s.forecast] || '') };
+    if (s?.template === 'title' || s?.template === 'subtitle') return { field: s.template, of: 'template', text: briefRef.current[s.template] || videoNow.current?.parts?.[s.template] || '' };
+    return { text: el.text ?? '' };
+  };
+  const startInline = (el) => {
+    stop();
+    if (!String(el.id).startsWith('tpl:')) compEditor.actions.select([el.id]);
+    setInlineEdit({ id: el.id, ...wordsOf(el), ...(String(el.id).startsWith('tpl:') ? { el } : {}) });
+  };
+  // keep: save the words (one undo step); otherwise as they were.
+  const finishInline = (keep) => {
+    const ed = inlineRef.current;
+    if (!ed) return;
+    inlineRef.current = null;
+    setInlineEdit(null);
+    if (!keep) return;
+    if (ed.of === 'forecast') {
+      const doc = fx.getDoc();
+      if (doc && String(doc[ed.field] || '') !== ed.text) fx.setDoc({ ...doc, [ed.field]: ed.text.trim() });
+      return;
+    }
+    if (ed.of === 'template') {
+      // The template's own words again when you type them back (or clear them).
+      const own = videoNow.current?.parts?.[ed.field] || '';
+      const mine = ed.text.trim() === own.trim() ? '' : ed.text.trim();
+      if (mine !== (briefRef.current[ed.field] || '')) setBrief((b) => ({ ...b, [ed.field]: mine }));
+      return;
+    }
+    const cur = compRef.current.elements.find((e) => e.id === ed.id);
+    if (cur && cur.text !== ed.text) {
+      markUser();
+      compEditor.actions.update(ed.id, { text: ed.text });
+    }
+  };
+  // While a template's title (or a forecast's) is typed over, the template draws it blank
+  // (a zero-width space keeps the layout as it is), so the words don't show twice.
+  const BLANK = '\u200b';
+  const typingBrief = () => {
+    const ed = inlineRef.current;
+    return ed?.of === 'template' ? { ...briefRef.current, [ed.field]: BLANK } : briefRef.current;
+  };
+  const typingGetDoc = () => {
+    const ed = inlineRef.current;
+    const doc = fx.getDoc();
+    return ed?.of === 'forecast' && doc ? { ...doc, [ed.field]: BLANK } : doc;
+  };
+  // A template's own title and second line, where it draws them now (for typing over them
+  // before Customize layout): the same places Customize layout would put them.
+  const templateWords = () => {
+    if (!templateShown() || !video?.draw || !video.still) return [];
+    try {
+      let els = [];
+      const dummy = { w: -100, e: -90, s: 30, n: 40 };
+      if (isForecast && fx.doc) els = forecastParts({ doc: fx.getDoc(), layout: graphicLayout('forecast', gFormat), style, accent: style.accent || T.accentSolid, backdrop, refs: [], logo: !!T.logo });
+      else if (video.parts?.kind === 'briefing') {
+        const L = graphicLayout('briefing', gFormat);
+        els = briefingParts({ parts: { ...video.parts, callouts: [] }, layout: L, base: L, view: dummy, style: { ...style, backdrop }, headerStyle: brief.headerStyle, logo: !!T.logo, title: brief.title || null, subtitle: brief.subtitle || null });
+      } else if (video.parts?.kind === 'post') els = postParts({ parts: video.parts, layout: graphicLayout('post', gFormat), view: dummy, style, backdrop, logo: !!T.logo });
+      return els.filter((e) => e.type === 'text' && (e.source?.template === 'title' || e.source?.template === 'subtitle' || e.source?.forecast === 'title' || e.source?.forecast === 'subtitle')).map((e) => ({ ...e, id: `tpl:${e.source.template || e.source.forecast}` }));
+    } catch {
+      return [];
+    }
+  };
+  useEffect(() => {
+    requestAnimationFrame(() => redrawNow.current?.()); // its words off the canvas while typing, and back after
+  }, [inlineEdit?.id]);
+  // Gone while typing (undone, deleted, another template): stop.
+  useEffect(() => {
+    if (inlineEdit && !inlineEdit.el && !cdoc.elements.some((e) => e.id === inlineEdit.id)) setInlineEdit(null);
+  }, [cdoc, inlineEdit]);
   const onDoubleClick = (e) => {
     if (video?.forecast && fx.editor.state.tool !== 'select') return;
-    const hit = hitTest(compEditor.view(), canvasPoint(e), { tol: 2 });
-    if (hit?.type === 'map') setMapMode(hit.id);
+    const p = canvasPoint(e);
+    const hit = hitTest(compEditor.view(), p, { tol: 2 });
+    if (inlineEditable(hit)) return startInline(hit);
+    if (hit?.type === 'map') return setMapMode(hit.id);
+    if (!hit) {
+      const own = templateWords().find((w) => p[0] >= w.box.x && p[0] <= w.box.x + w.box.w && p[1] >= w.box.y && p[1] <= w.box.y + w.box.h);
+      if (own) startInline(own);
+    }
   };
   // The inspector's Motion: an element's clock, and going to a moment.
   const motionApi = {
@@ -1276,8 +1361,8 @@ export default function Studio() {
       const tp = videoNow.current?.parts;
       if (!tp) return null;
       // (A briefing's title and second line: yours when you've typed them, as in the template.)
-      if (el.source.template === 'title') return (tp.kind === 'briefing' && briefRef.current.title) || tp.title || null;
-      if (el.source.template === 'subtitle') return (tp.kind === 'briefing' && briefRef.current.subtitle) || tp.subtitle || null;
+      if (el.source.template === 'title') return briefRef.current.title || tp.title || null;
+      if (el.source.template === 'subtitle') return briefRef.current.subtitle || tp.subtitle || null;
       if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || null;
       if (el.source.template === 'credit') {
         const panel = compRef.current.elements.find((e) => e.id === el.source.map);
@@ -1476,7 +1561,10 @@ export default function Studio() {
     try {
       // A transparent image leaves out the background (the canvas color and a full-size background box at the bottom).
       const bgEl = (e) => e.role === 'background' || (e.type === 'rect' && e.locked && e.name === 'Background' && e.box.x <= 0 && e.box.y <= 0 && e.box.w >= doc.canvas.w && e.box.h >= doc.canvas.h);
-      const r = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template' && !(transparentNow.current && bgEl(e))) });
+      // The text being typed on the canvas is drawn without its words (the text field shows them).
+      const typing = mode === 'preview' ? inlineRef.current?.id : null;
+      const shown = doc.elements.filter((e) => e.type !== 'template' && !(transparentNow.current && bgEl(e))).map((e) => (e.id === typing ? { ...e, text: ' ', source: undefined } : e)); // (a bound title too: its words come from its source)
+      const r = renderComposition(rc, { ...doc, elements: shown });
       if (main && onlyScene) sceneReport.current = r;
       else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing] } : r;
     } finally {
@@ -2844,6 +2932,28 @@ export default function Studio() {
         className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
       />
     </label>
+  );
+  // A forecast post's title and second line: yours when you type them (on the canvas or here).
+  const postWords = isPost && !isBriefing && !isForecast && video?.parts?.kind === 'post' && (
+    <div className="space-y-1.5">
+      <input
+        value={brief.title}
+        onChange={(e) => setBrief((b) => ({ ...b, title: e.target.value }))}
+        maxLength={80}
+        placeholder={video.parts.title}
+        className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+        aria-label="Title"
+      />
+      <input
+        value={brief.subtitle}
+        onChange={(e) => setBrief((b) => ({ ...b, subtitle: e.target.value }))}
+        maxLength={90}
+        placeholder={video.parts.subtitle || 'Second line'}
+        className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+        aria-label="Second line"
+      />
+      <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words. You can also double-click them on the preview.</p>
+    </div>
   );
   const briefingWords = isBriefing && video?.briefing && (
     <>
@@ -4998,9 +5108,10 @@ export default function Studio() {
               <Section id="thumbtext" title="Thumbnail text">
                 {thumbWords}
               </Section>
-            ) : isBriefing ? (
-              <Section id="words" title="Title and callouts">
+            ) : isBriefing || postWords ? (
+              <Section id="words" title={isBriefing ? 'Title and callouts' : 'Title'}>
                 {briefingWords}
+                {postWords}
               </Section>
             ) : (
               !isPost && (
@@ -5162,6 +5273,22 @@ export default function Studio() {
           Export
         </button>
       </nav>
+      {inlineEdit &&
+        (() => {
+          const el = inlineEdit.el || compEditor.view().find((x) => x.id === inlineEdit.id);
+          return el ? (
+            <InlineText
+              key={inlineEdit.id}
+              el={el}
+              canvas={canvas.current}
+              k={inlineEdit.el ? 1 : shapeK()}
+              family={fontFamilyOf}
+              value={inlineEdit.text}
+              onChange={(text) => setInlineEdit((x) => (x ? { ...x, text } : x))}
+              onDone={finishInline}
+            />
+          ) : null;
+        })()}
       {showTour && (
         <Suspense fallback={null}>
           <StudioTour onClose={closeTour} />

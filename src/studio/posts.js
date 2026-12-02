@@ -141,7 +141,9 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
   const lines = factLines?.filter(Boolean);
   function draw(ctx) {
     drawBackground(ctx);
-    postHeader(ctx, title, subtitle);
+    // Your own title and second line when you've typed them (opts.brief, read at each draw).
+    const b = (typeof opts.brief === 'function' ? opts.brief() : opts.brief) || {};
+    postHeader(ctx, b.title || title, b.subtitle || subtitle);
     drawMap(ctx, cam, { layers, points, cityLabels });
     if (extra) absolute(ctx, () => extra(ctx, viewCam(cam))); // on the map, in your framing
     const after = legendItems?.length ? legend(ctx, legendItems) : BELOW_Y;

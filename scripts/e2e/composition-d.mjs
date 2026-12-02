@@ -338,7 +338,11 @@ console.log(results.join('\n'));
         const c = callouts[0];
         const at = await g.eval(`(async () => { const P = await import('/src/studio/projection.js'); const doc = __studio.comp(); const m = doc.elements.find(e => e.id === ${JSON.stringify(c.map)}); const cam = P.camForBox(m.map.view, m.box, 1); return P.lonLatToFrame(${JSON.stringify(c.at)}, cam, m.box); })()`);
         const pix = await g.eval(`(() => { __studio.drawAt(0, true); const d = document.querySelector('[aria-label=Preview] canvas').getContext('2d').getImageData(${Math.round(at[0])} - 15, ${Math.round(at[1])} - 15, 31, 31).data; let white = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 230 && d[i + 1] > 230 && d[i + 2] > 230) white++; return white; })()`);
-        ok2(`${label}: the callout's pointer is on its place (its white ring around the spot)`, pix > 30, `${pix} white pixels around the spot`);
+        // (No pointer is drawn when the label sits on its own spot: today's warnings decide where that is.)
+        const cb = await g.eval(`(() => { const d = __studio.comp(); return d.elements.find(e => e.id === ${JSON.stringify(c.id)}).box; })()`);
+        const under = at[0] >= cb.x - 30 && at[0] <= cb.x + cb.w + 30 && at[1] >= cb.y - 30 && at[1] <= cb.y + cb.h + 30;
+        if (under) res.push(`SKIP ${label}: the callout's label sits on its own spot today (no pointer to check)`);
+        else ok2(`${label}: the callout's pointer is on its place (its white ring around the spot)`, pix > 30, `${pix} white pixels around the spot`);
       }
       for (let i = 0; i < 12 && !(await g.eval(`__studio.comp().elements.some(e => e.type === 'template')`)); i++) {
         await g.key('z', { modifiers: 2 });
