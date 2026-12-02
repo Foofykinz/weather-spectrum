@@ -158,7 +158,7 @@ function DataSection({ el, set, data }) {
   );
 }
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null }) {
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, onBrand = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -198,7 +198,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
             </button>
           </Group>
         )}
-        <Actions editor={editor} sel={sel} />
+        <Actions editor={editor} sel={sel} onBrand={onBrand} />
       </div>
     );
   const el = sel[0];
@@ -352,12 +352,12 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           )}
         </Group>
       )}
-      <Actions editor={editor} sel={sel} />
+      <Actions editor={editor} sel={sel} onBrand={onBrand} />
     </div>
   );
 }
 
-function Actions({ editor, sel }) {
+function Actions({ editor, sel, onBrand }) {
   const A = editor.actions;
   const locked = sel.every((e) => e.locked);
   const hidden = sel.every((e) => e.hidden);
@@ -383,6 +383,11 @@ function Actions({ editor, sel }) {
         <button type="button" className={chipCls(false)} onClick={A.duplicate} title="Duplicate (Ctrl+D)">
           Duplicate
         </button>
+        {onBrand && (
+          <button type="button" className={chipCls(false)} onClick={() => onBrand(sel)} title="Your brand kit's font and colors on what's selected">
+            Apply my brand
+          </button>
+        )}
         {sel.length > 1 && (
           <button type="button" className={chipCls(false)} onClick={A.group} title="Group (Ctrl+G)">
             Group

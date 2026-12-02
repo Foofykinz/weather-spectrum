@@ -356,3 +356,66 @@ console.log(results.join('\n'));
   }
   console.log(res.join('\n'));
 }
+
+// ---------- The media library and your brand.
+{
+  const g = await launch({ profile: `${OUT}/profile-comp-dm`, port: 9423 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  const click = (sel, text) => g.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+  try {
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Highs and lows').click()`);
+    await g.waitFor(`!!window.__studio?.video?.draw`, 90000);
+    await g.sleep(600);
+    const id = await g.eval(`(async () => { const { putMedia } = await import('/src/studio/audio.js'); const c = document.createElement('canvas'); c.width = 400; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#f97316'; x.fillRect(0, 0, 400, 200); const blob = await new Promise(r => c.toBlob(r, 'image/png')); return putMedia(blob, 'storm-photo.png'); })()`);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Media').click()`);
+    await g.waitFor(`!!document.querySelector('[aria-label="Your files"] li')`, 5000).catch(() => {});
+    ok2('the Media tab lists your files with a preview', await g.eval(`!![...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'storm-photo.png' && l.querySelector('img'))`));
+    await g.eval(`(() => { const i = [...document.querySelectorAll('[aria-label="Your files"] input')].find(x => x.value === 'storm-photo.png'); i.focus(); i.select(); })()`);
+    await g.send('Input.insertText', { text: 'Moore storm' });
+    await g.key('Enter');
+    await g.sleep(600);
+    ok2('a file can be renamed', (await g.eval(`import('/src/studio/audio.js').then(m => m.getMedia('${id}')).then(r => r.name)`)) === 'Moore storm');
+    await g.eval(`[...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'Moore storm').querySelector('button').click()`);
+    await g.sleep(800);
+    ok2('Use puts it in the piece', await g.eval(`__studio.comp().elements.some(e => e.type === 'image' && e.asset === '${id}')`));
+    await g.eval(`[...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'Moore storm').querySelector('[aria-label^="Delete "]').click()`);
+    await g.sleep(600);
+    ok2("a file in use can't be deleted, and it says where it's used", (await g.eval(`!!(await import('/src/studio/audio.js')).getMedia('${id}')`).catch(() => true)) && (await g.eval(`/used by this piece/.test(document.body.innerText)`)));
+    await g.eval(`__studio.compEditor.actions.selectAll(); __studio.compEditor.actions.remove()`);
+    await g.sleep(400);
+    await g.eval(`[...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'Moore storm').querySelector('[aria-label^="Delete "]').click()`);
+    await g.sleep(800);
+    ok2('once nothing uses it, it can be deleted', !(await g.eval(`import('/src/studio/audio.js').then(m => m.getMedia('${id}'))`)));
+    // Brand: a kit's colors as swatches, and "Apply my brand".
+    await g.eval(`import('/src/studio/brandKits.js').then(m => m.putKit({ ...m.newKit({ kitName: 'Plains', brandName: 'Plains Wx' }), colors: { primary: '#123456', accent: '#ff6600' }, style: { title: '#fde047', text: '#ffffff', accent: '#ff6600', bg: '#0b1220' } }))`);
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Highs and lows').click()`);
+    await g.waitFor(`!!window.__studio?.video?.draw`, 90000);
+    await g.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Plains')`, 10000);
+    await click('button', 'Plains');
+    await g.sleep(500);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+    await g.sleep(300);
+    await g.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Box').click()`);
+    await g.sleep(400);
+    ok2("your kit's colors show as swatches", await g.eval(`!!document.querySelector('[aria-label="Outline: brand color #ff6600"]')`));
+    await g.eval(`__studio.compEditor.actions.update(__studio.compEditor.state.sel[0], { style: { stroke: '#ffffff' } })`);
+    await g.sleep(200);
+    await click('button', 'Apply my brand');
+    await g.sleep(400);
+    ok2('Apply my brand sets your accent on it', (await g.eval(`__studio.comp().elements.find(e => e.id === __studio.compEditor.state.sel[0]).style.stroke`)) === '#ff6600');
+    const errs = g.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('media and brand: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL media crashed: ${err.stack || err.message}`);
+  } finally {
+    g.close();
+  }
+  console.log(res.join('\n'));
+}

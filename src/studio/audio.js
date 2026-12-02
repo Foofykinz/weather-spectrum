@@ -11,6 +11,35 @@ export async function putMedia(blob, name) {
   return id;
 }
 export const getMedia = (id) => run('media', 'readonly', (s) => s.get(id));
+
+// ---------- The media library: every file kept in this browser.
+// -> [{ id, name, type, size, created }] newest first (the files themselves stay put).
+export const listMedia = () =>
+  run('media', 'readonly', (s) => s.getAll()).then((all) => (all || []).map((m) => ({ id: m.id, name: m.name || '', type: m.type || m.blob?.type || '', size: m.blob?.size || 0, created: m.created || 0 })).sort((a, b) => b.created - a.created));
+export async function renameMedia(id, name) {
+  const m = await getMedia(id);
+  if (!m) throw new Error('That file is no longer here.');
+  await run('media', 'readwrite', (s) => s.put({ ...m, name: String(name).slice(0, 120) }));
+}
+// Where a file is used: saved projects and designs by name (and "this piece" when given).
+export async function mediaUsers(id) {
+  const [projects, designs] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('designs', 'readonly', (s) => s.getAll()).catch(() => [])]);
+  const uses = (st) =>
+    Object.values(st?.media || {}).some((t) => t?.mediaId === id) ||
+    (st?.layers || []).some((l) => l?.mediaId === id) ||
+    st?.words?.thumb?.photoId === id ||
+    (st?.words?.edits?.scenes || []).some((it) => it?.mediaId === id) ||
+    (st?.composition?.elements || []).some((e) => e?.asset === id);
+  return [...(projects || []).filter((p) => uses(p.state)).map((p) => `project "${p.name}"`), ...(designs || []).filter((d) => (d.assets || []).includes(id)).map((d) => `design "${d.name}"`)];
+}
+// Deletes a file only when nothing saved uses it. -> null, or why not.
+export async function deleteMediaSafely(id, inUseNow = false) {
+  const users = await mediaUsers(id);
+  if (inUseNow) users.unshift('this piece');
+  if (users.length) return `It's used by ${users.slice(0, 3).join(', ')}${users.length > 3 ? ` and ${users.length - 3} more` : ''}. Remove it there first.`;
+  await run('media', 'readwrite', (s) => s.delete(id));
+  return null;
+}
 // Deletes files (audio, layer images, thumbnail photos) no saved project uses (and that aren't in use now), once
 // they're an hour old: what was added and never saved.
 export async function sweepMedia(keep = []) {

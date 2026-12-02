@@ -1,4 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+
+// Your brand kit's colors, offered as one-tap swatches by every color field.
+export const PaletteContext = createContext([]);
 
 // Small, consistent controls for the inspector: labeled numbers, colors with
 // opacity, segmented choices, sliders and toggles. Every one is connected to
@@ -63,7 +66,9 @@ export const colorOf = (hex, a) => {
 export function ColorField({ label, value, onChange, alpha = true, allowNone = false }) {
   const on = value != null;
   const { hex, a } = parseColor(value);
+  const palette = useContext(PaletteContext);
   return (
+    <div className="space-y-1">
     <div className="flex items-center gap-2">
       {allowNone && <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked ? colorOf(hex, a) : null)} aria-label={`${label} on`} />}
       <input type="color" value={hex} disabled={!on} onChange={(e) => onChange(colorOf(e.target.value, a))} className="h-7 w-9 shrink-0 cursor-pointer rounded border border-slate-700 bg-transparent disabled:opacity-40" aria-label={label} />
@@ -71,6 +76,14 @@ export function ColorField({ label, value, onChange, alpha = true, allowNone = f
       {alpha && on && (
         <input type="range" min="0" max="1" step="0.05" value={a} onChange={(e) => onChange(colorOf(hex, Number(e.target.value)))} className="min-w-0 flex-1 accent-sky-400" aria-label={`${label} opacity`} />
       )}
+    </div>
+    {palette.length > 0 && (
+      <div className="flex gap-1 pl-11" role="group" aria-label={`${label}: brand colors`}>
+        {palette.map((c) => (
+          <button key={c} type="button" onClick={() => onChange(colorOf(c, on ? a : 1))} className={`h-4 w-4 rounded border ${hex === c ? 'border-white' : 'border-slate-600'}`} style={{ background: c }} aria-label={`${label}: brand color ${c}`} title={c} />
+        ))}
+      </div>
+    )}
     </div>
   );
 }

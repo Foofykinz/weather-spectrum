@@ -48,6 +48,8 @@ import SUMMARY from '../seo/climatology-summary.json';
 const loadRecorder = () => import('../studio/record');
 const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
+import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
+import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
 import { saveFile, savedMessage, isPhone, saveAll } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
@@ -3772,6 +3774,72 @@ export default function Studio() {
     const b = boxIn(compRef.current, prev, shapeNow.current);
     addElements([{ ...newElement(prev.type, { name: prev.name, asset: a.id, clipDur: prev.clipDur, trimIn: 0, box: { ...b, x: b.x + 30, y: b.y + 30 }, style: prev.style }), time: prev.time || null }]);
   };
+  // ---------- The media library (every file in this browser).
+  const [mediaList, setMediaList] = useState(null);
+  const loadMedia = () => listMedia().then(setMediaList).catch(() => setMediaList([]));
+  const addLibraryFile = async (m) => {
+    const rec = await getMedia(m.id);
+    if (!rec?.blob) return setMessage('That file is no longer here.');
+    const fw = canvas.current.width;
+    const fh = canvas.current.height;
+    const url = URL.createObjectURL(rec.blob);
+    try {
+      if (m.type.startsWith('image/')) {
+        const img = await new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = () => rej(new Error("That picture couldn't be read."));
+          i.src = url;
+        });
+        setLayerImgs((all) => ({ ...all, [m.id]: img }));
+        const k = Math.min((fw * 0.4) / img.naturalWidth, (fh * 0.6) / img.naturalHeight);
+        const w = Math.round(img.naturalWidth * k);
+        const h = Math.round(img.naturalHeight * k);
+        addElements([newElement('image', { name: m.name, asset: m.id, box: { x: Math.round((fw - w) / 2), y: Math.round((fh - h) / 2), w, h }, style: { fit: 'cover' } })]);
+      } else if (m.type.startsWith('video/')) {
+        const meta = await new Promise((res) => {
+          const v = document.createElement('video');
+          v.preload = 'metadata';
+          v.muted = true;
+          v.onloadedmetadata = () => res({ dur: v.duration, w: v.videoWidth, h: v.videoHeight });
+          v.onerror = () => res(null);
+          v.src = url;
+        });
+        if (!meta?.w) return setMessage("This browser can't play that video.");
+        const w = Math.round(fw * 0.42);
+        const from = Math.round(time * 10) / 10;
+        addElements([newElement('clip', { name: m.name, asset: m.id, clipDur: meta.dur, trimIn: 0, box: { x: Math.round(fw * 0.52), y: Math.round(fh * 0.32), w, h: Math.round((w * meta.h) / meta.w) }, time: { from, to: Math.round(Math.min(duration, from + meta.dur) * 10) / 10 } })]);
+      }
+    } catch (err) {
+      setMessage(err.message);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
+  const renameFile = (m, name) => renameMedia(m.id, name).then(loadMedia).catch((err) => setMessage(err.message));
+  const deleteFile = async (m) => {
+    const why = await deleteMediaSafely(m.id, userEls.some((e) => e.asset === m.id) || [audio?.music?.mediaId, audio?.voice?.mediaId].includes(m.id));
+    await loadMedia();
+    return why;
+  };
+  // ---------- Your brand on what's selected: its font, text color and accent.
+  const brandPalette = kit ? [...new Set([kit.colors?.primary, kit.colors?.accent, kit.style?.accent, kit.style?.title, kit.style?.text, kit.style?.bg].filter((c) => /^#[0-9a-f]{6}$/i.test(c || '')).map((c) => c.toLowerCase()))] : [];
+  const applyBrand = (sel) => {
+    if (!kit) return setMessage('Pick a brand kit first (Brand kit, in the panel).');
+    const accent = kit.style?.accent || kit.colors?.accent || T.accentSolid;
+    const font = kit.font ? kitFontId(kit) : kit.style?.font || null;
+    const patches = {};
+    for (const e of sel) {
+      if (e.type === 'text' || e.type === 'value') patches[e.id] = { style: { ...(font ? { font } : {}), color: e.type === 'value' ? accent : kit.style?.title || '#ffffff' } };
+      else if (e.type === 'rect' || e.type === 'ellipse') patches[e.id] = { style: { stroke: accent } };
+      else if (e.type === 'line') patches[e.id] = { style: { stroke: accent } };
+      else if (e.type === 'callout') patches[e.id] = { style: { accent } };
+    }
+    if (!Object.keys(patches).length) return;
+    markUser();
+    compEditor.actions.select(sel.map((e) => e.id));
+    setComp(applyCommand(compRef.current, { type: 'updateMany', patches }));
+  };
   const projectAssets = [...new Map(userEls.filter((e) => (e.type === 'image' || e.type === 'clip') && e.asset).map((e) => [e.asset, { id: e.asset, kind: e.type === 'clip' ? 'video' : 'image', name: e.name }])).values()];
   // The element menu (right-click or long-press on the canvas).
   const menuItems = () => {
@@ -3953,7 +4021,9 @@ export default function Studio() {
         </div>
       )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
-      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} />
+      <PaletteContext.Provider value={brandPalette}>
+        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} onBrand={kit ? applyBrand : null} />
+      </PaletteContext.Provider>
       <p className="text-[11px] leading-snug text-slate-500">
         Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
       </p>
@@ -4301,6 +4371,11 @@ export default function Studio() {
                 onAddPreset={addPreset}
                 inForecast={isForecast && !!fx.doc}
                 designs={designs}
+                media={mediaList}
+                onLoadMedia={loadMedia}
+                onUseMedia={addLibraryFile}
+                onRenameMedia={renameFile}
+                onDeleteMedia={deleteFile}
                 canApply={canApply}
                 onUseDesign={applyMyDesign}
                 onDeleteDesign={removeDesign}

@@ -3,6 +3,28 @@ import { PRESETS, presetElements } from '../../../studio/composition/presets';
 import { newComposition } from '../../../studio/composition/document';
 import { selectionBounds } from '../../../studio/composition/geometry';
 import { createRenderContext, renderComposition } from '../../../studio/composition/render';
+import { getMedia } from '../../../studio/audio';
+
+// A small picture of a file in the media library (pictures; a mark for videos and sound).
+function MediaThumb({ item }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!item.type.startsWith('image/')) return undefined;
+    let alive = true;
+    let u = null;
+    getMedia(item.id).then((m) => {
+      if (!alive || !m?.blob) return;
+      u = URL.createObjectURL(m.blob);
+      setUrl(u);
+    });
+    return () => {
+      alive = false;
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [item.id, item.type]);
+  if (url) return <img src={url} alt="" className="h-10 w-14 shrink-0 rounded border border-slate-800 object-cover" />;
+  return <span className="flex h-10 w-14 shrink-0 items-center justify-center rounded border border-slate-800 text-[10px] text-slate-500">{item.type.startsWith('video/') ? 'Video' : item.type.startsWith('audio/') ? 'Sound' : 'File'}</span>;
+}
 
 // The left library: templates (the existing catalog), design elements and
 // your media, with search. Every element tile is drawn by the same renderer
@@ -34,7 +56,12 @@ function PresetPreview({ id, accent }) {
   return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
 }
 
-export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign }) {
+export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
+  useEffect(() => {
+    if (tab === 'media') onLoadMedia?.();
+  }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [mediaQ, setMediaQ] = useState('');
+  const [mediaNote, setMediaNote] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [q, setQ] = useState('');
   const query = q.trim().toLowerCase();
@@ -123,7 +150,41 @@ export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBl
           </div>
           {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
           <p className="text-[11px] leading-snug text-slate-500">Your files stay in this browser. PNG, JPG or WebP pictures up to 20 MB; MP4 or WebM clips up to 300 MB.</p>
-          {assets.length > 0 && (
+          {media && (
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-semibold text-slate-500">Your files ({media.length})</h3>
+              <input value={mediaQ} onChange={(e) => setMediaQ(e.target.value)} placeholder="Search your files" className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Search your files" />
+              {mediaNote && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200" role="status">{mediaNote}</p>}
+              <ul className="space-y-1" aria-label="Your files">
+                {media
+                  .filter((m) => !mediaQ.trim() || m.name.toLowerCase().includes(mediaQ.trim().toLowerCase()))
+                  .map((m) => (
+                    <li key={m.id} className="flex items-center gap-2 rounded-md border border-slate-800 p-1">
+                      <MediaThumb item={m} />
+                      <span className="min-w-0 flex-1">
+                        <input defaultValue={m.name} onBlur={(e) => e.target.value !== m.name && onRenameMedia(m, e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.value !== m.name && onRenameMedia(m, e.currentTarget.value)} className="w-full truncate rounded border border-transparent bg-transparent px-1 text-xs text-slate-200 hover:border-slate-700 focus:border-slate-600" aria-label={`Name of ${m.name || 'file'}`} />
+                        <span className="block px-1 text-[10px] text-slate-500">{(m.size / 1048576).toFixed(1)} MB</span>
+                      </span>
+                      {(m.type.startsWith('image/') || (canClip && m.type.startsWith('video/'))) && (
+                        <button type="button" disabled={!!addBlocked} onClick={() => onUseMedia(m)} className="rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40">
+                          Use
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => setMediaNote((await onDeleteMedia(m)) || null)}
+                        className="rounded px-1 text-[11px] text-slate-500 hover:text-red-200"
+                        aria-label={`Delete ${m.name || 'file'}`}
+                        title="Delete from this browser (only when nothing saved uses it)"
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+          {!media && assets.length > 0 && (
             <div>
               <h3 className="pb-1 text-xs font-semibold text-slate-500">In this project</h3>
               <ul className="space-y-1">
