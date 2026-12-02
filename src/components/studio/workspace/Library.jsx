@@ -1,0 +1,162 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PRESETS, presetElements } from '../../../studio/composition/presets';
+import { newComposition } from '../../../studio/composition/document';
+import { selectionBounds } from '../../../studio/composition/geometry';
+import { createRenderContext, renderComposition } from '../../../studio/composition/render';
+
+// The left library: templates (the existing catalog), design elements and
+// your media, with search. Every element tile is drawn by the same renderer
+// as the canvas, so what you see is what you add.
+
+// A small picture of a preset, drawn by the composition renderer.
+function PresetPreview({ id, accent }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const els = presetElements(id, { w: 1080, h: 1350, accent });
+    const b = selectionBounds(els.filter((e) => e.type !== 'group')) || { x: 0, y: 0, w: 1, h: 1 };
+    const pad = 24;
+    const w = Math.max(40, b.w + pad * 2);
+    const h = Math.max(40, b.h + pad * 2);
+    const moved = els.map((e) => ({ ...e, box: { ...e.box, x: e.box.x - b.x + pad, y: e.box.y - b.y + pad } }));
+    const doc = { ...newComposition({ size: [Math.round(w), Math.round(h)] }), canvas: { w: Math.round(w), h: Math.round(h), format: 'custom', background: { type: 'solid', color: '#0b1220' } }, elements: moved };
+    const k = Math.min(c.width / w, c.height / h);
+    const off = document.createElement('canvas');
+    off.width = Math.round(w);
+    off.height = Math.round(h);
+    renderComposition(createRenderContext({ ctx: off.getContext('2d'), mode: 'export' }), doc);
+    const g = c.getContext('2d');
+    g.fillStyle = '#0b1220';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(off, (c.width - w * k) / 2, (c.height - h * k) / 2, w * k, h * k);
+  }, [id, accent]);
+  return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
+}
+
+export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset }) {
+  const [q, setQ] = useState('');
+  const query = q.trim().toLowerCase();
+  const presets = useMemo(() => PRESETS.filter((p) => !query || `${p.label} ${p.blurb} ${p.group}`.toLowerCase().includes(query)), [query]);
+  const groups = [...new Set(presets.map((p) => p.group))];
+  const tabBtn = (id, label) => (
+    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-md px-2 py-1 text-xs font-semibold ${tab === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
+      {label}
+    </button>
+  );
+  return (
+    <div>
+      <div className="sticky top-0 z-10 space-y-2 border-b border-slate-800 bg-slate-950 px-3 py-2.5">
+        <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1" role="tablist" aria-label="Library">
+          {tabBtn('templates', 'Templates')}
+          {tabBtn('elements', 'Elements')}
+          {tabBtn('media', 'Media')}
+        </div>
+        {tab !== 'media' && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === 'templates' ? 'Search templates' : 'Search elements'} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label={tab === 'templates' ? 'Search templates' : 'Search elements'} />}
+      </div>
+      {tab === 'templates' && templatesView(query)}
+      {tab === 'elements' && (
+        <div className="space-y-3 px-3 py-3">
+          {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
+          {groups.map((g) => (
+            <div key={g}>
+              <h3 className="pb-1 text-xs font-semibold text-slate-500">{g}</h3>
+              <div className="space-y-1">
+                {presets
+                  .filter((p) => p.group === g)
+                  .map((p) => (
+                    <button key={p.id} type="button" disabled={!!addBlocked} onClick={() => onAddPreset(p.id)} className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1 text-left hover:border-slate-700 hover:bg-slate-900 disabled:opacity-40" title={`Add: ${p.label}`}>
+                      <PresetPreview id={p.id} accent={accent} />
+                      <span className="min-w-0">
+                        <span className="block text-sm text-slate-200">{p.label}</span>
+                        <span className="block text-[11px] leading-snug text-slate-500">{p.blurb}</span>
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          ))}
+          {!presets.length && <p className="text-sm text-slate-500">Nothing matches "{q}".</p>}
+        </div>
+      )}
+      {tab === 'media' && (
+        <div className="space-y-3 px-3 py-3">
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" disabled={!!addBlocked} onClick={onAddImage} className="rounded-md border border-slate-700/80 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40">
+              Add an image
+            </button>
+            {canClip && (
+              <button type="button" disabled={!!addBlocked} onClick={onAddClip} className="rounded-md border border-slate-700/80 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40">
+                Add a video clip
+              </button>
+            )}
+          </div>
+          {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
+          <p className="text-[11px] leading-snug text-slate-500">Your files stay in this browser. PNG, JPG or WebP pictures up to 20 MB; MP4 or WebM clips up to 300 MB.</p>
+          {assets.length > 0 && (
+            <div>
+              <h3 className="pb-1 text-xs font-semibold text-slate-500">In this project</h3>
+              <ul className="space-y-1">
+                {assets.map((a) => (
+                  <li key={a.id} className="flex items-center gap-2 text-sm text-slate-300">
+                    <span className="w-12 shrink-0 text-[11px] text-slate-500">{a.kind === 'video' ? 'Clip' : 'Image'}</span>
+                    <span className="min-w-0 flex-1 truncate">{a.name || 'Untitled'}</span>
+                    <button type="button" disabled={!!addBlocked} onClick={() => onReuseAsset(a)} className="rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40">
+                      Use again
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A menu at the pointer: items [{ label, run, disabled, danger, hint }] or 'sep'.
+export function ContextMenu({ at, items, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const close = (e) => {
+      if (!ref.current?.contains(e.target)) onClose();
+    };
+    const key = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('blur', onClose);
+    ref.current?.querySelector('button:not(:disabled)')?.focus();
+    return () => {
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [onClose]);
+  const x = Math.min(at.x, window.innerWidth - 230);
+  const y = Math.min(at.y, window.innerHeight - 24 * items.length - 20);
+  return (
+    <div ref={ref} role="menu" aria-label="Element menu" className="fixed z-50 w-56 rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-2xl" style={{ left: x, top: Math.max(8, y) }}>
+      {items.map((it, i) =>
+        it === 'sep' ? (
+          <div key={i} className="my-1 h-px bg-slate-800" />
+        ) : (
+          <button
+            key={it.label}
+            type="button"
+            role="menuitem"
+            disabled={it.disabled}
+            onClick={() => {
+              onClose();
+              it.run();
+            }}
+            className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-slate-800 focus:bg-slate-800 focus:outline-none disabled:opacity-40 ${it.danger ? 'text-red-200' : 'text-slate-200'}`}
+          >
+            {it.label}
+            {it.hint && <span className="text-[11px] text-slate-500">{it.hint}</span>}
+          </button>
+        )
+      )}
+    </div>
+  );
+}

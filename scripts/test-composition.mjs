@@ -9,6 +9,7 @@ import { compositionFromSnapshot, toSnapshotV3, elementFromLayer } from '../src/
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { migrateSnapshot } from '../src/studio/projects.js';
 import { createCompositionEditor } from '../src/studio/composition/editor.js';
+import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
 
 let passed = 0;
 const failures = [];
@@ -514,6 +515,30 @@ test('editor: the overlay shows rotated handles and nothing for locked or groups
   near(o.handles.at.n[0], 100);
   near(o.handles.at.n[1], 50);
   near(o.handles.rotate[0], 134);
+});
+
+// ---------- presets
+test('every preset gives valid, editable elements inside the canvas, in every shape', () => {
+  for (const f of ['9x16', '16x9', '1x1', '4x5']) {
+    const [w, h] = SIZES[f];
+    for (const p of PRESETS) {
+      const els = presetElements(p.id, { w, h, accent: '#ff8800' });
+      let d = applyCommand(newComposition({ format: f }), { type: 'add', elements: els });
+      assert.deepEqual(checkComposition(d), [], `${p.id} ${f}`);
+      for (const e of els.filter((x) => x.type !== 'group')) {
+        const b = elementBounds(e);
+        assert.ok(b.x >= -1 && b.y >= -1 && b.x + b.w <= w + 1 && b.y + b.h <= h + 1, `${p.id} ${f} ${e.type} outside: ${JSON.stringify(b)}`);
+      }
+      const g = els.find((e) => e.type === 'group');
+      if (els.length > 1) assert.ok(g && els.filter((e) => e.parent === g.id).length === els.length - 1, `${p.id}: one group holding the rest`);
+    }
+  }
+});
+test('presets use your accent color and make new ids each time', () => {
+  const a = presetElements('lowerThird', { accent: '#ff8800' });
+  assert.ok(a.some((e) => e.style?.fill === '#ff8800'));
+  const b = presetElements('lowerThird', {});
+  assert.ok(a.every((e) => !b.some((x) => x.id === e.id)));
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

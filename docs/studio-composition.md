@@ -93,8 +93,17 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 - Panel (`components/studio/composition`): the Add bar (it says why when adding isn't possible yet), the layer list (select, Shift to add, show or hide, lock, up and down) and the inspector (position and size in this shape, rotation, align to canvas; text, font, size, weight, alignment, case, fit, line height, spacing, color, background, padding, outline; fill or gradient, outline, corners; line color, width, arrowheads, dash; picture fit, focus, corners, border; clip start; opacity, shadow; when it shows in a video; arrange: order, duplicate, group, lock, hide, delete).
 - Media: pictures and clips are referenced by asset id (`asset`); the media cleanup (`audio.js sweepMedia`) keeps every asset a saved composition uses.
 
+## Workspace (Milestone B)
+
+- **Viewport** (`components/studio/workspace/Viewport.jsx`): Fit (as before) or a zoom from 10% to 400% (buttons, Ctrl+wheel around the pointer, 100% = actual size); zoomed, the canvas scrolls inside the viewport and Space+drag (or the middle button) moves around. One element tree in both modes, so the canvas is never remounted. Rulers (canvas pixels) and a grid (54 px) are HTML over the canvas, never in a file. View zoom only changes the size on screen: the map's framing and the file are untouched (tested). Pointer positions go through the canvas's on-screen box, so editing is exact at any zoom (tested at 150%).
+- **Panels**: the library and properties widths are dragged on their edges (200 to 420 px, 300 to 560 px) and remembered; the library collapses to a strip ("Expand canvas" or «).
+- **Library** (`workspace/Library.jsx`): Templates (the catalog, searchable), Elements (design pieces from `composition/presets.js`, each tile drawn by the composition renderer: headline, subtitle, body text, box, panel, circle, arrow, divider, lower third, breaking banner, location label, callout, number badge, forecast card, branded header), Media (add an image or clip; files used in this project, to use again). Words and numbers in presets are typed by you; data-bound pieces come in Milestone C.
+- **Element menu**: right-click an element (or a selection) for duplicate, copy, paste, group, ungroup, order, center on the canvas, lock, delete.
+- **Phones**: the canvas stays in view; a bottom bar opens the library or the properties (and the export buttons) as drawers.
+
 ## Tests
 
-- `node scripts/test-composition.mjs`: document, commands, geometry, migration, undo.
+- `node scripts/test-composition.mjs`: document, commands, geometry, migration, undo, the editor engine, presets.
 - `node scripts/e2e/composition-a.mjs <scratch>`: two and four map panels, geography by pixel, clipping, isolation from the shared layout, determinism, resizing, memory, protected pass, text overflow, rotation, preview and export parity.
+- `node scripts/e2e/composition-b.mjs <scratch>`: old layers identical as elements in all shapes; editing with the mouse; the workspace (zoom, menu, library, phone drawers); saving and reopening; old projects.
 - `node scripts/e2e/render-parity.mjs <scratch> compare <refDir>`: existing templates unchanged.

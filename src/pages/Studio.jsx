@@ -32,6 +32,9 @@ import { createRenderContext, renderComposition, createMapPanels } from '../stud
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
 import { Inspector, LayerList } from '../components/studio/composition/Inspector';
+import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
+import { Library, ContextMenu } from '../components/studio/workspace/Library';
+import { presetElements } from '../studio/composition/presets';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -193,6 +196,31 @@ export default function Studio() {
   const readyVideo = useRef(null); // the piece whose map imagery has loaded
   const [showSafe, setShowSafe] = useState(false);
   const [libOpen, setLibOpen] = useState(false); // the template list on phones
+  // The workspace: view zoom ('fit' or a scale), rulers, grid, panel widths
+  // and what's collapsed (remembered), the library's tab, the phone drawer
+  // that's open, and the element menu.
+  const [viewZoom, setViewZoom] = useState('fit');
+  const [viewShown, setViewShown] = useState(1);
+  const [rulers, setRulersState] = useState(() => remembered('ws.studio.rulers', false));
+  const [gridOn, setGridState] = useState(() => remembered('ws.studio.grid', false));
+  const setRulers = (v) => {
+    setRulersState(v);
+    remember('ws.studio.rulers', v);
+  };
+  const setGrid = (v) => {
+    setGridState(v);
+    remember('ws.studio.grid', v);
+  };
+  const [panels, setPanelsState] = useState(() => ({ left: 248, right: 368, leftOpen: true, ...remembered('ws.studio.panels', {}) }));
+  const setPanels = (patch) =>
+    setPanelsState((p) => {
+      const next = { ...p, ...patch };
+      remember('ws.studio.panels', next);
+      return next;
+    });
+  const [libTab, setLibTab] = useState('templates');
+  const [sheet, setSheet] = useState(null); // phones: 'library' | 'properties' | null
+  const [menu, setMenu] = useState(null); // { x, y }
   const [hazard, setHazard] = useState('tornado');
   const [kind, setKind] = useState('year');
   const [year, setYear] = useState(now.getFullYear());
@@ -3039,6 +3067,67 @@ export default function Studio() {
         return next;
       });
   }, [sceneItems, userEls, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A library design piece, sized for this canvas, in your accent color.
+  const addPreset = (id) => {
+    addElements(presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid }));
+    setSheet(null);
+  };
+  // A picture or clip already in this project, added again.
+  const reuseAsset = (a) => {
+    const prev = userEls.find((e) => e.asset === a.id);
+    if (!prev) return;
+    const b = boxIn(compRef.current, prev, shapeNow.current);
+    addElements([{ ...newElement(prev.type, { name: prev.name, asset: a.id, clipDur: prev.clipDur, trimIn: 0, box: { ...b, x: b.x + 30, y: b.y + 30 }, style: prev.style }), time: prev.time || null }]);
+  };
+  const projectAssets = [...new Map(userEls.filter((e) => (e.type === 'image' || e.type === 'clip') && e.asset).map((e) => [e.asset, { id: e.asset, kind: e.type === 'clip' ? 'video' : 'image', name: e.name }])).values()];
+  // The element menu (right-click or long-press on the canvas).
+  const menuItems = () => {
+    const A = compEditor.actions;
+    const n = selIds.length;
+    const one = n === 1 ? compRef.current.elements.find((e) => e.id === selIds[0]) : null;
+    return [
+      { label: 'Duplicate', hint: 'Ctrl+D', run: A.duplicate, disabled: !n },
+      { label: 'Copy', hint: 'Ctrl+C', run: A.copy, disabled: !n },
+      { label: 'Paste', hint: 'Ctrl+V', run: A.paste, disabled: !clipboard.current },
+      'sep',
+      { label: 'Group', hint: 'Ctrl+G', run: A.group, disabled: n < 2 },
+      { label: 'Ungroup', hint: 'Ctrl+Shift+G', run: A.ungroup, disabled: one?.type !== 'group' },
+      'sep',
+      { label: 'Bring to front', hint: 'Ctrl+Shift+]', run: () => A.order('front'), disabled: !n },
+      { label: 'Bring forward', hint: 'Ctrl+]', run: () => A.order('forward'), disabled: !n },
+      { label: 'Send backward', hint: 'Ctrl+[', run: () => A.order('backward'), disabled: !n },
+      { label: 'Send to back', hint: 'Ctrl+Shift+[', run: () => A.order('back'), disabled: !n },
+      'sep',
+      { label: 'Center on the canvas', run: () => (A.align('hcenter', true), A.align('vmiddle', true)), disabled: !n },
+      { label: one?.locked ? 'Unlock' : 'Lock', run: () => A.lock(!one?.locked), disabled: !one },
+      { label: 'Delete', hint: 'Del', run: A.remove, disabled: !n, danger: true },
+    ];
+  };
+  const onContextMenu = (e) => {
+    const p = canvasPoint(e);
+    const hit = hitTest(compEditor.view(), p, { tol: 6 });
+    if (!hit && !selIds.length) return; // the browser's own menu on an empty spot
+    e.preventDefault();
+    if (hit && !selIds.includes(hit.id)) {
+      let top = hit;
+      while (top.parent) top = compRef.current.elements.find((x) => x.id === top.parent) || { parent: null, id: top.id };
+      compEditor.actions.select([top.id]);
+    }
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
+  // Dragging a panel's edge changes its width (remembered).
+  const dragPanel = (side) => (e) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = panels[side];
+    const move = (ev) => setPanels({ [side]: Math.max(side === 'left' ? 200 : 300, Math.min(side === 'left' ? 420 : 560, w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX))) });
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   // A new element in the middle of what you see, in your accent color.
   const addLayer = (type) => {
     const fw = canvas.current.width;
@@ -3465,39 +3554,74 @@ export default function Studio() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:h-[calc(100dvh-8rem)] lg:min-h-[640px] lg:grid-cols-[15.5rem_minmax(0,1fr)_23rem]">
-        {/* Library. */}
-        <aside className="border-b border-slate-800 lg:overflow-y-auto lg:border-b-0 lg:border-r" aria-label="Templates">
-          <button type="button" className="flex w-full items-center gap-2 px-4 py-3 text-left lg:hidden" onClick={() => setLibOpen((o) => !o)} aria-expanded={libOpen}>
-            <span className="flex-1">
-              <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Template</span>
-              <span className="block text-sm font-semibold text-white">{activeInfo.label}</span>
-            </span>
-            <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${libOpen ? 'rotate-180' : ''}`} />
-          </button>
-          <nav className={`${libOpen ? 'block' : 'hidden'} pb-3 lg:block`}>
-            {CATEGORIES[studio].map((cat) => (
-              <div key={cat.id}>
-                <h2 className="px-4 pb-1 pt-4 text-xs font-semibold text-slate-500">{cat.label}</h2>
-                {cat.ids.map((id) => {
-                  const it = id === 'thumb' ? THUMB_ITEM : TEMPLATES.find((x) => x.id === id);
-                  const on = activeId === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => pick(id)}
-                      aria-current={on ? 'true' : undefined}
-                      className={`block w-full border-l-2 px-4 py-2 text-left ${on ? 'border-sky-400 bg-sky-400/10' : 'border-transparent hover:bg-slate-900'}`}
-                    >
-                      <span className={`block text-sm font-medium ${on ? 'text-white' : 'text-slate-200'}`}>{it.label}</span>
-                      <span className="block text-xs leading-snug text-slate-500">{it.blurb}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
+      <div
+        className="grid grid-cols-1 pb-16 lg:h-[calc(100dvh-8rem)] lg:min-h-[640px] lg:grid-cols-[var(--ws-left)_minmax(0,1fr)_var(--ws-right)] lg:pb-0"
+        style={{ '--ws-left': panels.leftOpen ? `${panels.left}px` : '2.75rem', '--ws-right': `${panels.right}px` }}
+      >
+        {/* Library: templates, elements, media. On phones, a drawer. */}
+        <aside
+          className={`border-slate-800 lg:relative lg:block lg:overflow-y-auto lg:border-r ${sheet === 'library' ? 'fixed inset-x-0 bottom-14 z-40 block max-h-[70dvh] overflow-y-auto rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          aria-label="Templates"
+        >
+          {panels.leftOpen ? (
+            <>
+              <Library
+                tab={libTab}
+                setTab={setLibTab}
+                accent={style.accent || T.accentSolid}
+                addBlocked={addBlocked}
+                onAddPreset={addPreset}
+                onAddImage={() => layerFile.current?.click()}
+                onAddClip={() => addClip('layer')}
+                canClip={isVideo}
+                assets={projectAssets}
+                onReuseAsset={reuseAsset}
+                templatesView={(query) => (
+                  <nav className="pb-3">
+                    {CATEGORIES[studio].map((cat) => {
+                      const ids = cat.ids.filter((id) => {
+                        const it = id === 'thumb' ? THUMB_ITEM : TEMPLATES.find((x) => x.id === id);
+                        return !query || `${it.label} ${it.blurb} ${cat.label}`.toLowerCase().includes(query);
+                      });
+                      if (!ids.length) return null;
+                      return (
+                        <div key={cat.id}>
+                          <h2 className="px-4 pb-1 pt-4 text-xs font-semibold text-slate-500">{cat.label}</h2>
+                          {ids.map((id) => {
+                            const it = id === 'thumb' ? THUMB_ITEM : TEMPLATES.find((x) => x.id === id);
+                            const on = activeId === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                onClick={() => {
+                                  pick(id);
+                                  setSheet(null);
+                                }}
+                                aria-current={on ? 'true' : undefined}
+                                className={`block w-full border-l-2 px-4 py-2 text-left ${on ? 'border-sky-400 bg-sky-400/10' : 'border-transparent hover:bg-slate-900'}`}
+                              >
+                                <span className={`block text-sm font-medium ${on ? 'text-white' : 'text-slate-200'}`}>{it.label}</span>
+                                <span className="block text-xs leading-snug text-slate-500">{it.blurb}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </nav>
+                )}
+              />
+              <button type="button" className="absolute right-2 top-3 hidden rounded p-1 text-slate-500 hover:text-white lg:block" onClick={() => setPanels({ leftOpen: false })} aria-label="Hide the library" title="Hide the library">
+                «
+              </button>
+              <div className="absolute inset-y-0 -right-1 z-10 hidden w-2 cursor-col-resize lg:block" onPointerDown={dragPanel('left')} role="separator" aria-orientation="vertical" aria-label="Library width" />
+            </>
+          ) : (
+            <button type="button" className="hidden h-full w-full flex-col items-center gap-2 pt-3 text-slate-400 hover:text-white lg:flex" onClick={() => setPanels({ leftOpen: true })} aria-label="Show the library" title="Show the library">
+              »<span className="text-xs [writing-mode:vertical-rl]">Library</span>
+            </button>
+          )}
         </aside>
 
         {/* Preview and timeline. */}
@@ -3508,7 +3632,12 @@ export default function Studio() {
               <ForecastToolbar fx={fx} onZoom={zoomStep} />
             </div>
           )}
-          <div style={{ width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 360 + 32 * audioRows.length : isForecast ? 330 : 210}px) * ${aspect}))` }}>
+          {!thumbMode && (
+            <div className="flex w-full max-w-3xl justify-center">
+              <ViewportBar zoom={viewZoom} setZoom={setViewZoom} shown={viewShown} rulers={rulers} setRulers={setRulers} grid={gridOn} setGrid={setGrid} expanded={!panels.leftOpen} setExpanded={(v) => setPanels({ leftOpen: !v })} />
+            </div>
+          )}
+          <div style={viewZoom === 'fit' || thumbMode ? { width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 400 + 32 * audioRows.length : isForecast ? 370 : 250}px) * ${aspect}))` } : { width: '100%' }}>
             {thumbMode && (
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
                 {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
@@ -3533,6 +3662,7 @@ export default function Studio() {
                 ))}
               </div>
             )}
+            <Viewport zoom={thumbMode ? 'fit' : viewZoom} setZoom={setViewZoom} size={isPost ? gSize : vSize} rulers={rulers && !thumbMode} grid={gridOn && !thumbMode} onScale={setViewShown}>
             <div className={`relative overflow-hidden border border-slate-700 bg-black shadow-2xl ${isPost ? 'rounded-xl' : 'rounded-[22px]'} ${thumbMode ? 'hidden' : ''}`}>
               <canvas
                 ref={canvas}
@@ -3545,6 +3675,7 @@ export default function Studio() {
                 onPointerUp={onPointerUp}
                 onPointerCancel={(e) => (compEditor.state.gesture ? compEditor.cancel() : onPointerUp(e))}
                 onPointerLeave={() => video?.forecast && fx.editor.leave()}
+                onContextMenu={onContextMenu}
               />
               {showSafe && !isPost && vFormat === '9x16' && (
                 // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
@@ -3556,6 +3687,7 @@ export default function Studio() {
               {data.status === 'loading' && <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-sm text-slate-300">Loading...</div>}
               {(data.status === 'error' || video?.error) && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>}
             </div>
+            </Viewport>
           </div>
 
           {video?.still && video.cam && !video.forecast && <div className="w-full max-w-3xl">{framingBar}</div>}
@@ -3602,7 +3734,11 @@ export default function Studio() {
         </section>
 
         {/* Properties. */}
-        <aside className="flex min-h-0 flex-col border-t border-slate-800 lg:border-l lg:border-t-0" aria-label="Properties">
+        <aside
+          className={`min-h-0 flex-col border-slate-800 lg:relative lg:flex lg:border-l ${sheet === 'properties' ? 'fixed inset-x-0 bottom-14 z-40 flex h-[72dvh] rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          aria-label="Properties"
+        >
+          <div className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize lg:block" onPointerDown={dragPanel('right')} role="separator" aria-orientation="vertical" aria-label="Properties width" />
           <div className="min-h-0 flex-1 lg:overflow-y-auto">
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
@@ -3783,7 +3919,7 @@ export default function Studio() {
               <p className="text-[11px] leading-snug text-slate-500">Picking a kit applies its logo, name, colors, font and defaults. Kits are saved in this browser. Branding never changes the data or the source credit.</p>
             </Section>
           </div>
-          <div className="border-t border-slate-800 bg-slate-950 px-4 py-3">{exportBlock}</div>
+          <div className="border-t border-slate-800 bg-slate-950 px-4 py-3" data-export>{exportBlock}</div>
         </aside>
       </div>
       {kitEditor && (
@@ -3799,6 +3935,29 @@ export default function Studio() {
         </Suspense>
       )}
       {clipInput}
+      {menu && <ContextMenu at={menu} items={menuItems()} onClose={() => setMenu(null)} />}
+      {/* Phones: the canvas stays in view; the library and properties open as drawers from this bar. */}
+      {sheet && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSheet(null)} aria-hidden="true" />}
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid h-14 grid-cols-3 border-t border-slate-800 bg-slate-950/95 backdrop-blur lg:hidden" aria-label="Workspace">
+        {[
+          ['library', 'Library'],
+          ['properties', selIds.length ? 'Edit element' : 'Properties'],
+        ].map(([id, l]) => (
+          <button key={id} type="button" aria-pressed={sheet === id} onClick={() => setSheet(sheet === id ? null : id)} className={`text-sm font-semibold ${sheet === id ? 'text-sky-300' : 'text-slate-300'}`}>
+            {l}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setSheet('properties');
+            requestAnimationFrame(() => document.querySelector('[data-export]')?.scrollIntoView({ block: 'end' }));
+          }}
+          className="text-sm font-semibold text-slate-300"
+        >
+          Export
+        </button>
+      </nav>
       {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}
     </div>
   );

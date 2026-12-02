@@ -141,6 +141,60 @@ try {
   await b.sleep(400);
   ok('and Ctrl+Z brings it back', (await els()).some((e) => e.id === box.id));
 
+  // ---------- The workspace: view zoom, the element menu, the library.
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === '100%').click()`);
+  await b.sleep(300);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.getAttribute('aria-label') === 'Zoom in the view').click()`);
+  await b.sleep(600);
+  const zoomInfo = await b.eval(`(() => { const c = document.querySelector('[aria-label=Preview] canvas'); const r = c.getBoundingClientRect(); const d = c.getContext('2d').getImageData(540, 120, 1, 1).data; return { shown: r.width / c.width, drawn: d[3] > 0 && (d[0] + d[1] + d[2]) > 0 }; })()`);
+  ok('zooming the view to 150% shows the canvas bigger and still drawn', Math.abs(zoomInfo.shown - 1.5) < 0.02 && zoomInfo.drawn, JSON.stringify(zoomInfo));
+  const mapBefore = await b.eval(`JSON.stringify(window.__studio.video?.cam || null)`);
+  // A drag while zoomed lands exactly (pointer maps through the zoom).
+  await b.eval(`__studio.compEditor.actions.select(['${box.id}'])`);
+  await b.eval(`__studio.compEditor.actions.update('${box.id}', { rotation: 0 })`);
+  await b.eval(`__studio.compEditor.actions.setBox('${box.id}', { x: 300, y: 300, w: 200, h: 100 })`);
+  await b.sleep(300);
+  // Scroll so the spot is in the middle of the viewport, then measure both points without scrolling again.
+  await b.eval(`(() => { const v = document.querySelector('[aria-label="Canvas viewport"]'); v.scrollIntoView({ block: 'center' }); const c = v.querySelector('canvas'); const r = c.getBoundingClientRect(), vr = v.getBoundingClientRect(); const k = r.width / c.width; v.scrollLeft += r.left + 430 * k - (vr.left + vr.width / 2); v.scrollTop += r.top + 365 * k - (vr.top + vr.height / 2); })()`);
+  await b.sleep(300);
+  const at = (x, y) => b.eval(`(() => { const c = document.querySelector('[aria-label="Canvas viewport"] canvas'); const r = c.getBoundingClientRect(); return [r.left + ${x} / c.width * r.width, r.top + ${y} / c.height * r.height]; })()`);
+  const z0 = await at(400, 350);
+  const z1 = await at(460, 380);
+  const under = await b.eval(`(() => { const e = document.elementFromPoint(${z0[0]}, ${z0[1]}); return e ? e.tagName + ' ' + (e.getAttribute('aria-label') || e.className).toString().slice(0, 60) : 'nothing'; })()`);
+  await b.mouse('mouseMoved', z0[0], z0[1], { buttons: 0 });
+  await b.mouse('mousePressed', z0[0], z0[1], { modifiers: 1 });
+  for (let i = 1; i <= 6; i++) await b.mouse('mouseMoved', z0[0] + ((z1[0] - z0[0]) * i) / 6, z0[1] + ((z1[1] - z0[1]) * i) / 6, { buttons: 1, modifiers: 1 });
+  await b.mouse('mouseReleased', z1[0], z1[1], { modifiers: 1 });
+  await b.sleep(500);
+  const zb = (await els()).find((e) => e.id === box.id).box;
+  ok('dragging while zoomed in moves it by canvas pixels, exactly', Math.abs(zb.x - 360) < 1 && Math.abs(zb.y - 330) < 1, `${zb.x}, ${zb.y}; under the pointer: ${under}; from ${z0}`);
+  ok("zooming the view never changes the map's own framing", (await b.eval(`JSON.stringify(window.__studio.video?.cam || null)`)) === mapBefore);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Fit').click()`);
+  await b.sleep(500);
+  // Right-click menu on the element.
+  const mid = await b.eval(`cp(${360 + 100}, ${330 + 50})`);
+  await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: mid[0], y: mid[1], button: 'right', buttons: 2, clickCount: 1 });
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mid[0], y: mid[1], button: 'right', buttons: 0, clickCount: 1 });
+  await b.sleep(400);
+  const menuOpen = await b.eval(`!!document.querySelector('[role=menu][aria-label="Element menu"]')`);
+  ok('right-clicking an element opens its menu', menuOpen);
+  const nBefore = (await els()).length;
+  if (menuOpen) await b.eval(`[...document.querySelectorAll('[role=menuitem]')].find(x => x.textContent.startsWith('Duplicate')).click()`);
+  await b.sleep(400);
+  ok('the menu acts (Duplicate adds a copy, and closes)', (await els()).length === nBefore + 1 && !(await b.eval(`!!document.querySelector('[role=menu]')`)));
+  // The library: a lower third from Elements.
+  await b.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+  await b.sleep(500);
+  const n2 = (await els()).length;
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Lower third').click()`);
+  await b.sleep(500);
+  const lt = await els();
+  const ltg = lt.find((e) => e.type === 'group' && e.name === 'Lower third');
+  ok('Library > Elements > Lower third adds an editable group of four, selected', !!ltg && lt.length === n2 + 5 && (await sel())[0] === ltg.id);
+  ok('library tiles are drawn previews', await b.eval(`[...document.querySelectorAll('button[title^="Add: "] canvas')].length >= 10`));
+  await b.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Templates').click()`);
+  await b.sleep(300);
+
   // ---------- Saved and reopened exactly.
   await clickText('button', 'Save project');
   await b.waitFor(`document.body.innerText.includes('Saved')`);
@@ -174,5 +228,24 @@ try {
   const errs = b.errors.filter((e) => !String(e).includes('OneSignal'));
   ok('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
   b.close();
+}
+// ---------- A phone: the canvas stays in view; library and properties open as drawers.
+const m = await launch({ profile: `${OUT}/profile-comp-bm`, port: 9400, mobile: true });
+try {
+  await m.goto(`${BASE}/studio`);
+  await m.waitFor(`!!window.__studio?.compEditor`);
+  const hiddenAtFirst = await m.eval(`getComputedStyle(document.querySelector('aside[aria-label=Properties]')).display === 'none'`);
+  await m.eval(`[...document.querySelectorAll('nav[aria-label=Workspace] button')].find(x => x.textContent === 'Properties').click()`);
+  await m.sleep(400);
+  const sheet = await m.eval(`(() => { const r = document.querySelector('aside[aria-label=Properties]').getBoundingClientRect(); return { h: r.height, bottom: r.bottom, vh: innerHeight }; })()`);
+  ok('phone: properties start closed and open as a drawer over the bottom of the screen', hiddenAtFirst && sheet.h > sheet.vh * 0.5 && sheet.bottom <= sheet.vh, JSON.stringify(sheet));
+  await m.eval(`[...document.querySelectorAll('nav[aria-label=Workspace] button')].find(x => x.textContent === 'Library').click()`);
+  await m.sleep(400);
+  ok('phone: the library drawer replaces it', await m.eval(`getComputedStyle(document.querySelector('aside[aria-label=Templates]')).display !== 'none' && getComputedStyle(document.querySelector('aside[aria-label=Properties]')).display === 'none'`));
+  ok('phone: no sideways scrolling', await m.eval(`document.documentElement.scrollWidth <= innerWidth + 1`));
+} catch (err) {
+  results.push(`FAIL phone crashed: ${err.stack || err.message}`);
+} finally {
+  m.close();
 }
 console.log(results.join('\n'));

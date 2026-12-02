@@ -7,7 +7,7 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 | Milestone | State |
 |---|---|
 | A. Foundations | Done December 2, 2026 (local commit, not pushed) |
-| B. Workspace and object editing | In progress. Done: editor engine; Studio on the composition (snapshot v3), inspector, layer list, keys. Next: the workspace shell (canvas viewport, panels, phone drawers) |
+| B. Workspace and object editing | Done December 2, 2026 (local commits) |
 | C. Maps and data | Not started |
 | D. Templates and reuse | Not started |
 | E. Video compositions | Not started |
@@ -40,9 +40,11 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 - Studio: your layers are now elements of a composition document (`cdoc`); snapshot v3; old projects migrate on open (autosave then stores v3); drawn through `renderComposition` in the preview, PNG and video; the composition editor gets the pointer and keys; the "Your elements" panel has the Add bar (says why adding is unavailable), layer list and inspector (`src/components/studio/composition`). Sizes in styles follow each shape's width, and older layers' text keeps its old behavior (`legacyText`), so old projects look identical.
 - Media cleanup keeps assets used by saved compositions.
 
+- Workspace: canvas viewport (fit, zoom, 100%, Ctrl+wheel, Space-drag, rulers, grid), resizable and collapsible panels, the library (templates, element presets with drawn previews, media), the element menu, phone drawers. `composition-b.mjs` 31/31; full regression 243 passed, 0 failed; parity 48/48.
+
 ## Next step
 
-Milestone B, workspace shell: canvas viewport (fit, zoom percentage, actual size, pan with Space-drag, rulers, grid, safe zones), resizable and collapsible side panels, the left library categories, a context menu, and phone drawers. Then Milestone C.
+Milestone C, in this order: (1) integrity fixes: a saved warning that's no longer available shows as unavailable with a user choice (no silent first-in-list); a pre-export choice for failed reference layers (retry, cancel, leave out); long forecast titles keep every line; (2) map panels as elements in Studio (Maps in the library; region, basemap, labels, roads, product layers from `forecast/references.js`, opacity; a camera mode to move the geography; linked cameras), with a shared, budgeted data loader and a protected credit bound to each panel; (3) checks on the final frame for protected information (inside the canvas, readable size, opacity, contrast); (4) wording checks on all your text; (5) data bindings (values, tables), live and pinned data.
 
 ## Outstanding issues
 
