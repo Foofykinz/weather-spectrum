@@ -1,0 +1,63 @@
+# Studio statistics: data, methods and limits
+
+How Studio's historical statistics are computed, from which records, and what they can't tell you. Code: `src/studio/stats/`; data: `public/data/stats/` (built by `scripts/build-stats.mjs`); tests: `scripts/test-stats.mjs`.
+
+## Sources
+
+| Records | Source | Years | Status |
+|---|---|---|---|
+| Tornadoes | NOAA/NWS Storm Prediction Center Severe Weather Database, `1950-2025_all_tornadoes.csv` | 1950-2025 | final (SPC files dated April 24, 2026) |
+| Hail reports | SPC, `1955-2025_hail.csv` | 1955-2025 | final |
+| Damaging wind reports | SPC, `1955-2025_wind.csv` | 1955-2025 | final |
+| State and county outlines | US Census Bureau cartographic boundaries, 1:10,000,000 (us-atlas 3.0.1) | | |
+
+Dataset version: `spc-2025-2026-04-24` (in `index.json`; every statistic carries it). SPC publishes a year's final records in the spring after; until then a year is preliminary (see "Current year").
+
+Field definitions follow SPC's `SPC_severe_database_description.pdf`.
+
+## What's stored
+
+- `ev/<hazard>/<year>.json`: every record of a year, compact rows (fields in `agg.js`). Tornadoes keep their per-state segments with each state's rating, length, width, deaths, injuries and counties.
+- `cube-<hazard>.json`: aggregates per year, state and month, plus the nation, built by the same code (`agg.js`) the browser uses on the records. Most statistics come from it; the records are read only when a statistic needs them (counties, parts of months, size or speed limits between classes, a region of several states for tornadoes, leaving out estimated ratings).
+- Sizes: records 39 MB in all (13 MB hail, 20 MB wind, 6 MB tornadoes; a year is 0.1 to 0.7 MB), summaries 1.0 to 1.5 MB each, outlines 0.5 MB. A browser loads only what a statistic asks for.
+
+## Counting
+
+**Tornadoes.** One tornado is one whole-track record (SPC `sg = 1`). Its per-state segments (`sg = 2`) say which states it touched; continuation records (`sg = -9`) add counties past the fourth. A one-state tornado's segment is its whole record.
+
+- National and multi-state-region totals count each tornado once.
+- **State totals count a tornado in every state it touched** (SPC's own rule for state totals), so state totals add up to more than the national total. A state's rating, length, width, deaths and injuries for a tornado are those of its segment in that state.
+- **County totals** count a tornado in every county its segment lists. Only counts and the highest rating are offered by county: lengths, deaths and injuries are recorded per state, not per county.
+- Matching segments to their tornado: by year and number (the part before `-NN` in numbers from 2016 on), preferring the multi-state record and the same date when two tornadoes share a number (numbers since 2016 are start times, so two tornadoes starting the same minute share one). Checked against SPC's state rule (`sn = 1` records) for every state and year 1950-2025: 74,141 of 74,146 state counts agree; the 5 others are tornadoes that left a state and came back (SPC counts that state twice; Studio counts the tornado once there). Four records list a different number of states than they say; one segment and two continuation records have no matching tornado (left out).
+
+**Hail and wind.** One record is one report. Exact duplicates (same date, time, state, place and size or speed, and for wind the measurement type) are removed: 820 hail and 1,309 wind reports. Reports are not storms: one storm can make many reports.
+
+## Ratings
+
+- F-scale before February 1, 2007; EF-scale from then on (by the tornado's date).
+- Distributions keep F and EF classes apart (F3 and EF3 are separate bars), and a scale with no tornadoes in the period isn't shown (no false zero).
+- "Strongest" across a period that spans the change is said as F or EF for the tornado that holds it; when F and EF tie it's (E)F. The inspector can limit it to one scale. The note "the two scales are not equivalent" goes with it.
+- Unknown ratings (SPC `-9`, shown EFU or FU) are their own class: a state whose tornadoes are all unrated shows "Unrated only", never zero and never a guess.
+- 1,863 tornadoes of 1953-1982 first entered as unknown were given estimated ratings by SPC from damage and path length (`fc = 1`). They're counted by default, flagged in the notes, and can be left out.
+
+## Sizes and speeds
+
+- Hail sizes in inches as recorded (cm on request). Hail of 3/4 inch was severe until 2010 and 1 inch since; Studio counts every recorded size and offers size limits (the note says so for earlier years).
+- Wind speeds are recorded in knots and shown in mph by default (kt and km/h on request; 1 kt = 1.15078 mph). Many reports give no speed (damage only): they count as reports but never as a speed. "Highest gust" uses measured gusts (`MG`, `MS`) by default; "any" includes estimated ones. Measurement type is recorded from 2006 on.
+
+## Statuses
+
+Every value has one: a value; **zero** (no records: a real zero, drawn as "None" or 0); **unknown** (records, but none with a known rating, size or speed); **no data** (outside the records' years or map). Missing information is never drawn as zero.
+
+## Comparisons
+
+- **Previous period**: the same dates the period's length earlier.
+- **Average**: the same dates in each year of a chosen range, divided by the number of years (for "strongest or largest", the record over those years instead).
+- A change from zero has no percent ("can't be given"), never infinity or 0%.
+
+## Limits
+
+- Records are what was reported and surveyed, not every event that happened. Reporting has grown with population, spotter networks and radar (most of the rise in weak-tornado and hail-report counts since the 1950s is reporting, not climate); maps of report counts show where people report as much as where storms happen.
+- Tornado tracks in the record are a start and an end point: drawn as straight lines and labeled so, not as surveyed paths.
+- County codes are those of the record; 151 tornado, 356 hail and 465 wind county codes aren't on the current county map (counties renamed or merged); they count in their state and are listed, not drawn.
+- Times are Central Standard Time as SPC records them (37 tornado records have another or unknown time zone).
