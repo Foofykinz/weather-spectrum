@@ -59,3 +59,10 @@ Remaining in Milestone C: wording checks on all your text; data-bound values and
 - High-resolution export: a map panel's cached canvases are sized in composition pixels, so drawing at 2x would scale them up. Size them in output pixels (Milestone F, export scale).
 - Linked cameras are in the document (`map.link`, `maps`) but not yet used (Milestone C).
 - "Can't add arrows or images" report (December 2): not reproducible; discoverability to fix in Milestone B.
+
+## Milestone F: final checks (December 2, 2026)
+
+- Full regression (forecast-m1 to m6, seo, studio-audit, composition-a to f): 457 passed, 0 failed. Unit tests: test-composition 76/76, test-studio 11/11, test-forecast 37/37. Render parity against the baseline: 48/48 identical (largest difference 0.000% of pixels).
+- Production build with prerender (`npm run build`): succeeded, 37 URLs in the sitemap. Studio's code: 585 KB (196 KB compressed), from 402 KB (136 KB) at the audit: the composition editor, motion, scenes, storage and backups.
+- Benchmarks (`scripts/e2e/audit-bench.mjs all`, same computer as the audit; audit "after" values in brackets): undo held 2.32 MB after 40 heavy edits (2.3); heap growth 3.5 MB (3.4); undo to painted frame 94 ms median, 153 worst (113, 174); dragging a point 63 ms (67); a Studio update with the heavy forecast 4.7 ms median, 7.5 p95 (4.1, 4.4): slightly slower, well under a frame; video playback 59 frames a second, 4.2 ms per update (59, 3.2); decoded sound 66 MB (66); clip players kept 0 (0).
+- Visual QA set: `node scripts/e2e/visual-qa.mjs <test images dir> <parity dir> --out <dir>` lays every image the tests keep on labeled contact sheets (templates beside their parts in every shape, map panels, forecasts, warnings on radar, a transparent PNG on a checkerboard, video frames). Reviewed by eye: the parts match their templates; the one visible difference is the known one (a converted callout keeps the same spot on the map in every shape, where the template picks a free corner per shape).
