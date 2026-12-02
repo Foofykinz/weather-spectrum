@@ -4433,14 +4433,6 @@ export default function Studio() {
           </ul>
         ) : null;
       })()}
-      {((isForecast && fx.doc) || video?.parts?.kind === 'post' || video?.parts?.kind === 'briefing') && templateShown() && (
-        <div className="rounded-md border border-slate-800 p-2">
-          <button type="button" className={chip(false)} onClick={customizeLayout} title="Break the forecast graphic into parts you can move and restyle">
-            Customize layout
-          </button>
-          <p className="mt-1 text-[11px] leading-snug text-slate-500">{isForecast ? 'Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.' : 'Turns the title, map, legend, facts, credit and branding into elements you can arrange freely. They keep following the data.'}</p>
-        </div>
-      )}
       {userEls.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={chip(false)} onClick={() => saveDesign('layout')} title="Keep this arrangement to apply to other pieces (Elements > Yours)">
@@ -5033,6 +5025,19 @@ export default function Studio() {
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
               <p className="text-xs text-slate-500">{formatText}</p>
+              {((isForecast && fx.doc) || video?.parts?.kind === 'post' || video?.parts?.kind === 'briefing') && templateShown() && (
+                <div className="mt-2.5">
+                  <button
+                    type="button"
+                    onClick={customizeLayout}
+                    className="w-full rounded-lg border border-sky-400/60 bg-sky-400/10 px-3 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-400/20"
+                    title={isForecast ? 'Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.' : 'Turns the title, map, legend, facts, credit and branding into elements you can arrange freely. They keep following the data.'}
+                  >
+                    Customize layout
+                  </button>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500">Every part becomes something you can move, resize and restyle. Undo puts the template back.</p>
+                </div>
+              )}
               {video?.still && !thumbMode && (
                 <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Graphic shape">
                   {['4x5', '1x1', '9x16', '16x9'].map((id) => (
