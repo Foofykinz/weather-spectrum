@@ -171,6 +171,7 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 
 ## Known limitations
 
+- Data-bound charts (C asked for values, tables and charts): weather values and tables are done; charts are not built.
 - No high-resolution or custom-size export: the map renderer draws labels, lines and cached layers at the frame's own pixel size, so a larger file would need a pixel ratio in `canvas.js createMapRenderer` to stay sharp and correctly sized.
 - Batches of files are made one after another in the editor (locked, cancellable), not off screen: templates draw through shared drawing state (`canvas.js` frame, style, camera), so drawing one outside the editor needs that state passed in per draw.
 - A video scene can't be made from a custom forecast (its map, legend and times need that forecast's data in the video); a saved image of it can go in a scene.
