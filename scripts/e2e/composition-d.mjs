@@ -1,0 +1,115 @@
+// Milestone D (docs/studio-platform-plan.md): templates as editable
+// compositions. "Customize layout" on a custom forecast: how close the parts
+// look to the template in every shape (measured, images kept for review),
+// every part editable, the forecast still bound (drawing on the map, the
+// title), required pieces, saving, and undo back to the template.
+// node scripts/e2e/composition-d.mjs <scratch>   (dev server on 5199)
+import { launch } from './cdp.mjs';
+import { rmSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+
+const OUT = process.argv[2];
+const BASE = process.env.BASE || 'http://127.0.0.1:5199';
+const DL = `${OUT}/downloads-d`;
+rmSync(DL, { recursive: true, force: true });
+mkdirSync(DL, { recursive: true });
+const results = [];
+const ok = (name, cond, detail = '') => results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+const profile = `${OUT}/profile-comp-d`;
+rmSync(profile, { recursive: true, force: true });
+const b = await launch({ profile, port: 9413 });
+const clickText = (sel, text) => b.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+const shapeBtn = { '4x5': 'Portrait 4:5', '1x1': 'Square 1:1', '9x16': 'Vertical 9:16', '16x9': 'Landscape 16:9' };
+try {
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.goto(`${BASE}/studio`);
+  await b.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false')`);
+  await b.goto(`${BASE}/studio`);
+  await b.waitFor(`!!window.__studio?.compEditor`);
+  await clickText('[role=tab]', 'Custom forecasts');
+  await b.waitFor(`!!window.__fx?.getDoc()`);
+  await clickText('nav button', 'Severe weather outlook');
+  await b.waitFor(`__fx.getDoc()?.kind === 'fSevere'`);
+  await b.eval(`(() => { const M = __fx.lib; const d = __fx.getDoc(); const ring = (w, s, e, n) => [[w, s], [e, s], [e, n], [w, n], [w, s]]; __fx.setDoc({ ...d, title: 'Severe storms Tuesday', subtitle: 'Southern Plains', features: [M.newFeature('zone', { type: 'Polygon', coordinates: [ring(-102, 31, -92, 39)] }, { category: d.categories[1].id }), M.newFeature('zone', { type: 'Polygon', coordinates: [ring(-99, 33, -95, 37)] }, { category: d.categories[2].id }), M.newFeature('line', { type: 'LineString', coordinates: [[-104, 42], [-97, 36], [-93, 31]] }, { front: 'cold' })] }); })()`);
+  await clickText('button', 'Issued now');
+  await b.sleep(150);
+  await clickText('button', 'Valid from issue time');
+  await b.sleep(150);
+  await clickText('button', '24 hours');
+  await b.sleep(600);
+  // ---------- Each shape: the template, then customized; how close.
+  const grab = () => b.eval(`(async () => { __studio.drawAt(0, true); await new Promise(r => setTimeout(r, 600)); __studio.drawAt(0, true); return document.querySelector('canvas[aria-label^="Forecast map"]').toDataURL('image/png'); })()`);
+  for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+    await clickText('button', shapeBtn[f]);
+    await b.sleep(1500);
+    const before = await grab();
+    await clickText('button', 'Customize layout');
+    await b.sleep(1200);
+    const after = await grab();
+    writeFileSync(`${OUT}/convert-${f}-template.png`, Buffer.from(before.split(',')[1], 'base64'));
+    writeFileSync(`${OUT}/convert-${f}-parts.png`, Buffer.from(after.split(',')[1], 'base64'));
+    const diff = await b.eval(`(async () => {
+      const load = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+      const [a, c] = await Promise.all([load(${JSON.stringify(before)}), load(${JSON.stringify(after)})]);
+      const px = (img) => { const k = document.createElement('canvas'); k.width = img.width; k.height = img.height; const g = k.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, img.width, img.height).data; };
+      const A = px(a), C = px(c); let n = 0; for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - C[i]), Math.abs(A[i + 1] - C[i + 1]), Math.abs(A[i + 2] - C[i + 2])) > 40) n++;
+      return (100 * n) / (A.length / 4);
+    })()`);
+    const parts = await b.eval(`__studio.comp().elements.map(e => e.type)`);
+    ok(`${f}: customized, every part is an element (no template left)`, !parts.includes('template') && ['map', 'legend', 'designation', 'validity', 'credit'].every((t) => parts.includes(t)), parts.join(','));
+    ok(`${f}: the parts look like the template (${diff.toFixed(1)}% of pixels differ noticeably)`, diff < 12, `${diff.toFixed(2)}%`);
+    const issues = await b.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+    ok(`${f}: nothing to fix before saving`, !issues, issues.slice(0, 160));
+    // Back to the template for the next shape.
+    await b.key('z', { modifiers: 2 });
+    await b.sleep(800);
+    ok(`${f}: undo puts the template back`, await b.eval(`__studio.comp().elements.some(e => e.type === 'template')`));
+  }
+  // ---------- Customized: still the forecast, every part editable.
+  await clickText('button', shapeBtn['4x5']);
+  await b.sleep(1000);
+  await clickText('button', 'Customize layout');
+  await b.sleep(1000);
+  const map = await b.eval(`__studio.comp().elements.find(e => e.type === 'map')`);
+  // Move the map panel down 40 px and make it narrower: a point drawn on it still lands on its lon/lat.
+  await b.eval(`__studio.compEditor.actions.setBox('${map.id}', { x: 120, y: ${map.box.y + 40}, w: 840, h: ${map.box.h - 80} })`);
+  await b.sleep(400);
+  await b.eval(`__fx.editor.setTool('point')`);
+  const at = await b.eval(`(async () => { const P = await import('/src/studio/projection.js'); const el = __studio.comp().elements.find(e => e.type === 'map'); const cam = P.camForBox(el.map.view, el.box, 1); const fp = P.lonLatToFrame([-90, 40], cam, el.box); const c = document.querySelector('canvas[aria-label^="Forecast map"]'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return [r.left + fp[0] / c.width * r.width, r.top + fp[1] / c.height * r.height]; })()`);
+  await b.click(at[0], at[1]);
+  await b.sleep(500);
+  const pt = await b.eval(`__fx.getDoc().features.find(x => x.properties.role === 'point')?.geometry.coordinates`);
+  ok('after moving and resizing the map, a point drawn on it is stored at its lon/lat', pt && Math.abs(pt[0] + 90) < 0.3 && Math.abs(pt[1] - 40) < 0.3, JSON.stringify(pt));
+  await b.key('Escape');
+  await b.eval(`__fx.editor.setTool('select')`);
+  // The title is still the forecast's own: change it in the forecast, the element shows it.
+  await b.eval(`__fx.setDoc({ ...__fx.getDoc(), title: 'Storms Wednesday' })`);
+  await b.sleep(400);
+  ok("the title element shows the forecast's own title", await b.eval(`(() => { const t = __studio.comp().elements.find(e => e.source?.forecast === 'title'); return !!t; })()`));
+  // The designation can be moved but not deleted.
+  const des = await b.eval(`__studio.comp().elements.find(e => e.type === 'designation').id`);
+  await b.eval(`__studio.compEditor.actions.select(['${des}'])`);
+  await b.key('Delete');
+  await b.sleep(300);
+  ok('the designation stays required', await b.eval(`__studio.comp().elements.some(e => e.id === '${des}')`));
+  // Moved onto the times line: refused (required pieces can't cover each other).
+  await b.eval(`__studio.compEditor.actions.setBox('${des}', { x: 40, y: 1220 })`);
+  await b.sleep(400);
+  ok('the designation moved onto the times is flagged', await b.eval(`/overlaps/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
+  // Somewhere free: fine.
+  await b.eval(`__studio.compEditor.actions.setBox('${des}', { x: 40, y: 30 })`);
+  await b.sleep(400);
+  // Saving works (times set, everything readable).
+  await clickText('button', 'Save image');
+  for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
+  const msg = await b.eval(`document.body.innerText.match(/Not saved[^\\n]*/)?.[0] || ''`);
+  ok('a customized forecast saves as an image', readdirSync(DL).some((f) => f.endsWith('.png')), msg);
+  const shot = await b.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('canvas[aria-label^="Forecast map"]').toDataURL('image/png'); })()`);
+  writeFileSync(`${OUT}/convert-edited.png`, Buffer.from(shot.split(',')[1], 'base64'));
+} catch (err) {
+  results.push(`FAIL crashed: ${err.stack || err.message}`);
+} finally {
+  const errs = b.errors.filter((e) => !String(e).includes('OneSignal'));
+  ok('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
+  b.close();
+}
+console.log(results.join('\n'));

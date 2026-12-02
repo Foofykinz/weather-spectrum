@@ -31,6 +31,7 @@ import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
+import { forecastParts } from '../studio/composition/convert';
 import { Inspector, LayerList } from '../components/studio/composition/Inspector';
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
@@ -57,7 +58,7 @@ import useForecast from '../components/studio/forecast/useForecast';
 import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
-import { buildForecastGraphic, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
+import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
 import { designation as forecastDesignation } from '../studio/forecast/integrity';
 import { validText, issuedText } from '../studio/forecast/times';
 import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
@@ -1133,7 +1134,21 @@ export default function Studio() {
     },
   };
   // The words of a bound element: a map's credit names exactly what that map draws.
+  // Is the template drawing itself? (Not once you've customized its layout into elements.)
+  const templateShown = () => compRef.current.elements.some((e) => e.type === 'template' && !e.hidden);
   const boundText = (el) => {
+    // A customized forecast's own words: its title and second line, its credit; your brand name.
+    if (el.source?.brand === 'name') return T.footName || (T.branded ? null : 'theweatherspectrum.com');
+    if (el.source?.forecast === 'title' || el.source?.forecast === 'subtitle' || el.source?.forecast === 'credit') {
+      const doc = fxNow.current?.doc;
+      if (!doc) return null;
+      if (el.source.forecast === 'title') return String(doc.title || '').trim() || 'Forecast';
+      if (el.source.forecast === 'subtitle') return String(doc.subtitle || '').trim() || null;
+      const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+      const shown = panel ? panelProducts(panel).filter((p) => p.status === 'ready' && p.data?.credit) : [];
+      const bd = panel ? (shown.find((p) => p.data.satellite) ? null : panel.map.basemap) : backdrop;
+      return [forecastCredit(doc, bd, kit?.brandName || ''), shown.length ? `Official products shown for reference: ${shown.map((p) => p.data.cite || p.data.credit).join('; ')}.` : ''].filter(Boolean).join(' ');
+    }
     // A custom forecast's own required pieces: its designation, times and legend.
     if (el.source?.forecast) {
       const doc = fxNow.current?.doc;
@@ -1176,7 +1191,7 @@ export default function Studio() {
       doc: compRef.current,
       size: [canvas.current.width, canvas.current.height],
       elements: compEditor.view(compRef.current),
-      templateCredit: video?.forecast || thumbMode ? null : creditBox(),
+      templateCredit: video?.forecast || thumbMode || !templateShown() ? null : creditBox(),
       hasWords: (el) => !!boundText(el),
       background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
     }).concat(wordingIssues(), dataIssues());
@@ -1225,7 +1240,7 @@ export default function Studio() {
       time: video?.still ? null : t,
       format: shapeNow.current,
       resources: {
-        images: (id) => layerImgs[id] || null,
+        images: (id) => (id === 'brand:logo' ? T.logo || (T.branded ? null : siteLogoImage()) : layerImgs[id] || null),
         videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
         maps: compMaps.current,
         fontFamily: fontFamilyOf,
@@ -1245,7 +1260,14 @@ export default function Studio() {
             c.restore();
           }
           const pad = st.padding ?? 12;
-          drawForecastLegend(c, doc, { x: b.x + pad, y: b.y + pad, w: b.w - pad * 2, h: b.h - pad * 2 }, { vertical: st.layout === 'vertical', align: st.align === 'left' ? 'left' : 'center' });
+          // scale: how big the legend's type is drawn (1 = as the forecast template draws it at 1080 wide).
+          // (The inspector's Size sets st.size: 24 is the template's own.)
+          const sc = (st.scale || 1) * ((st.size || 24) / 24);
+          c.save();
+          c.translate(b.x + pad, b.y + pad);
+          c.scale(sc, sc);
+          drawForecastLegend(c, doc, { x: 0, y: 0, w: (b.w - pad * 2) / sc, h: (b.h - pad * 2) / sc }, { vertical: st.layout === 'vertical', align: st.align === 'left' ? 'left' : 'center' });
+          c.restore();
           return true;
         },
         beforeProtected: (c, items) => {
@@ -1293,7 +1315,9 @@ export default function Studio() {
     if (video.forecast) video.mode = clean ? 'export' : 'preview'; // reference layers you keep out of the file
     setCamAdjust(video.still && postView ? (cam) => adjustCam(cam, postView) : null);
     try {
-      drawVideo(ctx, t);
+      // The template draws itself, unless you've customized its layout (then your elements are the whole piece).
+      if (templateShown()) drawVideo(ctx, t);
+      else ctx.clearRect(0, 0, c.width, c.height);
     } finally {
       setCamAdjust(null);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1301,7 +1325,7 @@ export default function Studio() {
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     drawElements(ctx, t, clean ? 'export' : 'preview');
     // What has to stay readable (a forecast's designation, times and credit) goes over your layers.
-    if (video.overlay) {
+    if (video.overlay && templateShown()) {
       video.overlay(ctx);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
@@ -1676,7 +1700,8 @@ export default function Studio() {
       const drawFrame = async (t) => {
         await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
-        drawVideo(ctx, t);
+        if (templateShown()) drawVideo(ctx, t);
+        else ctx.clearRect(0, 0, canvas.current.width, canvas.current.height);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
         drawElements(ctx, t, 'export');
@@ -3533,6 +3558,24 @@ export default function Studio() {
         return next;
       });
   }, [sceneItems, userEls, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Customize layout": your forecast's graphic broken into editable elements
+  // (convert.js), placed as the template draws them in this shape; the data
+  // stays bound and the required pieces stay required. Undo puts it back.
+  const customizeLayout = () => {
+    const doc = fx.getDoc();
+    if (!isForecast || !doc) return;
+    const L = graphicLayout('forecast', gFormat);
+    const des = forecastDesignation(doc, kit?.brandName || '');
+    // Your logo where your brand kit has one; otherwise the name, as the template shows it.
+    const parts = forecastParts({ doc, layout: L, style, accent: style.accent || T.accentSolid, backdrop, refs: doc.refs || [], logo: !!T.logo, badgeText: des.sub ? `${des.main} · ${des.sub}` : des.main });
+    const cur = compRef.current;
+    // Your own elements stay, on top, where they are in this shape.
+    const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
+    markUser();
+    setComp({ ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants: {}, elements: [...parts, ...mine] });
+    compEditor.actions.clear();
+    setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation, times and credit stay required. Undo (Ctrl+Z) puts the template back.');
+  };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
     const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null });
@@ -3717,6 +3760,14 @@ export default function Studio() {
           </ul>
         ) : null;
       })()}
+      {isForecast && fx.doc && templateShown() && (
+        <div className="rounded-md border border-slate-800 p-2">
+          <button type="button" className={chip(false)} onClick={customizeLayout} title="Break the forecast graphic into parts you can move and restyle">
+            Customize layout
+          </button>
+          <p className="mt-1 text-[11px] leading-snug text-slate-500">Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.</p>
+        </div>
+      )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
       <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} />
       <p className="text-[11px] leading-snug text-slate-500">

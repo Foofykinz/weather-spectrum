@@ -48,7 +48,8 @@ export function frameProblems({ doc, size, elements, templateCredit = null, hasW
   const out = [];
   const [w, h] = size;
   const k = w / doc.canvas.w; // sizes follow the shape's width
-  const minPx = MIN_TEXT_PX * (w / 1080);
+  // Readable size follows the image's shorter side (how small it is on a screen).
+  const minPx = MIN_TEXT_PX * (Math.min(w, h) / 1080);
   const hidden = hiddenSet(elements);
   for (const el of elements) {
     if (!PROTECTED_TYPES.has(el.type) || !hasWords(el)) continue;
@@ -69,6 +70,11 @@ export function frameProblems({ doc, size, elements, templateCredit = null, hasW
       if (ratio < MIN_CONTRAST) out.push({ id: el.id, message: `${name} doesn't stand out from what's behind it (contrast ${ratio.toFixed(1)}:1; at least ${MIN_CONTRAST}:1). Change its color or give it a background.` });
     }
   }
+  // Required pieces may not cover one another either (a designation on top of the times hides both).
+  const req = elements.filter((el) => PROTECTED_TYPES.has(el.type) && !hidden.has(el.id) && hasWords(el));
+  for (let i = 0; i < req.length; i++)
+    for (let j = i + 1; j < req.length; j++)
+      if (intersects(elementBounds(req[i]), elementBounds(req[j]))) out.push({ id: req[j].id, message: `${req[j].name || NAMES[req[j].type] || 'Required information'} overlaps ${req[i].name || NAMES[req[i].type] || 'other required information'}. Move one so both can be read.` });
   if (templateCredit) {
     for (const el of elements) {
       // Your own credits too: one credit on top of another hides it just the same.

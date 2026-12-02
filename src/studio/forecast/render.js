@@ -578,6 +578,17 @@ function credit(doc, shownRefs, backdrop, cam) {
   return parts.join(' ');
 }
 
+// The credit's fixed parts for a forecast laid out as a composition: what it
+// is (independent, not NWS), the map imagery and county lines. Products on its
+// map add their own credits (Studio's boundText).
+export function forecastCredit(doc, backdrop, brandName = '') {
+  const parts = [disclaimer(doc, brandName)];
+  const bd = BACKDROPS[backdrop];
+  if (bd?.credit) parts.push(`Imagery: ${bd.credit}.`);
+  if (doc.map?.counties && !bd?.counties) parts.push('County lines: US Census.');
+  return parts.join(' ');
+}
+
 function footer(ctx, doc, opts, text) {
   const y = BELOW_Y + BELOW_H - 54;
   let x = 40;

@@ -13,6 +13,9 @@ import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
 import { createMapData } from '../src/studio/composition/mapData.js';
 import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integrity.js';
 import { impersonationProblem, wordingProblem } from '../src/studio/forecast/integrity.js';
+import { forecastParts } from '../src/studio/composition/convert.js';
+import { newForecast } from '../src/studio/forecast/model.js';
+import { graphicLayout } from '../src/studio/layouts.js';
 
 let passed = 0;
 const failures = [];
@@ -563,6 +566,26 @@ test('a forecast map comes with its own legend: required, and gone with its map'
   assert.throws(() => applyCommand(d, { type: 'remove', ids: [legend.id] }), CommandRefused);
   assert.ok(!applyCommand(d, { type: 'remove', ids: [map.id] }).elements.some((e) => e.id === legend.id));
 });
+test('customize layout: a forecast becomes editable parts, inside the canvas in every shape, required pieces included', () => {
+  const doc = newForecast('fSevere');
+  doc.refs = [{ id: 'spc-cat-1', on: true, opacity: 0.5, inExport: true }, { id: 'radar', on: true, inExport: false }];
+  for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+    const L = graphicLayout('forecast', f);
+    const els = forecastParts({ doc, layout: L, style: { bg: '#0b1220' }, accent: '#38bdf8', backdrop: 'terrain', refs: doc.refs });
+    let d = { ...newComposition({ format: f }), elements: [] };
+    d = applyCommand(d, { type: 'add', elements: els });
+    assert.deepEqual(checkComposition(d), [], f);
+    for (const e of els) {
+      const b = elementBounds(e);
+      assert.ok(b.x >= -1 && b.y >= -1 && b.x + b.w <= L.fw + 1 && b.y + b.h <= L.fh + 1, `${f} ${e.name} outside: ${JSON.stringify(b)}`);
+    }
+    for (const t of ['designation', 'validity', 'credit', 'legend']) assert.ok(els.some((e) => e.type === t), `${f}: ${t}`);
+    const map = els.find((e) => e.type === 'map');
+    assert.deepEqual(map.box, { ...L.map });
+    assert.ok(map.map.layers.some((l) => l.forecast) && map.map.layers.some((l) => l.ref === 'spc-cat-1') && !map.map.layers.some((l) => l.ref === 'radar')); // only what's in the image
+    assert.deepEqual(map.map.view, doc.view);
+  }
+});
 test('presets use your accent color and make new ids each time', () => {
   const a = presetElements('lowerThird', { accent: '#ff8800' });
   assert.ok(a.some((e) => e.style?.fill === '#ff8800'));
@@ -604,6 +627,12 @@ test("frame checks: nothing you add may cover a template's credit", () => {
 });
 test('frame checks: a credit with nothing to say (a map with no products) is not checked', () => {
   assert.deepEqual(probs(credited({ opacity: 0.6, box: { x: 40, y: 1400, w: 10, h: 10 } }), { hasWords: () => false }), []);
+});
+test('frame checks: required pieces may not cover one another', () => {
+  const d = credited({}, [newElement('validity', { id: 'v', text: 'Valid Tue 9 AM to Wed 9 AM CST', box: { x: 100, y: 1270, w: 800, h: 40 }, style: { size: 24, color: '#ffffff' } })]);
+  assert.ok(probs(d).some((p) => p.id === 'v' && /overlaps/.test(p.message)));
+  const apart = applyCommand(d, { type: 'setBox', id: 'v', box: { x: 100, y: 1180, w: 800, h: 40 } });
+  assert.deepEqual(probs(apart), []);
 });
 test('contrast ratios match WCAG (white on black 21:1)', () => {
   assert.ok(Math.abs(contrast([255, 255, 255], [0, 0, 0]) - 21) < 0.01);

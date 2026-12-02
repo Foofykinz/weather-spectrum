@@ -213,7 +213,8 @@ function drawElement(rc, el, b, report, used) {
     case 'validity':
     case 'designation':
     case 'legend': {
-      const words = el.type === 'text' ? el.text : R.text?.(el) ?? el.text ?? '';
+      // Text bound to a source (a forecast's own title, say) shows the source's words.
+      const words = el.type === 'text' && !el.source ? el.text : R.text?.(el) ?? el.text ?? '';
       if (words == null || words === '') return;
       const out = drawText(ctx, String(words), b, st, R.fontFamily, k, sk);
       if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
@@ -393,6 +394,16 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
     ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
     ctx.fillStyle = st.fill;
     ctx.fill();
+    ctx.restore();
+  }
+  // A border around the text's box (a badge or a pill).
+  if (st.border && st.borderW) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.strokeStyle = st.border;
+    ctx.lineWidth = st.borderW * k;
+    ctx.stroke();
     ctx.restore();
   }
   ctx.save();

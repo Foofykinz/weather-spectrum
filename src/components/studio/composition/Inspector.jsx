@@ -242,7 +242,16 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
       )}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
-      {(el.type === 'text' || el.type === 'value' || isProtected) && (
+      {el.type === 'legend' && (
+        <Group title="Legend">
+          <Segmented label="Layout" value={st.layout || 'horizontal'} options={[['horizontal', 'In a row'], ['vertical', 'In a column']]} onChange={(v) => setStyle({ layout: v })} />
+          <Segmented label="Align" value={st.align === 'left' ? 'left' : 'center'} options={[['left', 'Left'], ['center', 'Center']]} onChange={(v) => setStyle({ align: v })} />
+          <Slider label="Size" value={st.size || 24} min={14} max={60} step={1} onChange={(v) => setStyle({ size: v })} />
+          <ColorField label="Background" value={st.fill ?? null} allowNone onChange={(v) => setStyle({ fill: v })} />
+          <p className="text-[11px] leading-snug text-slate-500">It lists the categories and fronts on its map, in their colors; change those in the forecast and the legend follows.</p>
+        </Group>
+      )}
+      {(el.type === 'text' || el.type === 'value' || (isProtected && el.type !== 'legend')) && (
         <Group title="Text">
           {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
           {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}

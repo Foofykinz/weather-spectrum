@@ -9,7 +9,7 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 | A. Foundations | Done December 2, 2026 (local commit, not pushed) |
 | B. Workspace and object editing | Done December 2, 2026 (local commits) |
 | C. Maps and data | Done December 2, 2026 (local commits), except pinned map products, which need the data snapshot store (Milestone F) |
-| D. Templates and reuse | Not started |
+| D. Templates and reuse | In progress. Done: Customize layout for custom forecasts (parts measured 1.6 to 3.8% from the template). Next: per-shape layouts for customized pieces; graphics and briefings; personal templates |
 | E. Video compositions | Not started |
 | F. Persistence, export, hardening | Not started |
 
