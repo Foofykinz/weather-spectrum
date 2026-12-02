@@ -18,6 +18,8 @@ export async function sweepMedia(keep = []) {
   const used = new Set(keep.filter(Boolean));
   for (const p of projects || []) for (const t of Object.values(p.state?.media || {})) if (t?.mediaId) used.add(t.mediaId);
   for (const p of projects || []) for (const l of p.state?.layers || []) if (l?.mediaId) used.add(l.mediaId); // layer images
+  for (const p of projects || []) for (const el of p.state?.composition?.elements || []) if (el?.asset) used.add(el.asset); // elements' pictures and clips
+  for (const p of projects || []) for (const a of p.state?.composition?.assets || []) if (a?.id) used.add(a.id); // the composition's asset list
   for (const p of projects || []) if (p.state?.words?.thumb?.photoId) used.add(p.state.words.thumb.photoId); // thumbnail photos
   for (const p of projects || []) for (const it of p.state?.words?.edits?.scenes || []) if (it?.mediaId) used.add(it.mediaId); // clip scenes
   const old = (media || []).filter((m) => !used.has(m.id) && Date.now() - m.created > 3600e3);

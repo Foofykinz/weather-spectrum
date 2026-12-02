@@ -1,0 +1,51 @@
+# Studio platform overhaul: progress
+
+How to resume: read this, then docs/studio-platform-plan.md (milestones) and docs/studio-composition.md (architecture). Nothing here is pushed; the last pushed commit is `4e2e526`.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| A. Foundations | Done December 2, 2026 (local commit, not pushed) |
+| B. Workspace and object editing | In progress. Done: editor engine; Studio on the composition (snapshot v3), inspector, layer list, keys. Next: the workspace shell (canvas viewport, panels, phone drawers) |
+| C. Maps and data | Not started |
+| D. Templates and reuse | Not started |
+| E. Video compositions | Not started |
+| F. Persistence, export, hardening | Not started |
+
+## Milestone A: what exists
+
+- `src/studio/composition/document.js`: the versioned document, element factories, size limits, validation, per-shape boxes.
+- `src/studio/composition/commands.js`: the command reducer with structural sharing and protected elements.
+- `src/studio/composition/geometry.js`: rotation-aware hit testing, bounds, marquee, align, distribute, snap, resize, rotate.
+- `src/studio/composition/migrate.js`: snapshot v1/v2 to v3 (not yet used by Studio, which still saves v2).
+- `src/studio/composition/render.js`: render context, composition renderer, isolated map panels with a memory budget, text layout that never drops text.
+- `src/studio/canvas.js`: `createMapRenderer(..., panel)` draws into any rectangle with its own settings; caches follow the area's size; `dispose()`. Templates unchanged (parity 48/48).
+- `src/studio/undoHistory.js`: compositions stored per element; 160 MB hard ceiling for exceptionally large documents.
+- `src/studio/projects.js`: imports `./db.js` with its extension (so Node tests can load it).
+
+
+## Tests run (Milestone A)
+
+- `node scripts/test-composition.mjs`: 43/43 (30 for A, 13 for B's editor engine). `node scripts/test-studio.mjs`: 11/11. `node scripts/test-forecast.mjs`: 37/37.
+- `node scripts/e2e/composition-a.mjs`: 20/20.
+- Render parity against the baseline: 48/48 identical, after A and after B's Studio integration.
+- Full regression after B's Studio integration (forecast-m1 to m6, seo, studio-audit, composition-a, parity): 241 passed, 2 failed, both then fixed and rerun green: forecast-m2's test helper added layers measured in the wrong shape (fixed in Studio's test shim); forecast-m4's sample point landed on a white city label with today's rain areas (the test now picks a point off labels; on a clear point the reference shows in the preview and is left out of the export, as intended). forecast-m2 21/21, forecast-m4 20/20, studio-audit 15/15 after the fixes.
+- `node scripts/e2e/composition-b.mjs`: 21/21, including old layers against their elements in all four shapes: 0.000% of pixels differ.
+
+## Milestone B so far
+
+- `src/studio/composition/editor.js`: the editor engine (no DOM): click, Shift-click, Ctrl-click into groups, marquee, move with snapping (Alt: off), eight rotated resize handles (pictures keep proportions unless Shift), rotate handle (15° steps unless Shift), line ends, cancel, nudge (Shift: 10 px), duplicate, copy, cut, paste, group, ungroup, order, lock, hide, align, distribute, typed boxes; a drag is one undo step; in a shape other than the composition's own, changes are saved as that shape's boxes. `overlay()` gives what the workspace draws over the canvas (never exported).
+- `document.js boxIn`: an element without its own box in a shape is placed at the same relative spot, scaled evenly (`mapBox`); templates fill the shape.
+- Studio: your layers are now elements of a composition document (`cdoc`); snapshot v3; old projects migrate on open (autosave then stores v3); drawn through `renderComposition` in the preview, PNG and video; the composition editor gets the pointer and keys; the "Your elements" panel has the Add bar (says why adding is unavailable), layer list and inspector (`src/components/studio/composition`). Sizes in styles follow each shape's width, and older layers' text keeps its old behavior (`legacyText`), so old projects look identical.
+- Media cleanup keeps assets used by saved compositions.
+
+## Next step
+
+Milestone B, workspace shell: canvas viewport (fit, zoom percentage, actual size, pan with Space-drag, rulers, grid, safe zones), resizable and collapsible side panels, the left library categories, a context menu, and phone drawers. Then Milestone C.
+
+## Outstanding issues
+
+- High-resolution export: a map panel's cached canvases are sized in composition pixels, so drawing at 2x would scale them up. Size them in output pixels (Milestone F, export scale).
+- Linked cameras are in the document (`map.link`, `maps`) but not yet used (Milestone C).
+- "Can't add arrows or images" report (December 2): not reproducible; discoverability to fix in Milestone B.

@@ -1,0 +1,100 @@
+# Studio compositions: architecture
+
+How a composition is stored, changed, undone, migrated and drawn. Grows with each milestone of docs/studio-platform-plan.md. Code: `src/studio/composition/`.
+
+## Document (`document.js`)
+
+```
+{
+  schema: 1, id, name, kind: 'graphic' | 'forecast' | 'video', created, updated,
+  canvas: { w, h, format: '9x16' | '16x9' | '1x1' | '4x5' | 'thumb' | 'custom', background },
+  elements: [ element, ... ],            // drawing order: later on top
+  variants: { format: { size: [w, h], boxes: { elementId: box } } },
+  maps: { linkId: { view } },            // linked cameras (Milestone C)
+  bindings: { id: binding },             // data bindings (Milestone C)
+  assets: [ { id, kind, name } ],        // references; the files live in the asset store
+  brand: { kitId, overrides },
+  scenes: [], timeline: { duration }, captions, audio,   // Milestone E
+  integrity: { independent, issued, validFrom, validTo, tz },
+  export: { format, background, scale },
+}
+```
+
+Element (every type):
+
+```
+{ id, type, name, box: { x, y, w, h }, rotation (degrees), opacity, locked, hidden,
+  parent (a group's id or null), time: { from, to } | null (videos), style: {...}, ... }
+```
+
+| Type | Own fields |
+|---|---|
+| `text` | `text`; style: font, size, weight, color, align, valign, lineHeight, letterSpacing, case, fill, padding, radius, stroke, strokeW, shadow, fit (`wrap`, `shrink`, `none`) |
+| `rect`, `ellipse` | style: fill, gradient, stroke, strokeW, radius, shadow |
+| `line` | `points` (fractions of the box, tail to tip); style: stroke, strokeW, head, tail (`arrow` or `none`), dash, shadow |
+| `image`, `clip` | `asset` (an asset id); style: fit (`cover`, `contain`, `fill`), focus, radius, stroke; clips: trimIn, sound |
+| `map` | `map`: view (lon/lat box), basemap, look, layers, link, labels, roads; style: radius, stroke |
+| `credit`, `validity`, `designation`, `legend` | `source` (what they're bound to); protected (see below) |
+| `group` | none: its members point to it with `parent` and follow it in order |
+| `template` | `template` (a template id): a template's whole graphic, drawn by the template until it's converted (Milestone D) |
+
+Units are canvas pixels of the composition's own size. Custom sizes are limited to 64 to 4,096 pixels a side and 9.4 million pixels in all (`validSize`): what browsers reliably allow for a canvas and for H.264 encoding.
+
+Kept out of the document: selection, tools, pointer state, viewport zoom, loading states, decoded media, caches, open panels. Never: DOM objects, canvases, players, promises, callbacks.
+
+## Changes (`commands.js`)
+
+`applyCommand(doc, cmd)` returns a new document; untouched elements keep their objects (structural sharing); a command that changes nothing returns the same document. Commands: `add`, `update`, `updateMany`, `remove`, `move`, `setBox`, `order` (front, back, forward, backward), `group`, `ungroup`, `duplicate`, `setCanvas`, `setVariantBox`, `setMeta`, `setIntegrity`, `setBinding`, `setAssets`.
+
+Protected elements (`credit`, `validity`, `designation`) can be moved and restyled; removing or hiding them, or fading them under 60% opacity, throws `CommandRefused` with the reason to show.
+
+## Geometry (`geometry.js`)
+
+Rotation-aware corners and bounds, hit testing (lines by distance, ellipses by shape, topmost first, hidden and locked skipped, through groups), marquee, align, distribute, snapping to the canvas and other elements, handle resizing that keeps the opposite side fixed when rotated, rotation with 15° steps.
+
+## Undo (`undoHistory.js`)
+
+A snapshot's composition elements are stored one string per element object, like forecast shapes and layers; steps share unchanged elements. Limits: 100 steps; 48 MB, while always keeping the newest 5; an absolute 160 MB, past which fewer than 5 (at least one) are kept for exceptionally large documents.
+
+## Migration (`migrate.js`)
+
+Snapshot v1 and v2 (layers over a template) become v3, which carries a composition: a locked `template` element filling the canvas, then one element per layer in the same order. A layer's box (a fraction of the frame or of the template's map, different per shape) becomes canvas pixels in the project's shape, and its exact box in every other shape is stored as that shape's variant, so every shape looks as before. Arrows keep their tail and tip; pictures keep their proportions; video timing (`from`, `to`) is kept. Asset references are collected from layers, audio, the thumbnail photo and clip scenes. Ids come from the layers' own ids, so migration is deterministic, and the old snapshot is never changed.
+
+Milestone B switches Studio's saved projects to v3; until then the migration is in place and tested, and Studio keeps saving v2.
+
+## Rendering (`render.js`)
+
+```
+const rc = createRenderContext({ ctx, mode: 'preview' | 'export', time, format, resources });
+const report = renderComposition(rc, doc); // { overflow: [{ id, lines }], missing: [{ id, what }] }
+```
+
+- Everything comes from the context: the canvas, the mode, the time, the shape and the resources (images, videos, map panels, template drawing, bound text, fonts). Nothing is read from or written to shared module state.
+- The preview and every export use the same function. The editor draws selection, guides and safe zones afterwards, on top; they never reach a file.
+- Protected information is drawn in a last pass, over everything.
+- Text is never dropped: `wrap` draws every line (reported when it runs past its box), `shrink` brings the size down until it fits (to half at most).
+- Groups' rotation and opacity apply to their members.
+
+### Map panels
+
+`createMapPanels({ states, data, accent, budget })` gives each map element its own isolated map renderer (`canvas.js createMapRenderer` with a `panel` option): its own area, camera, basemap, labels and cached canvases, and none of the shared layout (`MAP`, caption band, label switches, a template's framing). The camera is fitted to the panel's lon/lat view (`projection.js camForBox`), so resizing a panel refits the camera and never changes where anything is on the ground. Panels removed from the document let go of their canvases at the next frame; panels not drawn lately stay within a memory budget (160 MB by default). `ready()` loads what labels need before an export. Use one `createMapPanels` per composition being drawn.
+
+Map panels don't rotate: a rotated map would make north misleading.
+
+Existing templates still draw through the shared layout (`setFrame`); `canvas.js` takes that path when no `panel` is given, and render parity (`scripts/e2e/render-parity.mjs`) proves their output is unchanged.
+
+## In Studio (Milestone B)
+
+- Studio's state holds the composition (`cdoc`); saved projects are snapshot v3 with `composition` and no `layers`. Opening a v1 or v2 project runs `toSnapshotV3` with Studio's own layouts (`compEnv`: each shape's frame and the template's map area from `canvas.js graphicLayout` and `videoLayout`). Autosave stores it as v3 only after that has succeeded.
+- The template's graphic is the locked `template` element; Studio draws it as before (`video.draw`), then your elements through `renderComposition` (the same call for the preview, PNG and video frames), then a forecast's protected overlay, captions, and (preview only) the editor overlay (`overlay.js`).
+- The shape shown is the shape edited (`shapeNow`). A composition with nothing but its template takes the shape you're in as its own; elements added in another shape keep their exact box there and get a mapped box in the composition's own shape.
+- Pointer: an element or a selection handle gets the pointer first; then briefing callouts; an empty spot starts a marquee (a click clears the selection). In custom forecasts, elements are picked with the Select tool; drawing tools keep the pointer, and the panel says so when elements exist.
+- Keys (unless typing in a field): arrows nudge (Shift: 10 px), Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+G and Ctrl+Shift+G, Ctrl+] and Ctrl+[ (Shift: to front or back), Escape. Undo and redo stay Studio's (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y); a drag is one step.
+- Panel (`components/studio/composition`): the Add bar (it says why when adding isn't possible yet), the layer list (select, Shift to add, show or hide, lock, up and down) and the inspector (position and size in this shape, rotation, align to canvas; text, font, size, weight, alignment, case, fit, line height, spacing, color, background, padding, outline; fill or gradient, outline, corners; line color, width, arrowheads, dash; picture fit, focus, corners, border; clip start; opacity, shadow; when it shows in a video; arrange: order, duplicate, group, lock, hide, delete).
+- Media: pictures and clips are referenced by asset id (`asset`); the media cleanup (`audio.js sweepMedia`) keeps every asset a saved composition uses.
+
+## Tests
+
+- `node scripts/test-composition.mjs`: document, commands, geometry, migration, undo.
+- `node scripts/e2e/composition-a.mjs <scratch>`: two and four map panels, geography by pixel, clipping, isolation from the shared layout, determinism, resizing, memory, protected pass, text overflow, rotation, preview and export parity.
+- `node scripts/e2e/render-parity.mjs <scratch> compare <refDir>`: existing templates unchanged.

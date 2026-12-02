@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
+import { FONT, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -25,7 +25,13 @@ import {
 import { buildTopThree } from '../studio/topThree';
 import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
 import { loadRadarLoop, buildRadarLoop } from '../studio/radarLoop';
-import { newLayer, drawLayers, hitLayer, snapBox, drawGuides, drawSelection, toAbs, fromAbs, visibleAt } from '../studio/layers';
+import { newComposition, newElement, boxIn, sizeIn, mapBox } from '../studio/composition/document';
+import { createCompositionEditor } from '../studio/composition/editor';
+import { hitTest } from '../studio/composition/geometry';
+import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
+import { drawEditorOverlay } from '../studio/composition/overlay';
+import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
+import { Inspector, LayerList } from '../components/studio/composition/Inspector';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -348,6 +354,8 @@ export default function Studio() {
   // Custom forecasts are graphics too (shapes, export), drawn from your own forecast.
   const isForecast = tplGroup === 'forecast';
   const isPost = tplGroup === 'posts' || isForecast;
+  const shapeNow = useRef('9x16');
+  shapeNow.current = thumbMode ? '16x9' : isPost ? gFormat : vFormat; // the shape your elements are shown and edited in
   const fcBlocked = isForecast && fx.problems.errors.length > 0; // not finished: no image yet
   const isBriefing = !!TEMPLATES.find((x) => x.id === template).briefing;
   const postDayN = Math.min(postDay, POST_DAYS[template] || 1);
@@ -533,17 +541,76 @@ export default function Studio() {
     },
     [] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  // Your own layers (layers.js) on top of the piece, and the one selected.
-  const [userLayers, setUserLayers] = useState([]);
-  const [selLayer, setSelLayer] = useState(null);
-  const layerDrag = useRef(null); // { id, part, x0, y0, orig, abs, guides }
+  // Your own elements over the piece: a composition document
+  // (src/studio/composition) edited by the composition editor. The template's
+  // graphic is its locked "template" element (drawn by the template).
+  const blankComposition = (format) => {
+    const d = newComposition({ format, kind: 'graphic' });
+    return { ...d, canvas: { ...d.canvas, background: { type: 'template' } }, elements: [newElement('template', { id: 'template', name: 'Template', locked: true, box: { x: 0, y: 0, w: d.canvas.w, h: d.canvas.h } })] };
+  };
+  const [cdoc, setCompState] = useState(() => blankComposition('9x16'));
+  const compRef = useRef(cdoc);
+  compRef.current = cdoc;
+  const [, setCompTick] = useState(0); // the selection changed
+  const compRaf = useRef(0);
+  const setComp = (next, { live = false } = {}) => {
+    compRef.current = next;
+    if (live) {
+      // During a drag: drawn on the next frame, React state at most once a frame.
+      requestAnimationFrame(() => redrawNow.current?.());
+      if (!compRaf.current)
+        compRaf.current = requestAnimationFrame(() => {
+          compRaf.current = 0;
+          setCompState(compRef.current);
+        });
+      return;
+    }
+    if (compRaf.current) {
+      cancelAnimationFrame(compRaf.current);
+      compRaf.current = 0;
+    }
+    setCompState(next);
+  };
+  const clipboard = useRef(null);
+  const compEditor = useMemo(
+    () =>
+      createCompositionEditor({
+        getDoc: () => compRef.current,
+        setDoc: setComp,
+        format: () => shapeNow.current,
+        pxPerScreen: () => {
+          const c = canvas.current;
+          const r = c?.getBoundingClientRect();
+          return c && r?.width ? c.width / r.width : 1;
+        },
+        redraw: () => requestAnimationFrame(() => redrawNow.current?.()),
+        changed: () => setCompTick((n) => n + 1),
+        notify: (text) => setMessage(text),
+        clipboard: { get: () => clipboard.current, set: (v) => (clipboard.current = v) },
+      }),
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const selIds = compEditor.state.sel;
+  // The elements you added (everything but the template's own graphic).
+  const userEls = useMemo(() => cdoc.elements.filter((e) => e.type !== 'template'), [cdoc]);
+  const compReport = useRef({ overflow: [], missing: [] });
   // The areas layers are measured on, in frame pixels (call after the frame is set).
   const layerAreas = () => {
     const c = canvas.current;
     return { frame: { x: 0, y: 0, w: c?.width || 1080, h: c?.height || 1920 }, map: { x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h } };
   };
   const [layerImgs, setLayerImgs] = useState({}); // mediaId -> Image
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { setUserLayers }; // the end-to-end tests
+  // The end-to-end tests: old-style layers (layers.js) set as elements, as a saved project's would be.
+  const testLayers = useRef([]);
+  const setUserLayers = (v) => {
+    const list = typeof v === 'function' ? v(testLayers.current) : v;
+    testLayers.current = list;
+    const R = layerAreas();
+    const els = list.map((l) => elementFromLayer(l, R)).filter(Boolean);
+    const base = rebased({ ...compRef.current, elements: compRef.current.elements.filter((e) => e.type === 'template') }); // measured in the shape on screen
+    setComp({ ...base, elements: [...base.elements, ...els] });
+  };
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { setUserLayers, comp: () => compRef.current, compEditor }; // the end-to-end tests
   // Your framing of a graphic's map: { px, py, zoom } on top of the template's (null = as it comes).
   const [postView, setPostView] = useState(null);
   const [camMode, setCamMode] = useState(false); // dragging the preview frames the map
@@ -639,6 +706,33 @@ export default function Studio() {
     setCamAdjust(null);
     return cam;
   };
+  // An element or one of the selection's handles under the point?
+  const compHit = (p) => {
+    const tol = 6 * (compEditor.handleAt ? 1 : 1);
+    return !!(compEditor.handleAt(p) || hitTest(compEditor.view(), p, { tol }));
+  };
+  // A composition with only the template takes the shape you're in as its own (nothing to keep elsewhere).
+  const rebased = (doc) => {
+    if (doc.elements.some((e) => e.type !== 'template') || doc.canvas.format === shapeNow.current) return doc;
+    const [w, h] = sizeIn(doc, shapeNow.current);
+    return { ...doc, canvas: { ...doc.canvas, format: shapeNow.current, w, h }, variants: {}, elements: doc.elements.map((e) => (e.type === 'template' ? { ...e, box: { x: 0, y: 0, w, h } } : e)) };
+  };
+  // Adds elements placed in the shape being shown (and selects them).
+  const addElements = (els) => {
+    const doc = rebased(compRef.current);
+    if (doc !== compRef.current) compRef.current = doc;
+    let list = els;
+    if (shapeNow.current !== doc.canvas.format) {
+      // Made in another shape than the composition's own: that shape keeps the exact box; the others get it mapped.
+      const here = sizeIn(doc, shapeNow.current);
+      list = els.map((e) => ({ ...e, box: mapBox(e.box, here, [doc.canvas.w, doc.canvas.h], e.type) }));
+      let d = doc;
+      for (const e of els) d = { ...d, variants: { ...d.variants, [shapeNow.current]: { size: here, boxes: { ...(d.variants?.[shapeNow.current]?.boxes || {}), [e.id]: e.box } } } };
+      compRef.current = d;
+    }
+    markUser();
+    compEditor.actions.add(list);
+  };
   // Custom forecasts: the drawing tools get the pointer; two fingers (or the
   // Move tool, or Frame the map) move the map instead.
   const forecastDown = (e) => {
@@ -651,43 +745,35 @@ export default function Studio() {
       return camDown(e);
     }
     if (camMode || fx.editor.state.tool === 'pan') return camDown(e);
-    if (fx.editor.state.tool === 'select') {
-      const R0 = layerAreas();
-      const hitL = hitLayer(userLayers, pt[0], pt[1], R0, null, selLayer);
-      if (hitL) {
-        setSelLayer(hitL.id);
-        fx.editor.select(null);
-        const orig = userLayers.find((l) => l.id === hitL.id);
-        layerDrag.current = { ...hitL, x0: pt[0], y0: pt[1], orig, abs: toAbs(orig, R0) };
-        canvas.current.setPointerCapture(e.pointerId);
-        return undefined;
-      }
+    if (fx.editor.state.tool === 'select' && compHit(pt)) {
+      fx.editor.select(null);
+      compEditor.down(pt, e);
+      canvas.current.setPointerCapture(e.pointerId);
+      return undefined;
     }
-    if (selLayer) setSelLayer(null);
+    if (selIds.length) compEditor.actions.clear();
     if (fx.editor.down(pt, e)) canvas.current.setPointerCapture(e.pointerId);
     return undefined;
   };
   const onPointerDown = (e) => {
     if (video?.forecast && fx.doc) return forecastDown(e);
     if (camMode) return camDown(e);
-    const [px0, py0] = canvasPoint(e);
-    const c0 = canvas.current;
-    const R0 = layerAreas();
-    const hitL = hitLayer(userLayers, px0, py0, R0, video?.still ? null : time, selLayer);
-    if (hitL) {
+    const p0 = canvasPoint(e);
+    if (compHit(p0)) {
       stop();
-      setSelLayer(hitL.id);
-      const orig = userLayers.find((l) => l.id === hitL.id);
-      layerDrag.current = { ...hitL, x0: px0, y0: py0, orig, abs: toAbs(orig, R0) };
-      c0.setPointerCapture(e.pointerId);
+      compEditor.down(p0, e);
+      canvas.current.setPointerCapture(e.pointerId);
       return;
     }
-    if (selLayer) setSelLayer(null);
-    if (!video?.briefing) return;
-    const [x, y] = canvasPoint(e);
-    setFrame('briefing');
-    const hit = hitCallout(canvas.current.getContext('2d'), video.callouts, shownCam(), x, y);
-    if (!hit) return;
+    const [x, y] = p0;
+    const hit = video?.briefing ? (setFrame('briefing'), hitCallout(canvas.current.getContext('2d'), video.callouts, shownCam(), x, y)) : null;
+    if (!hit) {
+      // Empty canvas: a drag selects what it surrounds; a click clears the selection.
+      compEditor.down(p0, e);
+      canvas.current.setPointerCapture(e.pointerId);
+      return;
+    }
+    compEditor.actions.clear();
     const c = video.callouts[hit.i];
     drag.current = { ...hit, dx: hit.part === 'box' ? x - c.box.x : 0, dy: hit.part === 'box' ? y - c.box.y : 0 };
     canvas.current.setPointerCapture(e.pointerId);
@@ -696,46 +782,10 @@ export default function Studio() {
     if (video?.forecast && fx.doc) {
       if (fx.pointers.has(e.pointerId)) fx.pointers.set(e.pointerId, canvasPoint(e));
       if (camGesture.current?.pts.has(e.pointerId)) return camMove(e);
-      if (!layerDrag.current) return fx.editor.move(canvasPoint(e));
+      if (!compEditor.state.gesture) return fx.editor.move(canvasPoint(e));
     } else if (camMode) return camMove(e);
-    if (layerDrag.current) {
-      // In frame pixels; measured again (on the map or the frame) as it moves.
-      const d = layerDrag.current;
-      const [x, y] = canvasPoint(e);
-      const R = layerAreas();
-      const dx = x - d.x0;
-      const dy = y - d.y0;
-      const o = d.orig;
-      const A = d.abs;
-      let abs = A;
-      if (o.type === 'arrow') {
-        if (d.part === 'tip') abs = { ...A, x2: A.x2 + dx, y2: A.y2 + dy };
-        else if (d.part === 'tail') abs = { ...A, x: A.x + dx, y: A.y + dy };
-        else abs = { ...A, x: A.x + dx, y: A.y + dy, x2: A.x2 + dx, y2: A.y2 + dy };
-        d.guides = null;
-      } else if (d.part === 'body') {
-        const others = userLayers.filter((l) => l.id !== o.id && l.type !== 'arrow').map((l) => toAbs(l, R));
-        const snapped = snapBox({ ...A, x: A.x + dx, y: A.y + dy }, others, R.frame.w, R.frame.h);
-        abs = snapped.box;
-        d.guides = snapped.guides;
-      } else {
-        // A corner: that corner follows the pointer (never smaller than a sliver).
-        const min = 20;
-        let { x: lx, y: ly, w, h } = A;
-        if (d.part.includes('w')) {
-          lx = Math.min(A.x + A.w - min, A.x + dx);
-          w = A.x + A.w - lx;
-        } else w = Math.max(min, A.w + dx);
-        if (d.part.includes('n')) {
-          ly = Math.min(A.y + A.h - min, A.y + dy);
-          h = A.y + A.h - ly;
-        } else h = Math.max(min, A.h + dy);
-        if (o.type === 'image' || o.type === 'clip') h = (w * A.h) / A.w; // images and clips keep their shape
-        abs = { ...A, x: lx, y: ly, w, h };
-        d.guides = null;
-      }
-      const next = fromAbs(o, abs, R);
-      setUserLayers((ls) => ls.map((l) => (l.id === o.id ? next : l)));
+    if (compEditor.state.gesture) {
+      compEditor.move(canvasPoint(e), e);
       return;
     }
     if (!drag.current || !video?.briefing) return;
@@ -750,11 +800,10 @@ export default function Studio() {
     if (video?.forecast && fx.doc) {
       fx.pointers.delete(e.pointerId);
       if (camGesture.current?.pts.has(e.pointerId)) return camUp(e);
-      if (!layerDrag.current) return fx.editor.up(canvasPoint(e));
+      if (!compEditor.state.gesture) return fx.editor.up(canvasPoint(e));
     } else if (camMode) return camUp(e);
-    if (layerDrag.current) {
-      layerDrag.current = null;
-      drawAt(time);
+    if (compEditor.state.gesture) {
+      compEditor.up(canvasPoint(e));
       return;
     }
     if (drag.current) setCalloutTick((n) => n + 1); // a moved callout counts as a change
@@ -796,6 +845,54 @@ export default function Studio() {
     }
   }, [video]);
 
+  // Your elements, through the composition renderer (the same for the
+  // preview and every file). mode: 'preview' | 'export'.
+  const compMaps = useRef(null);
+  const statesFor = useRef({ src: null, world: {} });
+  const fontsLoading = useRef(new Map()); // font id -> promise
+  const fontFamilyOf = (id) => {
+    const own = kits.find((k) => k.font && kitFontId(k) === id);
+    const def = FONTS.find((f) => f.id === id) || (own ? kitFontDef(own) : null);
+    if (!def) return FONT;
+    if (!fontsLoading.current.has(id)) {
+      const p = (def.kit ? ensureKitFont(def.kit) : loadFont(def)).catch(() => false);
+      fontsLoading.current.set(id, p);
+      p.then(() => requestAnimationFrame(() => redrawNow.current?.())); // drawn again once it's in
+    }
+    return `${def.body}, ${FONT}`;
+  };
+  // Every font your elements use, loaded (before a file is made). -> the names of any that failed.
+  const elementFontsReady = async () => {
+    const ids = [...new Set(compRef.current.elements.filter((e) => e.style?.font).map((e) => e.style.font))];
+    ids.forEach(fontFamilyOf);
+    const ok = await Promise.all(ids.map((id) => fontsLoading.current.get(id) || true));
+    return ids.filter((id, i) => ok[i] === false).map((id) => FONTS.find((f) => f.id === id)?.label || id);
+  };
+  const drawElements = (ctx, t, mode) => {
+    const doc = compRef.current;
+    if (!doc.elements.some((e) => e.type !== 'template')) return;
+    if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
+    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world });
+    const rc = createRenderContext({
+      ctx,
+      mode,
+      time: video?.still ? null : t,
+      format: shapeNow.current,
+      resources: {
+        images: (id) => layerImgs[id] || null,
+        videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
+        maps: compMaps.current,
+        fontFamily: fontFamilyOf,
+      },
+    });
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    try {
+      compReport.current = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template') });
+    } finally {
+      ctx.restore();
+    }
+  };
   // clean: for the file (no selection outline or guides).
   const drawAt = (t, clean = false) => {
     const c = canvas.current;
@@ -812,8 +909,7 @@ export default function Studio() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
-    const R = layerAreas();
-    drawLayers(ctx, userLayers, video.still ? null : t, { ...layerImgs, ...Object.fromEntries(exportEls.current || clipEls.current) }, R);
+    drawElements(ctx, t, clean ? 'export' : 'preview');
     // What has to stay readable (a forecast's designation, times and credit) goes over your layers.
     if (video.overlay) {
       video.overlay(ctx);
@@ -821,11 +917,13 @@ export default function Studio() {
     }
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
     if (!clean && video.forecast) fx.editor.drawOverlay(ctx);
-    if (!clean) {
-      const s = userLayers.find((l) => l.id === selLayer);
-      if (s && visibleAt(s, video.still ? null : t)) drawSelection(ctx, s, R);
-      drawGuides(ctx, layerDrag.current?.guides);
-    }
+    if (!clean) drawEditorOverlay(ctx, compEditor.overlay(), compPx());
+  };
+  // Canvas pixels per screen pixel (the selection's lines and handles keep their size on screen).
+  const compPx = () => {
+    const c = canvas.current;
+    const r = c?.getBoundingClientRect();
+    return c && r?.width ? c.width / r.width : 1;
   };
   useEffect(() => {
     drawAt(time);
@@ -851,7 +949,7 @@ export default function Studio() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
   if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
@@ -865,7 +963,11 @@ export default function Studio() {
   const clipsAt = (t) => {
     const out = [];
     for (const it of comp?.items || []) if (it.type === 'clip' && t >= it.start && t < it.start + it.len) out.push({ v: ensureClip(it.mediaId), at: (it.trimIn || 0) + (t - it.start) });
-    for (const l of userLayers) if (l.type === 'clip' && !l.hidden && (l.from == null || t >= l.from) && (l.to == null || t < l.to)) out.push({ v: ensureClip(l.mediaId), at: (l.trimIn || 0) + (t - (l.from || 0)) });
+    for (const l of compRef.current.elements) {
+      const from = l.time?.from ?? null;
+      const to = l.time?.to ?? null;
+      if (l.type === 'clip' && l.asset && !l.hidden && (from == null || t >= from) && (to == null || t < to)) out.push({ v: ensureClip(l.asset), at: (l.trimIn || 0) + (t - (from || 0)) });
+    }
     return out.filter((c) => c.v);
   };
   // Puts each clip on its frame for time t (exact: for the saved video, every frame).
@@ -934,7 +1036,7 @@ export default function Studio() {
   useEffect(() => stop, []);
   // Fresh players for making a video (nothing half-done from previewing can hold them up).
   const openExportClips = async () => {
-    const ids = new Set([...(comp?.items || []).filter((it) => it.type === 'clip').map((it) => it.mediaId), ...userLayers.filter((l) => l.type === 'clip').map((l) => l.mediaId)]);
+    const ids = new Set([...(comp?.items || []).filter((it) => it.type === 'clip').map((it) => it.mediaId), ...compRef.current.elements.filter((l) => l.type === 'clip' && l.asset).map((l) => l.asset)]);
     if (!ids.size) return;
     const m = new Map();
     for (const id of ids) {
@@ -1120,7 +1222,7 @@ export default function Studio() {
         drawVideo(ctx, t);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         drawWatermark(ctx, watermarkImg, kit?.watermark);
-        drawLayers(ctx, userLayers, t, { ...layerImgs, ...Object.fromEntries(exportEls.current || clipEls.current) }, layerAreas());
+        drawElements(ctx, t, 'export');
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
@@ -1220,7 +1322,7 @@ export default function Studio() {
   // ---------- Projects and undo. The editor as one snapshot: data choices,
   // your wording and design, kept apart. Playback, time and panels aren't in it.
   const snapshot = {
-    v: SNAPSHOT_VERSION,
+    v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
     data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
@@ -1234,7 +1336,7 @@ export default function Studio() {
     },
     media: audio,
     view: postView,
-    layers: userLayers,
+    composition: cdoc,
     // A custom forecast: your own geometry, categories, times and settings (never official data).
     forecast: isForecast ? fx.doc : null,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId, format, gFormat, roads },
@@ -1281,8 +1383,11 @@ export default function Studio() {
     if (st.forecast) fx.load(st.forecast);
     setAudio(st.media || null);
     setPostView(st.view || null);
-    setUserLayers(st.layers || []);
-    setSelLayer(null);
+    // Your elements: older projects' layers become a composition (migrate.js), each shape kept as it was.
+    const v3 = toSnapshotV3(st, compEnv());
+    testLayers.current = [];
+    compEditor.state.sel = [];
+    setComp(v3.composition || blankComposition(shapeNow.current));
     const ds = st.design || {};
     if (ds.style) {
       setStyleState({ ...DEFAULT_STYLE, ...ds.style });
@@ -1381,6 +1486,22 @@ export default function Studio() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // Your elements' keys (nudge, duplicate, group, copy, paste, delete...), unless you're typing in a field.
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) return; // undo and redo are Studio's
+      if (!compEditor.state.sel.length && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard.current)) return;
+      markUser(e);
+      if (compEditor.key(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Saved projects (this browser). Untitled work isn't saved; once saved, every change is.
   const [project, setProject] = useState(null); // { id, name, created }
@@ -1466,8 +1587,9 @@ export default function Studio() {
     setSceneItems(null);
     setAudio(null);
     setPostView(null);
-    setUserLayers([]);
-    setSelLayer(null);
+    testLayers.current = [];
+    compEditor.state.sel = [];
+    setComp(blankComposition(shapeNow.current));
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     if (isForecast) fx.reset();
     setThumb(thumbMode ? { ...THUMB_DEFAULTS, headline: video?.title || '', stat: '', sub: '', edited: false } : null);
@@ -2607,16 +2729,12 @@ export default function Studio() {
       ensureClip(id);
       markUser();
       if (clipFor.current === 'layer') {
-        const R = layerAreas();
         const fw = canvas.current.width;
         const fh = canvas.current.height;
-        const w = 0.42;
-        const h = (w * fw * meta.h) / meta.w / fh;
+        const w = Math.round(fw * 0.42);
+        const h = Math.round((w * meta.h) / meta.w);
         const from = Math.round(time * 10) / 10;
-        const l0 = { ...newLayer('image'), type: 'clip', anchor: 'frame', mediaId: id, name: file.name, clipDur: meta.dur, trimIn: 0, x: 0.52, y: 0.32, w, h, from, to: Math.round(Math.min(duration, from + meta.dur) * 10) / 10, stroke: '#ffffff', strokeW: 5, shadow: true };
-        const l = fromAbs(l0, toAbs(l0, R), R);
-        setUserLayers((ls) => [...ls, l]);
-        setSelLayer(l.id);
+        addElements([newElement('clip', { name: file.name, asset: id, clipDur: meta.dur, trimIn: 0, box: { x: Math.round(fw * 0.52), y: Math.round(fh * 0.32), w, h }, time: { from, to: Math.round(Math.min(duration, from + meta.dur) * 10) / 10 } })]);
       } else
         editItems((list) => {
           const item = { uid: newUid(), type: 'clip', mediaId: id, name: file.name, clipDur: meta.dur, trimIn: 0, trimOut: Math.round(Math.min(meta.dur, 8) * 10) / 10, fit: 'cover', sound: 1, transition: 'cut' };
@@ -2872,8 +2990,9 @@ export default function Studio() {
   // ---------- Your layers.
   const layerFile = useRef(null);
   useEffect(() => {
-    userLayers
-      .filter((l) => l.type === 'image' && l.mediaId && !layerImgs[l.mediaId])
+    userEls
+      .filter((l) => l.type === 'image' && l.asset && !(l.asset in layerImgs))
+      .map((l) => ({ mediaId: l.asset }))
       .forEach((l) => {
         setLayerImgs((m) => ({ ...m, [l.mediaId]: null }));
         getMedia(l.mediaId)
@@ -2890,13 +3009,13 @@ export default function Studio() {
           })
           .catch(() => {});
       });
-  }, [userLayers]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userEls]); // eslint-disable-line react-hooks/exhaustive-deps
   // What your media holds in memory, within budgets (budget.js): clip players
   // whose clip is gone let go of their file, and decoded sound and pictures
   // nothing uses now go once their budget is full (they load again from this
   // browser's storage if an undo brings them back).
   useEffect(() => {
-    const clipIds = new Set([...(sceneItems || []), ...userLayers].filter((x) => x.type === 'clip').map((x) => x.mediaId));
+    const clipIds = new Set([...(sceneItems || []).filter((x) => x.type === 'clip').map((x) => x.mediaId), ...userEls.filter((x) => x.type === 'clip').map((x) => x.asset)].filter(Boolean));
     for (const [id, v] of clipEls.current)
       if (!clipIds.has(id)) {
         releaseClip(v);
@@ -2911,7 +3030,7 @@ export default function Studio() {
         for (const id of dropSound) delete next[id];
         return next;
       });
-    const imageIds = new Set(userLayers.filter((l) => l.type === 'image').map((l) => l.mediaId));
+    const imageIds = new Set(userEls.filter((l) => l.type === 'image').map((l) => l.asset));
     const dropImages = overBudget(Object.entries(layerImgs).filter(([, img]) => img), { keep: imageIds, budget: IMAGE_BUDGET, sizeOf: imageBytes });
     if (dropImages.length)
       setLayerImgs((m) => {
@@ -2919,19 +3038,22 @@ export default function Studio() {
         for (const id of dropImages) delete next[id];
         return next;
       });
-  }, [sceneItems, userLayers, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sceneItems, userEls, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new element in the middle of what you see, in your accent color.
   const addLayer = (type) => {
-    const l0 = { ...newLayer(type, style.accent || T.accentSolid), anchor: 'frame' };
-    // Square-ish shapes stay square in any frame.
-    if (type === 'circle') l0.h = (l0.w * canvas.current.width) / canvas.current.height;
-    const R = layerAreas();
-    const l = fromAbs(l0, toAbs(l0, R), R); // on the map if it starts there
-    if (!video?.still && duration) {
-      l.from = null;
-      l.to = null;
-    }
-    setUserLayers((ls) => [...ls, l]);
-    setSelLayer(l.id);
+    const fw = canvas.current.width;
+    const fh = canvas.current.height;
+    const accent = style.accent || T.accentSolid;
+    const mid = (w, h) => ({ x: Math.round(fw / 2 - w / 2), y: Math.round(fh / 2 - h / 2), w, h });
+    const el =
+      type === 'text'
+        ? newElement('text', { box: mid(Math.round(fw * 0.6), 150), text: 'Your text', style: { size: 64, weight: 800 } })
+        : type === 'box'
+          ? newElement('rect', { box: mid(Math.round(fw * 0.4), 180), style: { stroke: accent } })
+          : type === 'circle'
+            ? newElement('ellipse', { box: mid(260, 260), style: { stroke: accent } })
+            : newElement('line', { box: mid(Math.round(fw * 0.3), 0), points: [[0, 0], [1, 0]], style: { stroke: accent, strokeW: 12, head: 'arrow' } });
+    addElements([el]);
   };
   const pickLayerImage = async (e) => {
     const file = e.target.files?.[0];
@@ -2948,14 +3070,11 @@ export default function Studio() {
         setLayerImgs((m) => ({ ...m, [id]: img }));
         const fw = canvas.current.width;
         const fh = canvas.current.height;
-        const w = 0.4;
-        const h = Math.min(0.6, (w * fw * img.naturalHeight) / img.naturalWidth / fh);
-        const l0 = { ...newLayer('image'), anchor: 'frame', mediaId: id, name: file.name, w: (h * fh * img.naturalWidth) / img.naturalHeight / fw, h, x: 0.3, y: 0.3 };
-        const R = layerAreas();
-        const l = fromAbs(l0, toAbs(l0, R), R);
-        markUser();
-        setUserLayers((ls) => [...ls, l]);
-        setSelLayer(l.id);
+        // 40% of the width, at most 60% of the height, in the picture's own shape.
+        const k = Math.min((fw * 0.4) / img.naturalWidth, (fh * 0.6) / img.naturalHeight);
+        const w = Math.round(img.naturalWidth * k);
+        const h = Math.round(img.naturalHeight * k);
+        addElements([newElement('image', { name: file.name, asset: id, box: { x: Math.round((fw - w) / 2), y: Math.round((fh - h) / 2), w, h }, style: { fit: 'cover' } })]);
       } catch (err) {
         setMessage(err.message);
       }
@@ -2966,164 +3085,62 @@ export default function Studio() {
     };
     img.src = url;
   };
-  const sel = userLayers.find((l) => l.id === selLayer) || null;
-  const setSel = (patch) => setUserLayers((ls) => ls.map((l) => (l.id === selLayer ? { ...l, ...patch } : l)));
-  const moveLayer = (dir) =>
-    setUserLayers((ls) => {
-      const i = ls.findIndex((l) => l.id === selLayer);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= ls.length) return ls;
-      const out = ls.slice();
-      [out[i], out[j]] = [out[j], out[i]];
-      return out;
-    });
-  const LAYER_NAMES = { text: 'Text', box: 'Box', circle: 'Circle', arrow: 'Arrow', image: 'Image', clip: 'Clip' };
-  const colorIn = (value, onChange, text) => (
-    <label className="flex items-center gap-2 text-xs text-slate-300">
-      <input type="color" value={value || '#ffffff'} onChange={(e) => onChange(e.target.value)} className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent" />
-      {text}
-    </label>
-  );
+  // Where your elements are measured when older projects come in (migrate.js):
+  // each shape's frame and the template's map area in it.
+  const compEnv = () => ({
+    groupOf: (id) => TEMPLATES.find((x) => x.id === id)?.group || 'content',
+    areasFor: (kind, format, snap) => {
+      const [fw, fh] = FORMATS[format].size;
+      const tpl = TEMPLATES.find((x) => x.id === snap.template);
+      if (kind === 'video') return { frame: { x: 0, y: 0, w: fw, h: fh }, map: videoLayout(format, tpl?.uses === 'yoy').map };
+      const frameKind = kind === 'forecast' ? 'forecast' : tpl?.briefing ? 'briefing' : 'post';
+      return { frame: { x: 0, y: 0, w: fw, h: fh }, map: graphicLayout(frameKind, format).map };
+    },
+  });
+  const ELEMENT_BUTTONS = [
+    ['text', 'Text'],
+    ['box', 'Box'],
+    ['circle', 'Circle'],
+    ['arrow', 'Arrow'],
+  ];
+  // Why adding isn't possible right now, in words (instead of greyed-out buttons with no reason).
+  const addBlocked = !video?.draw ? (data.status === 'loading' || (video && !video.error && !imageryReady) ? 'Elements can be added once the piece has loaded.' : 'Elements can be added once there is a piece to add them to.') : null;
+  const fontChoices = useMemo(() => [...FONTS.map((f) => ({ id: f.id, label: f.label })), ...kits.filter((k) => k.font).map((k) => ({ id: kitFontId(k), label: `${k.kitName} font` }))], [kits]);
   const addBar = (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-xs text-slate-400">Add</span>
-      {['text', 'box', 'circle', 'arrow'].map((ty) => (
-        <button key={ty} type="button" className={chip(false)} onClick={() => addLayer(ty)} disabled={!video?.draw}>
-          {LAYER_NAMES[ty]}
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-slate-400">Add</span>
+        {ELEMENT_BUTTONS.map(([ty, label]) => (
+          <button key={ty} type="button" className={chip(false)} onClick={() => addLayer(ty)} disabled={!!addBlocked}>
+            {label}
+          </button>
+        ))}
+        <button type="button" className={chip(false)} onClick={() => layerFile.current?.click()} disabled={!!addBlocked}>
+          Image
         </button>
-      ))}
-      <button type="button" className={chip(false)} onClick={() => layerFile.current?.click()} disabled={!video?.draw}>
-        Image
-      </button>
-      {isVideo && (
-        <button type="button" className={chip(false)} onClick={() => addClip('layer')} title="Your own video in a box over the picture, from the moment the preview is on">
-          Clip
-        </button>
+        {isVideo && (
+          <button type="button" className={chip(false)} onClick={() => addClip('layer')} disabled={!!addBlocked} title="Your own video in a box over the picture, from the moment the preview is on">
+            Clip
+          </button>
+        )}
+        <input ref={layerFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLayerImage} className="hidden" aria-label="Layer image" />
+      </div>
+      {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
+      {!addBlocked && isForecast && fx.tool !== 'select' && userEls.length > 0 && (
+        <p className="text-[11px] text-amber-200">
+          To move or resize an element, pick the Select tool first (V). Your drawing tool is on.
+        </p>
       )}
-
-      <input ref={layerFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLayerImage} className="hidden" aria-label="Layer image" />
     </div>
   );
   const layerControls = (
     <div className="space-y-3">
       {addBar}
-      {userLayers.length > 0 && (
-        <ol className="space-y-1" aria-label="Layers">
-          {userLayers
-            .map((l, i) => ({ l, i }))
-            .reverse()
-            .map(({ l }) => (
-              <li key={l.id}>
-                <button type="button" onClick={() => setSelLayer(l.id)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm ${l.id === selLayer ? 'border-sky-400/60 bg-sky-400/10 text-white' : 'border-slate-800 text-slate-300 hover:bg-slate-900'}`}>
-                  <span className="w-14 shrink-0 text-xs text-slate-500">{LAYER_NAMES[l.type]}</span>
-                  <span className="min-w-0 flex-1 truncate">{l.type === 'text' ? l.text : l.type === 'image' || l.type === 'clip' ? l.name || '' : ''}</span>
-                  {l.hidden && <span className="text-[11px] text-slate-500">Hidden</span>}
-                </button>
-              </li>
-            ))}
-        </ol>
-      )}
-      {sel && (
-        <div className="space-y-2.5 rounded-lg border border-slate-800 p-2.5">
-          {sel.type === 'text' && (
-            <>
-              <textarea value={sel.text} rows={2} maxLength={200} onChange={(e) => setSel({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Layer text" />
-              {slider('Size', sel.size, 20, 180, 2, (v) => setSel({ size: v }), (v) => `${v}`)}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  [600, 'Regular'],
-                  [800, 'Bold'],
-                  [900, 'Heavy'],
-                ].map(([v, t]) => (
-                  <button key={v} type="button" className={chip(sel.weight === v)} onClick={() => setSel({ weight: v })}>
-                    {t}
-                  </button>
-                ))}
-                {[
-                  ['left', 'Left'],
-                  ['center', 'Center'],
-                  ['right', 'Right'],
-                ].map(([v, t]) => (
-                  <button key={v} type="button" className={chip(sel.align === v)} onClick={() => setSel({ align: v })}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {colorIn(sel.color, (v) => setSel({ color: v }), 'Text color')}
-                <label className="flex items-center gap-2 text-xs text-slate-300">
-                  <input type="checkbox" checked={!!sel.fill} onChange={(e) => setSel({ fill: e.target.checked ? '#0b1220' : null })} />
-                  Background
-                </label>
-                {sel.fill && colorIn(sel.fill, (v) => setSel({ fill: v }), 'Background color')}
-              </div>
-            </>
-          )}
-          {(sel.type === 'box' || sel.type === 'circle') && (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex items-center gap-2 text-xs text-slate-300">
-                <input type="checkbox" checked={!!sel.fill} onChange={(e) => setSel({ fill: e.target.checked ? '#0b1220' : null })} />
-                Fill
-              </label>
-              {sel.fill ? colorIn(sel.fill, (v) => setSel({ fill: v }), 'Fill color') : <span />}
-              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Outline')}
-              {slider('Outline width', sel.strokeW || 0, 0, 24, 1, (v) => setSel({ strokeW: v }), (v) => `${v}`)}
-            </div>
-          )}
-          {sel.type === 'clip' && (
-            <div className="space-y-1.5">
-              {slider('Clip starts at', sel.trimIn || 0, 0, Math.max(0, (sel.clipDur || 1) - 0.5), 0.1, (v) => setSel({ trimIn: v }), secShow)}
-              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Border')}
-              <p className="text-[11px] text-slate-500">Shown without its sound. For a clip with sound, add it as a scene.</p>
-            </div>
-          )}
-          {sel.type === 'arrow' && (
-            <div className="grid grid-cols-2 gap-2">
-              {colorIn(sel.stroke, (v) => setSel({ stroke: v }), 'Color')}
-              {slider('Width', sel.strokeW || 10, 4, 32, 1, (v) => setSel({ strokeW: v }), (v) => `${v}`)}
-            </div>
-          )}
-          {slider('Opacity', sel.opacity ?? 1, 0.1, 1, 0.05, (v) => setSel({ opacity: v }), pctShow)}
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={!!sel.shadow} onChange={(e) => setSel({ shadow: e.target.checked })} />
-            Shadow
-          </label>
-          {!video?.still && duration > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
-              <span>Shows</span>
-              <input type="number" step="0.1" min="0" max={duration} value={sel.from ?? 0} onChange={(e) => setSel({ from: e.target.value === '' ? null : Number(e.target.value) })} className={numIn} aria-label="Layer shows from (seconds)" />
-              <span>to</span>
-              <input type="number" step="0.1" min="0" max={duration} value={sel.to ?? Math.round(duration * 10) / 10} onChange={(e) => setSel({ to: e.target.value === '' ? null : Number(e.target.value) })} className={numIn} aria-label="Layer shows until (seconds)" />
-              <span>s</span>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-1.5">
-            <button type="button" className={smallBtn} onClick={() => moveLayer(1)}>
-              Forward
-            </button>
-            <button type="button" className={smallBtn} onClick={() => moveLayer(-1)}>
-              Back
-            </button>
-            <button type="button" className={smallBtn} onClick={() => setUserLayers((ls) => { const c = { ...sel, id: newLayer('box').id, x: sel.x + 0.03, y: sel.y + 0.03, ...(sel.type === 'arrow' ? { x2: sel.x2 + 0.03, y2: sel.y2 + 0.03 } : {}) }; return [...ls, c]; })}>
-              Copy
-            </button>
-            <button type="button" className={smallBtn} onClick={() => setSel({ hidden: !sel.hidden })}>
-              {sel.hidden ? 'Show' : 'Hide'}
-            </button>
-            <button
-              type="button"
-              className={smallBtn}
-              onClick={() => {
-                setUserLayers((ls) => ls.filter((l) => l.id !== selLayer));
-                setSelLayer(null);
-              }}
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      )}
-      <p className="text-[11px] leading-snug text-slate-500">Click a layer on the preview to select it, drag to move it (it snaps to the middle, the edges and other layers), drag a corner to resize. The map and the data underneath stay locked.</p>
+      <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
+      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} />
+      <p className="text-[11px] leading-snug text-slate-500">
+        Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
+      </p>
     </div>
   );
 
@@ -3526,7 +3543,7 @@ export default function Studio() {
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
-                onPointerCancel={onPointerUp}
+                onPointerCancel={(e) => (compEditor.state.gesture ? compEditor.cancel() : onPointerUp(e))}
                 onPointerLeave={() => video?.forecast && fx.editor.leave()}
               />
               {showSafe && !isPost && vFormat === '9x16' && (
@@ -3715,7 +3732,7 @@ export default function Studio() {
               </Section>
             )}
             {video?.draw && !thumbMode && (
-              <Section id="layers" title="Your layers" aside={userLayers.length ? `${userLayers.length}` : 'None'}>
+              <Section id="layers" title="Your elements" aside={userEls.length ? `${userEls.length}` : 'None'}>
                 {layerControls}
               </Section>
             )}

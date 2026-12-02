@@ -108,10 +108,14 @@ try {
       const R = await import('/src/studio/forecast/references.js');
       const d = await R.loadReference('wpc-qpf-9');
       const { M, cam } = __fx.view();
+      // A spot inside an area and not under a white label (city names and dots sit on top of the data).
+      __studio.drawAt(0, false);
+      const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d');
+      const light = ([x, y]) => { const d = g.getImageData(x, y, 1, 1).data; return d[0] > 225 && d[1] > 225 && d[2] > 225; };
       for (const it of d.items) for (const r of it.rings) {
         const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cy = r.reduce((s, p) => s + p[1], 0) / r.length;
-        const f = P.worldToFrame([cx, cy], cam, M);
-        if (f[0] > M.x + 40 && f[0] < M.x + M.w - 40 && f[1] > M.y + 40 && f[1] < M.y + M.h - 120) return f.map(Math.round);
+        const f = P.worldToFrame([cx, cy], cam, M).map(Math.round);
+        if (f[0] > M.x + 40 && f[0] < M.x + M.w - 40 && f[1] > M.y + 40 && f[1] < M.y + M.h - 120 && !light(f)) return f;
       }
       return null; })()`);
     const pix = () => b.eval(`(() => { const d = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d').getImageData(${spot?.[0]}, ${spot?.[1]}, 1, 1).data; return [d[0], d[1], d[2]]; })()`);

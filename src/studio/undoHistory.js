@@ -12,7 +12,8 @@
 // place (an edit makes a new object), the same rule the map renderer's caches
 // rely on (forecast/render.js).
 //
-// entry: { skel, f: string[] | null (forecast shapes), l: string[] (layers) }.
+// entry: { skel, f: string[] | null (forecast shapes), l: string[] (layers),
+//   c: string[] | null (a composition's elements, snapshot v3) }.
 
 const itemJson = new WeakMap(); // shape or layer object -> its JSON
 
@@ -31,9 +32,17 @@ function jsonOf(o) {
 export function encodeSnapshot(snap) {
   const fc = snap.forecast;
   const feats = fc && Array.isArray(fc.features) ? fc.features : null;
+  const hasLayers = 'layers' in snap;
   const layers = Array.isArray(snap.layers) ? snap.layers : [];
-  const skel = JSON.stringify({ ...snap, forecast: feats ? { ...fc, features: feats.length } : fc, layers: layers.length });
-  return { skel, f: feats ? feats.map(jsonOf) : null, l: layers.map(jsonOf) };
+  const comp = snap.composition;
+  const els = comp && Array.isArray(comp.elements) ? comp.elements : null;
+  const skel = JSON.stringify({
+    ...snap,
+    forecast: feats ? { ...fc, features: feats.length } : fc,
+    ...(hasLayers ? { layers: layers.length } : {}),
+    ...(comp !== undefined ? { composition: els ? { ...comp, elements: els.length } : comp } : {}),
+  });
+  return { skel, f: feats ? feats.map(jsonOf) : null, l: layers.map(jsonOf), c: els ? els.map(jsonOf) : null };
 }
 
 // A fresh copy of the snapshot (nothing shared with the editor's own objects).
@@ -47,7 +56,8 @@ export function decodeSnapshot(e) {
     return o;
   };
   if (s.forecast && e.f) s.forecast.features = e.f.map(parse);
-  s.layers = e.l.map(parse);
+  if ('layers' in s) s.layers = e.l.map(parse);
+  if (s.composition && e.c) s.composition.elements = e.c.map(parse);
   return s;
 }
 
@@ -57,7 +67,7 @@ const sameList = (a, b) => {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; // the same string object is the quick case
   return true;
 };
-export const sameSnapshot = (a, b) => !!a && !!b && a.skel === b.skel && sameList(a.f, b.f) && sameList(a.l, b.l);
+export const sameSnapshot = (a, b) => !!a && !!b && a.skel === b.skel && sameList(a.f, b.f) && sameList(a.l, b.l) && sameList(a.c ?? null, b.c ?? null);
 
 // Bytes held by these entries together (each shared string counted once).
 export function historyBytes(entries) {
@@ -65,7 +75,7 @@ export function historyBytes(entries) {
   let n = 0;
   for (const e of entries) {
     if (!e) continue;
-    for (const s of [e.skel, ...(e.f || []), ...e.l])
+    for (const s of [e.skel, ...(e.f || []), ...e.l, ...(e.c || [])])
       if (!seen.has(s)) {
         seen.add(s);
         n += s.length;
@@ -79,13 +89,21 @@ export function historyBytes(entries) {
 export const MAX_STEPS = 100;
 export const MAX_BYTES = 48 * 1024 * 1024;
 export const MIN_STEPS = 5;
+// Exceptionally large documents: past this the history keeps fewer than
+// MIN_STEPS (at least one), since five copies' worth of changes wouldn't fit.
+export const HARD_BYTES = 160 * 1024 * 1024;
 
 // h: { past, future, last } (Studio's history). Drops the oldest steps over the limits.
-export function trimHistory(h, { maxSteps = MAX_STEPS, maxBytes = MAX_BYTES, minSteps = MIN_STEPS } = {}) {
+export function trimHistory(h, { maxSteps = MAX_STEPS, maxBytes = MAX_BYTES, minSteps = MIN_STEPS, hardBytes = HARD_BYTES } = {}) {
   while (h.past.length > maxSteps) h.past.shift();
-  if (h.past.length <= minSteps) return;
   let bytes = historyBytes([...h.past, ...h.future, h.last]);
   while (bytes > maxBytes && h.past.length > minSteps) {
+    h.past.shift();
+    bytes = historyBytes([...h.past, ...h.future, h.last]);
+  }
+  // An exceptionally large document: even the steps always kept hold more
+  // than the hard limit, so fewer are kept (at least one).
+  while (bytes > hardBytes && h.past.length > 1) {
     h.past.shift();
     bytes = historyBytes([...h.past, ...h.future, h.last]);
   }

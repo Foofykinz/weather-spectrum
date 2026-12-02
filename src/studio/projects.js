@@ -4,13 +4,16 @@
 // data choices, your wording and design, kept apart. The data itself is not
 // stored: it loads again from the source when the project opens.
 
-import { run as runIn, newId } from './db';
+import { run as runIn, newId } from './db.js';
 import { migrateForecast } from './forecast/model.js';
 
 // The editor snapshot's version. 1: the original; 2: + forecast (a custom
-// forecast document, or null). Older snapshots are brought up to date when
-// a project opens, so every saved project keeps opening.
-export const SNAPSHOT_VERSION = 2;
+// forecast document, or null); 3: your layers become a composition document
+// (composition/migrate.js toSnapshotV3, run by Studio, which knows each
+// shape's layout). Older snapshots are brought up to date when a project
+// opens, so every saved project keeps opening; the stored one is replaced
+// only when the project is saved again.
+export const SNAPSHOT_VERSION = 3;
 export function migrateSnapshot(st) {
   if (!st || typeof st !== 'object') return st;
   let s = { ...st };

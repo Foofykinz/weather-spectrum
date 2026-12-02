@@ -23,6 +23,9 @@ dev server or in a build made with `VITE_E2E=1`. The site's real build
 | `forecast-m6.mjs <scratch> sweep\|video\|perf` | Every existing Studio template still loads, a graphic still saves, a video still saves (MP4); performance with 300 areas and 90,000 points |
 | `forecast-seo.mjs` | The two landing pages on a computer and a phone, and their links into the Studio |
 | `studio-audit.mjs` | What the December 2026 audit corrected: incremental undo, radar choices in saved projects, clip players and decoded sound let go, reference layers never saved half-loaded, lazily loaded parts (docs/studio-audit.md) |
+| `composition-a.mjs` | Compositions: two and four independent map panels, geography by pixel, clipping, isolation from the shared layout, determinism, memory, protected pass, text overflow (docs/studio-composition.md) |
+| `composition-b.mjs` | Your elements in Studio: old layers look identical as elements in all shapes; add, drag, resize, rotate, marquee, group, typed numbers, keys, undo, save and reopen, old projects |
+| `render-parity.mjs <scratch> capture\|compare <dir>` | Existing templates draw exactly as before (48 frames, pixel by pixel) |
 | `audit-bench.mjs <scratch> [history\|render\|media\|all] [--json file]` | Performance and memory numbers (prints numbers, not pass/fail) |
 | `make-forecast-examples.mjs <scratch> <public/examples/studio>` | Makes the landing pages' sample images (marked "Sample drawing, not a forecast") |
 
@@ -31,4 +34,4 @@ For performance numbers that match the live site, test a production build:
 
 The geometry, time, category, integrity and GeoJSON rules have their own
 Node tests: `node scripts/test-forecast.mjs`. The undo history and memory
-budgets: `node scripts/test-studio.mjs`.
+budgets: `node scripts/test-studio.mjs`. Compositions: `node scripts/test-composition.mjs`.

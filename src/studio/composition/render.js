@@ -1,0 +1,508 @@
+// Draws a composition. One pipeline for the editor's preview and for every
+// exported file: the editor draws its selection, guides and safe zones
+// separately, on top, and never into an export.
+//
+// Everything a draw needs comes in the render context; nothing is read from
+// or written to shared module state, so several compositions (or several map
+// panels in one) can be drawn one after another or side by side.
+//
+//   rc = createRenderContext({ ctx, mode, time, format, resources })
+//   renderComposition(rc, doc) -> { overflow: [{ id, lines }], missing: [{ id, what }] }
+//
+// resources (owned by the editor or the exporter; never part of the document):
+//   images(assetId) -> a loaded Image or null; videos(assetId) -> a <video> or null
+//   maps: createMapPanels(...) (below); template(ctx, el, rc): draws a template element (compatibility)
+//   text(el) -> the words of a bound element (credit, validity, legend), or null while loading
+//   fontFamily(id) -> a CSS font family for a font id
+
+import { createMapRenderer, FONT, loadCities } from '../canvas.js';
+import { camForBox } from '../projection.js';
+import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
+import { hiddenSet } from './geometry.js';
+import { overBudget } from '../budget.js';
+
+export function createRenderContext({ ctx, mode = 'preview', time = null, format = null, resources = {} }) {
+  return { ctx, mode, time, format, resources, width: ctx.canvas.width, height: ctx.canvas.height };
+}
+
+const RAD = Math.PI / 180;
+const visibleAt = (el, t) => !el.time || t == null || ((el.time.from == null || t >= el.time.from) && (el.time.to == null || t < el.time.to));
+
+// Draws doc into rc.ctx, scaled from the composition's canvas to the context's size.
+export function renderComposition(rc, doc) {
+  const { ctx } = rc;
+  const format = rc.format || doc.canvas.format;
+  const size = sizeIn(doc, format);
+  const report = { overflow: [], missing: [] };
+  // Sizes in styles (text size, line widths, corners) follow the shape's width
+  // against the composition's own, as the whole layout does; shadows follow
+  // the frame's width against 1080 (as Studio's layers always have).
+  rc.k = size[0] / doc.canvas.w;
+  rc.frameK = size[0] / 1080;
+  ctx.save();
+  ctx.setTransform(rc.width / size[0], 0, 0, rc.height / size[1], 0, 0);
+  const bg = doc.canvas.background;
+  if (bg?.type === 'solid' && rc.resources.transparent !== true) {
+    ctx.fillStyle = bg.color || '#0b1220';
+    ctx.fillRect(0, 0, size[0], size[1]);
+  } else if (bg?.type === 'gradient' && rc.resources.transparent !== true) {
+    ctx.fillStyle = gradientOf(ctx, { x: 0, y: 0, w: size[0], h: size[1] }, bg);
+    ctx.fillRect(0, 0, size[0], size[1]);
+  }
+  const hidden = hiddenSet(doc.elements);
+  const byId = new Map(doc.elements.map((e) => [e.id, e]));
+  const boxOf = (el) => boxIn(doc, el, format);
+  // Protected information goes last, over everything else.
+  const order = [...doc.elements.filter((e) => !PROTECTED_TYPES.has(e.type)), ...doc.elements.filter((e) => PROTECTED_TYPES.has(e.type))];
+  const used = new Set();
+  for (const el of order) {
+    if (el.type === 'group' || hidden.has(el.id) || !visibleAt(el, rc.time)) continue;
+    ctx.save();
+    // Groups' rotation and opacity apply to their members.
+    const chain = [];
+    for (let p = el.parent ? byId.get(el.parent) : null; p; p = p.parent ? byId.get(p.parent) : null) chain.unshift(p);
+    let alpha = 1;
+    for (const g of chain) {
+      alpha *= g.opacity ?? 1;
+      if (g.rotation) rotateAbout(ctx, boxOf(g), g.rotation);
+    }
+    const box = boxOf(el);
+    if (el.rotation && el.type !== 'map') rotateAbout(ctx, box, el.rotation);
+    ctx.globalAlpha = alpha * (el.opacity ?? 1);
+    try {
+      drawElement(rc, el, box, report, used);
+    } finally {
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+  rc.resources.maps?.sweep(used, new Set(doc.elements.filter((e) => e.type === 'map').map((e) => e.id)));
+  return report;
+}
+
+function rotateAbout(ctx, b, deg) {
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  ctx.translate(cx, cy);
+  ctx.rotate(deg * RAD);
+  ctx.translate(-cx, -cy);
+}
+
+function shadowOn(ctx, on, k = 1) {
+  if (!on) return;
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 16 * k;
+  ctx.shadowOffsetY = 4 * k;
+}
+
+// { type: 'gradient', angle (degrees, 0 = left to right), stops: [[0, '#000'], [1, '#fff']] }
+function gradientOf(ctx, b, g) {
+  const a = (g.angle || 0) * RAD;
+  const cx = b.x + b.w / 2;
+  const cy = b.y + b.h / 2;
+  const r = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2;
+  const lg = ctx.createLinearGradient(cx - Math.cos(a) * r, cy - Math.sin(a) * r, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+  for (const [at, color] of g.stops || [[0, '#0b1220'], [1, '#1e293b']]) lg.addColorStop(Math.max(0, Math.min(1, at)), color);
+  return lg;
+}
+
+function drawElement(rc, el, b, report, used) {
+  const { ctx, resources: R } = rc;
+  const st = el.style || {};
+  const k = rc.k || 1;
+  const sk = rc.frameK || 1;
+  switch (el.type) {
+    case 'template':
+      R.template?.(ctx, el, rc);
+      return;
+    case 'rect': {
+      const r = Math.max(0, Math.min((st.radius || 0) * k, Math.abs(b.w) / 2, Math.abs(b.h) / 2));
+      ctx.save();
+      shadowOn(ctx, st.shadow, sk);
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, r);
+      if (st.gradient || st.fill) {
+        ctx.fillStyle = st.gradient ? gradientOf(ctx, b, st.gradient) : st.fill;
+        ctx.fill();
+      }
+      ctx.restore();
+      if (st.stroke && st.strokeW) {
+        ctx.beginPath();
+        ctx.roundRect(b.x, b.y, b.w, b.h, r);
+        ctx.strokeStyle = st.stroke;
+        ctx.lineWidth = st.strokeW * k;
+        ctx.stroke();
+      }
+      return;
+    }
+    case 'ellipse': {
+      ctx.save();
+      shadowOn(ctx, st.shadow, sk); // on the fill and the outline
+      ctx.beginPath();
+      ctx.ellipse(b.x + b.w / 2, b.y + b.h / 2, Math.abs(b.w / 2), Math.abs(b.h / 2), 0, 0, Math.PI * 2);
+      if (st.gradient || st.fill) {
+        ctx.fillStyle = st.gradient ? gradientOf(ctx, b, st.gradient) : st.fill;
+        ctx.fill();
+      }
+      if (st.stroke && st.strokeW) {
+        ctx.strokeStyle = st.stroke;
+        ctx.lineWidth = st.strokeW * k;
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+    case 'line': {
+      const pts = (el.points || [[0, 0], [1, 0]]).map(([u, v]) => [b.x + u * b.w, b.y + v * b.h]);
+      ctx.save();
+      shadowOn(ctx, st.shadow, sk);
+      drawLine(ctx, pts, { ...st, strokeW: (st.strokeW || 8) * k });
+      ctx.restore();
+      return;
+    }
+    case 'image': {
+      const img = R.images?.(el.asset);
+      if (!img) {
+        report.missing.push({ id: el.id, what: 'image' });
+        if (rc.mode === 'preview') placeholder(ctx, b);
+        return;
+      }
+      drawPicture(ctx, img, img.naturalWidth || img.width, img.naturalHeight || img.height, b, { ...st, radius: (st.radius || 0) * k, strokeW: (st.strokeW || 0) * k }, sk);
+      return;
+    }
+    case 'clip': {
+      const v = R.videos?.(el.asset);
+      const r = (st.radius ?? 18) * k;
+      ctx.save();
+      shadowOn(ctx, st.shadow, sk);
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, r);
+      ctx.fillStyle = '#000';
+      ctx.fill();
+      ctx.restore();
+      if (v && v.readyState >= 2 && v.videoWidth) drawPicture(ctx, v, v.videoWidth, v.videoHeight, b, { ...st, radius: r, stroke: null, shadow: false });
+      else report.missing.push({ id: el.id, what: 'video' });
+      if (st.stroke && st.strokeW) {
+        ctx.beginPath();
+        ctx.roundRect(b.x, b.y, b.w, b.h, r);
+        ctx.strokeStyle = st.stroke;
+        ctx.lineWidth = st.strokeW * k;
+        ctx.stroke();
+      }
+      return;
+    }
+    case 'map':
+      used.add(el.id);
+      R.maps?.draw(ctx, el, b, rc);
+      return;
+    case 'text':
+    case 'credit':
+    case 'validity':
+    case 'designation':
+    case 'legend': {
+      const words = el.type === 'text' ? el.text : R.text?.(el) ?? el.text ?? '';
+      if (words == null || words === '') return;
+      const out = drawText(ctx, String(words), b, st, R.fontFamily, k, sk);
+      if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
+      return;
+    }
+    default:
+  }
+}
+
+function placeholder(ctx, b) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.setLineDash([10, 8]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(b.x, b.y, b.w, b.h);
+  ctx.restore();
+}
+
+// A picture (image or video frame) in a box. fit: cover (crop to fill, around
+// focus), contain (whole, letterboxed), fill (stretched to the box).
+function drawPicture(ctx, src, sw, sh, b, st, sk = 1) {
+  if (!sw || !sh) return;
+  if ((st.fit || 'cover') === 'fill' && !st.radius) {
+    // Stretched to its box with square corners: the picture casts its own shadow.
+    ctx.save();
+    shadowOn(ctx, st.shadow, sk);
+    ctx.drawImage(src, b.x, b.y, b.w, b.h);
+    ctx.restore();
+    if (st.stroke && st.strokeW) {
+      ctx.strokeStyle = st.stroke;
+      ctx.lineWidth = st.strokeW;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+    }
+    return;
+  }
+  ctx.save();
+  shadowOn(ctx, st.shadow, sk);
+  ctx.beginPath();
+  ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+  if (st.shadow) {
+    ctx.fillStyle = 'rgba(0,0,0,0.01)';
+    ctx.fill(); // the shadow's shape
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+  ctx.clip();
+  const fit = st.fit || 'cover';
+  if (fit === 'fill') ctx.drawImage(src, b.x, b.y, b.w, b.h);
+  else {
+    const s = fit === 'contain' ? Math.min(b.w / sw, b.h / sh) : Math.max(b.w / sw, b.h / sh);
+    const [fx, fy] = st.focus || [0.5, 0.5];
+    const dw = sw * s;
+    const dh = sh * s;
+    const dx = fit === 'contain' ? b.x + (b.w - dw) / 2 : b.x + (b.w - dw) * fx;
+    const dy = fit === 'contain' ? b.y + (b.h - dh) / 2 : b.y + (b.h - dh) * fy;
+    ctx.drawImage(src, dx, dy, dw, dh);
+  }
+  ctx.restore();
+  if (st.stroke && st.strokeW) {
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.strokeStyle = st.stroke;
+    ctx.lineWidth = st.strokeW;
+    ctx.stroke();
+  }
+}
+
+function drawLine(ctx, pts, st) {
+  const lw = st.strokeW || 8;
+  ctx.strokeStyle = st.stroke || '#ffffff';
+  ctx.fillStyle = st.stroke || '#ffffff';
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (st.dash) ctx.setLineDash(st.dash.map((d) => d * lw));
+  const head = Math.max(18, lw * 2.6);
+  const ends = { head: st.head === 'arrow', tail: st.tail === 'arrow' };
+  // The line stops short of an arrowhead so the point stays sharp.
+  const trimmed = pts.map((p) => p.slice());
+  const pull = (i, j) => {
+    const [x1, y1] = pts[j];
+    const [x2, y2] = pts[i];
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    trimmed[i] = [x2 - Math.cos(a) * head * 0.85, y2 - Math.sin(a) * head * 0.85];
+  };
+  if (ends.head && pts.length > 1) pull(pts.length - 1, pts.length - 2);
+  if (ends.tail && pts.length > 1) pull(0, 1);
+  ctx.beginPath();
+  trimmed.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const arrow = (i, j) => {
+    const [x1, y1] = pts[j];
+    const [x2, y2] = pts[i];
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - Math.cos(a - 0.45) * head, y2 - Math.sin(a - 0.45) * head);
+    ctx.lineTo(x2 - Math.cos(a + 0.45) * head, y2 - Math.sin(a + 0.45) * head);
+    ctx.closePath();
+    ctx.fill();
+  };
+  if (ends.head && pts.length > 1) arrow(pts.length - 1, pts.length - 2);
+  if (ends.tail && pts.length > 1) arrow(0, 1);
+}
+
+const casing = (t, c) => (c === 'upper' ? t.toUpperCase() : c === 'lower' ? t.toLowerCase() : c === 'title' ? t.replace(/\b\p{L}/gu, (m) => m.toUpperCase()) : t);
+
+// Lines of text that fit width maxW (words kept whole; a word longer than the line is broken).
+export function wrapLines(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width <= maxW || !line) {
+        if (!line && ctx.measureText(word).width > maxW) {
+          // A single word wider than the box: broken where it must be.
+          let part = '';
+          for (const ch of word) {
+            if (ctx.measureText(part + ch).width > maxW && part) {
+              out.push(part);
+              part = ch;
+            } else part += ch;
+          }
+          line = part;
+        } else line = next;
+      } else {
+        out.push(line);
+        line = word;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// Text in its box. fit: wrap (lines wrap; text that runs past the box is
+// still drawn and reported), shrink (the size comes down until it fits, to
+// half at most, then as wrap), none (one line per paragraph, reported if wider).
+// Nothing is ever dropped. -> { lines, size, overflow }
+// k: this shape's scale against the composition's own (sizes follow it);
+// sk: the frame's width against 1080 (shadows, and the inset of text from
+// older projects' layers, follow it).
+export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
+  const st = k === 1 ? st0 : { ...st0, size: (st0.size || 48) * k, padding: (st0.padding ?? 0) * k, radius: (st0.radius || 0) * k, strokeW: (st0.strokeW || 0) * k, letterSpacing: (st0.letterSpacing || 0) * k };
+  const family = fontFamily?.(st.font) || FONT;
+  if (st.legacyText) return drawLegacyText(ctx, text, b, st, family, sk);
+  const pad = st.padding ?? 0;
+  const maxW = Math.max(1, b.w - pad * 2);
+  const maxH = Math.max(1, b.h - pad * 2);
+  const words = casing(text, st.case);
+  let size = st.size || 48;
+  const lh = st.lineHeight || 1.15;
+  const setFont = (px) => {
+    ctx.font = `${st.weight || 700} ${Math.round(px)}px ${family}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${st.letterSpacing || 0}px`;
+  };
+  let lines;
+  for (;;) {
+    setFont(size);
+    lines = st.fit === 'none' ? words.split('\n') : wrapLines(ctx, words, maxW);
+    const tall = lines.length * size * lh;
+    const wide = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    if (st.fit !== 'shrink' || (tall <= maxH && wide <= maxW) || size <= (st.size || 48) / 2) break;
+    size *= 0.94;
+  }
+  const tall = lines.length * size * lh;
+  const wide = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const overflow = tall > maxH + 0.5 || wide > maxW + 0.5;
+  if (st.fill) {
+    ctx.save();
+    shadowOn(ctx, st.shadow, sk);
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.fillStyle = st.fill;
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.save();
+  if (!st.fill) shadowOn(ctx, st.shadow, sk);
+  ctx.textAlign = st.align === 'left' ? 'left' : st.align === 'right' ? 'right' : 'center';
+  ctx.textBaseline = 'middle';
+  const x = st.align === 'left' ? b.x + pad : st.align === 'right' ? b.x + b.w - pad : b.x + b.w / 2;
+  const top = st.valign === 'top' ? b.y + pad : st.valign === 'bottom' ? b.y + b.h - pad - tall : b.y + b.h / 2 - tall / 2;
+  lines.forEach((line, i) => {
+    const y = top + (i + 0.5) * size * lh;
+    if (st.stroke && st.strokeW) {
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = st.stroke;
+      ctx.lineWidth = st.strokeW * 2;
+      ctx.strokeText(line, x, y);
+    }
+    ctx.fillStyle = st.color || '#ffffff';
+    ctx.fillText(line, x, y);
+  });
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.restore();
+  return { lines, size, overflow };
+}
+
+// Text from an older project's layer, drawn exactly as layers were: one line
+// per typed line (no wrapping), narrowed to fit the box's width, 18 px in from
+// the side for left and right alignment (at 1080 wide), shadow on the box and
+// the words. -> { lines, size, overflow: false } (nothing runs past: it's narrowed).
+function drawLegacyText(ctx, text, b, st, family, sk) {
+  const size = st.size || 64;
+  const lines = String(text || '').split('\n');
+  ctx.save();
+  shadowOn(ctx, st.shadow, sk);
+  if (st.fill) {
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.fillStyle = st.fill;
+    ctx.fill();
+  }
+  ctx.fillStyle = st.color || '#ffffff';
+  ctx.font = `${st.weight || 800} ${Math.round(size)}px ${family}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = st.align || 'center';
+  const lh = size * 1.15;
+  const tx = st.align === 'left' ? b.x + 18 * sk : st.align === 'right' ? b.x + b.w - 18 * sk : b.x + b.w / 2;
+  lines.forEach((line, i) => ctx.fillText(line, tx, b.y + b.h / 2 + (i - (lines.length - 1) / 2) * lh, Math.max(20, b.w - 24 * sk)));
+  ctx.restore();
+  return { lines, size, overflow: false };
+}
+
+// Map panels: one isolated map renderer per panel (its own cached canvases),
+// created when first drawn and let go when the panel goes, or when panels
+// not drawn lately exceed the memory budget.
+//
+// createMapPanels({ states: () => world state outlines, data: (el) => { layers, radar, outlines, points, tags } | null,
+//   accent, budget }) -> { ready(), draw(ctx, el, box, rc), sweep(usedIds, presentIds), bytes(), count(), dispose() }
+// ready(): what labels need (city names); wait for it before an export.
+export function createMapPanels({ states, data = () => null, accent = '#38bdf8', budget = 160e6 }) {
+  const panels = new Map(); // element id -> { key, draw, bytes }
+  const keyOf = (el) => `${el.map.basemap}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}`;
+  function rendererFor(el, box) {
+    const key = keyOf(el);
+    let p = panels.get(el.id);
+    if (p && p.key !== key) {
+      p.draw.dispose();
+      p = null;
+    }
+    if (!p) {
+      const area = { ...box };
+      const draw = createMapRenderer(states(), accent, el.map.basemap || 'plain', el.map.look || null, {
+        area: () => area,
+        labels: el.map.labels !== false,
+        stateLabels: el.map.stateLabels !== false,
+        roads: !!el.map.roads,
+      });
+      p = { key, draw, area };
+      panels.set(el.id, p);
+    }
+    panels.delete(el.id); // most recently used last
+    panels.set(el.id, p);
+    Object.assign(p.area, box);
+    p.bytes = Math.trunc(box.w) * Math.trunc(box.h) * 4 * 3; // base, lines and imagery canvases
+    return p;
+  }
+  return {
+    ready: () => loadCities(),
+    draw(ctx, el, box, rc) {
+      const p = rendererFor(el, box);
+      const cam = camForBox(el.map.view, box, 1);
+      const d = data(el, rc) || {};
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
+      ctx.clip();
+      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [] });
+      ctx.restore();
+      if (el.style?.stroke && el.style?.strokeW) {
+        ctx.beginPath();
+        ctx.roundRect(box.x, box.y, box.w, box.h, el.style.radius || 0);
+        ctx.strokeStyle = el.style.stroke;
+        ctx.lineWidth = el.style.strokeW;
+        ctx.stroke();
+      }
+    },
+    // After a frame: panels no longer in the document go now; panels not
+    // drawn this frame (hidden, or not on at this moment) stay within the budget.
+    // One createMapPanels per composition being drawn (the editor's, an export's).
+    sweep(used, present = used) {
+      for (const [id, p] of panels)
+        if (!present.has(id)) {
+          p.draw.dispose();
+          panels.delete(id);
+        }
+      for (const id of overBudget([...panels], { keep: used, budget, sizeOf: (p) => p.bytes })) {
+        panels.get(id).draw.dispose();
+        panels.delete(id);
+      }
+    },
+    bytes: () => [...panels.values()].reduce((n, p) => n + p.bytes, 0),
+    count: () => panels.size,
+    dispose() {
+      for (const p of panels.values()) p.draw.dispose();
+      panels.clear();
+    },
+  };
+}

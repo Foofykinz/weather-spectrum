@@ -1,0 +1,307 @@
+import React from 'react';
+import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
+import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
+import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
+
+// The properties of what's selected on the canvas, and the list of elements.
+// Every control changes the document through the composition editor
+// (src/studio/composition/editor.js), so each change is one undo step and is
+// drawn exactly as it will export.
+
+export const TYPE_NAMES = { text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
+export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text || '').slice(0, 40) || 'Text' : TYPE_NAMES[el.type] || el.type);
+const pct = (v) => `${Math.round(v * 100)}%`;
+const sec = (v) => `${v.toFixed(1)} s`;
+
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false }) {
+  const els = editor.view(doc);
+  const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
+  const A = editor.actions;
+  if (!sel.length) return null;
+  if (sel.length > 1)
+    return (
+      <div className="space-y-3 rounded-lg border border-slate-800 p-2.5" aria-label="Selection">
+        <p className="text-sm text-slate-200">{sel.length} selected</p>
+        <Group title="Align">
+          <div className="flex flex-wrap gap-1">
+            {[
+              ['left', 'Left'],
+              ['hcenter', 'Center'],
+              ['right', 'Right'],
+              ['top', 'Top'],
+              ['vmiddle', 'Middle'],
+              ['bottom', 'Bottom'],
+            ].map(([v, t]) => (
+              <button key={v} type="button" className={chipCls(false)} onClick={() => A.align(v)}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={chipCls(false)} disabled={sel.length < 3} onClick={() => A.distribute('x')} title="Equal gaps across (three or more)">
+              Space across
+            </button>
+            <button type="button" className={chipCls(false)} disabled={sel.length < 3} onClick={() => A.distribute('y')} title="Equal gaps down (three or more)">
+              Space down
+            </button>
+          </div>
+        </Group>
+        <Actions editor={editor} sel={sel} />
+      </div>
+    );
+  const el = sel[0];
+  const st = el.style || {};
+  const set = (patch) => A.update(el.id, patch);
+  const setStyle = (patch) => A.update(el.id, { style: patch });
+  const box = boxIn(doc, el, format);
+  const isProtected = PROTECTED_TYPES.has(el.type);
+  const over = overflow.find((o) => o.id === el.id);
+  return (
+    <div className="space-y-3 rounded-lg border border-slate-800 p-2.5" aria-label={`${TYPE_NAMES[el.type] || 'Element'} properties`}>
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold text-slate-400">{TYPE_NAMES[el.type]}</span>
+        <input value={el.name || ''} placeholder={nameOf(el)} maxLength={60} onChange={(e) => set({ name: e.target.value })} className="min-w-0 flex-1 rounded border border-slate-800 bg-transparent px-1.5 py-0.5 text-sm text-slate-100 focus:border-slate-600" aria-label="Element name" />
+      </div>
+      {isProtected && <p className="rounded-md bg-sky-400/10 px-2 py-1 text-[11px] leading-snug text-sky-200">Required information: you can move it and restyle it, but it can't be deleted, hidden, covered or made hard to read.</p>}
+      {el.type !== 'group' && (
+        <Group title="Position and size" aside={format !== doc.canvas.format ? <span className="text-[10px] text-slate-500">This shape only</span> : null}>
+          <div className="grid grid-cols-2 gap-1.5">
+            <NumberField label="X" value={box.x} onChange={(v) => A.setBox(el.id, { x: v })} title="Left edge (pixels)" />
+            <NumberField label="Y" value={box.y} onChange={(v) => A.setBox(el.id, { y: v })} title="Top edge (pixels)" />
+            <NumberField label="W" value={box.w} min={1} onChange={(v) => A.setBox(el.id, { w: v })} title="Width (pixels)" />
+            <NumberField label="H" value={box.h} min={el.type === 'line' ? 0 : 1} onChange={(v) => A.setBox(el.id, { h: v })} title="Height (pixels)" />
+            {el.type !== 'map' && <NumberField label="°" value={el.rotation || 0} min={-360} max={360} onChange={(v) => A.setBox(el.id, null, ((v % 360) + 360) % 360)} title="Rotation (degrees)" />}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {[
+              ['left', 'Left'],
+              ['hcenter', 'Center'],
+              ['right', 'Right'],
+              ['top', 'Top'],
+              ['vmiddle', 'Middle'],
+              ['bottom', 'Bottom'],
+            ].map(([v, t]) => (
+              <button key={v} type="button" className={chipCls(false)} onClick={() => A.align(v, true)} title={`Align to the canvas: ${t.toLowerCase()}`}>
+                {t}
+              </button>
+            ))}
+          </div>
+        </Group>
+      )}
+      {(el.type === 'text' || isProtected) && (
+        <Group title="Text">
+          {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
+          {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}
+          {fonts.length > 0 && (
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <span className="w-20 shrink-0 text-slate-400">Font</span>
+              <select value={st.font || 'inter'} onChange={(e) => setStyle({ font: e.target.value })} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label="Font">
+                {fonts.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <Slider label="Size" value={st.size || 48} min={10} max={240} step={1} onChange={(v) => setStyle({ size: v })} />
+          <Segmented label="Weight" value={st.weight || 700} options={[[400, 'Regular'], [600, 'Semi'], [800, 'Bold'], [900, 'Heavy']]} onChange={(v) => setStyle({ weight: v })} />
+          <Segmented label="Align" value={st.align || 'center'} options={[['left', 'Left'], ['center', 'Center'], ['right', 'Right']]} onChange={(v) => setStyle({ align: v })} />
+          <Segmented label="Vertical" value={st.valign || 'middle'} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]} onChange={(v) => setStyle({ valign: v })} />
+          <Segmented label="Case" value={st.case || 'none'} options={[['none', 'As typed'], ['upper', 'AB'], ['title', 'Ab'], ['lower', 'ab']]} onChange={(v) => setStyle({ case: v })} />
+          <Segmented label="Fit" value={st.fit || 'wrap'} options={[['wrap', 'Wrap', 'Lines wrap; text past the box is shown and flagged'], ['shrink', 'Shrink to fit', 'The size comes down until it fits'], ['none', 'One line', 'No wrapping']]} onChange={(v) => setStyle({ fit: v })} />
+          <Slider label="Line height" value={st.lineHeight || 1.15} min={0.8} max={2} step={0.05} onChange={(v) => setStyle({ lineHeight: v })} show={(v) => v.toFixed(2)} />
+          <Slider label="Spacing" value={st.letterSpacing || 0} min={-4} max={20} step={0.5} onChange={(v) => setStyle({ letterSpacing: v })} show={(v) => `${v}px`} />
+          <ColorField label="Color" value={st.color || '#ffffff'} onChange={(v) => setStyle({ color: v })} />
+          <ColorField label="Background" value={st.fill ?? null} allowNone onChange={(v) => setStyle({ fill: v })} />
+          {st.fill && <Slider label="Corners" value={st.radius || 0} min={0} max={80} step={1} onChange={(v) => setStyle({ radius: v })} />}
+          <Slider label="Padding" value={st.padding ?? 16} min={0} max={80} step={1} onChange={(v) => setStyle({ padding: v })} />
+          <ColorField label="Outline" value={st.stroke ?? null} allowNone onChange={(v) => setStyle({ stroke: v, strokeW: v ? st.strokeW || 3 : 0 })} />
+          {st.stroke && <Slider label="Outline width" value={st.strokeW || 0} min={1} max={16} step={0.5} onChange={(v) => setStyle({ strokeW: v })} />}
+        </Group>
+      )}
+      {(el.type === 'rect' || el.type === 'ellipse') && (
+        <Group title="Fill and outline">
+          <Segmented label="Fill" value={st.gradient ? 'gradient' : st.fill ? 'solid' : 'none'} options={[['none', 'None'], ['solid', 'Color'], ['gradient', 'Gradient']]} onChange={(v) => setStyle(v === 'none' ? { fill: null, gradient: null } : v === 'solid' ? { fill: st.fill || '#0b1220', gradient: null } : { gradient: st.gradient || { angle: 90, stops: [[0, '#0ea5e9'], [1, '#1e1b4b']] } })} />
+          {st.fill && !st.gradient && <ColorField label="Color" value={st.fill} onChange={(v) => setStyle({ fill: v })} />}
+          {st.gradient && (
+            <>
+              <ColorField label="From" value={st.gradient.stops[0][1]} onChange={(v) => setStyle({ gradient: { ...st.gradient, stops: [[0, v], st.gradient.stops[1]] } })} />
+              <ColorField label="To" value={st.gradient.stops[1][1]} onChange={(v) => setStyle({ gradient: { ...st.gradient, stops: [st.gradient.stops[0], [1, v]] } })} />
+              <Slider label="Angle" value={st.gradient.angle || 0} min={0} max={360} step={5} onChange={(v) => setStyle({ gradient: { ...st.gradient, angle: v } })} show={(v) => `${v}°`} />
+            </>
+          )}
+          <ColorField label="Outline" value={st.stroke ?? null} allowNone onChange={(v) => setStyle({ stroke: v, strokeW: v ? st.strokeW || 4 : 0 })} />
+          {st.stroke && <Slider label="Outline width" value={st.strokeW || 0} min={1} max={40} step={1} onChange={(v) => setStyle({ strokeW: v })} />}
+          {el.type === 'rect' && <Slider label="Corners" value={st.radius || 0} min={0} max={200} step={1} onChange={(v) => setStyle({ radius: v })} />}
+        </Group>
+      )}
+      {el.type === 'line' && (
+        <Group title="Line">
+          <ColorField label="Color" value={st.stroke || '#ffffff'} onChange={(v) => setStyle({ stroke: v })} />
+          <Slider label="Width" value={st.strokeW || 8} min={1} max={48} step={1} onChange={(v) => setStyle({ strokeW: v })} />
+          <Segmented label="Tip" value={st.head || 'none'} options={[['arrow', 'Arrow'], ['none', 'Plain']]} onChange={(v) => setStyle({ head: v })} />
+          <Segmented label="Tail" value={st.tail || 'none'} options={[['arrow', 'Arrow'], ['none', 'Plain']]} onChange={(v) => setStyle({ tail: v })} />
+          <Segmented label="Dash" value={st.dash ? 'dash' : 'solid'} options={[['solid', 'Solid'], ['dash', 'Dashed']]} onChange={(v) => setStyle({ dash: v === 'dash' ? [2, 1.6] : null })} />
+        </Group>
+      )}
+      {(el.type === 'image' || el.type === 'clip') && (
+        <Group title={el.type === 'image' ? 'Picture' : 'Clip'}>
+          <Segmented label="Fit" value={st.fit || 'cover'} options={[['cover', 'Fill and crop'], ['contain', 'Whole'], ['fill', 'Stretch']]} onChange={(v) => setStyle({ fit: v })} />
+          {(st.fit || 'cover') === 'cover' && (
+            <>
+              <Slider label="Focus across" value={(st.focus || [0.5, 0.5])[0]} min={0} max={1} step={0.01} onChange={(v) => setStyle({ focus: [v, (st.focus || [0.5, 0.5])[1]] })} show={pct} />
+              <Slider label="Focus down" value={(st.focus || [0.5, 0.5])[1]} min={0} max={1} step={0.01} onChange={(v) => setStyle({ focus: [(st.focus || [0.5, 0.5])[0], v] })} show={pct} />
+            </>
+          )}
+          <Slider label="Corners" value={st.radius || 0} min={0} max={200} step={1} onChange={(v) => setStyle({ radius: v })} />
+          <ColorField label="Border" value={st.stroke ?? null} allowNone onChange={(v) => setStyle({ stroke: v, strokeW: v ? st.strokeW || 5 : 0 })} />
+          {st.stroke && <Slider label="Border width" value={st.strokeW || 0} min={1} max={30} step={1} onChange={(v) => setStyle({ strokeW: v })} />}
+          {el.type === 'clip' && <Slider label="Clip starts" value={el.trimIn || 0} min={0} max={Math.max(0, (el.clipDur || 1) - 0.5)} step={0.1} onChange={(v) => set({ trimIn: v })} show={sec} />}
+          {el.type === 'clip' && <p className="text-[11px] text-slate-500">Shown without its sound. For a clip with sound, add it as a scene.</p>}
+        </Group>
+      )}
+      {el.type !== 'group' && (
+        <Group title="Effects">
+          <Slider label="Opacity" value={el.opacity ?? 1} min={isProtected ? 0.6 : 0.05} max={1} step={0.05} onChange={(v) => set({ opacity: v })} show={pct} />
+          {'shadow' in st && <Toggle label="Shadow" checked={st.shadow} onChange={(v) => setStyle({ shadow: v })} />}
+        </Group>
+      )}
+      {isVideo && duration > 0 && el.type !== 'group' && (
+        <Group title="When it shows">
+          <div className="grid grid-cols-2 gap-1.5">
+            <NumberField label="In" value={el.time?.from ?? 0} min={0} max={duration} step={0.1} suffix="s" onChange={(v) => set({ time: { from: v, to: el.time?.to ?? null } })} title="Shows from (seconds)" />
+            <NumberField label="Out" value={el.time?.to ?? Math.round(duration * 10) / 10} min={0} max={duration} step={0.1} suffix="s" onChange={(v) => set({ time: { from: el.time?.from ?? null, to: v } })} title="Shows until (seconds)" />
+          </div>
+          {el.time && (
+            <button type="button" className={chipCls(false)} onClick={() => set({ time: null })}>
+              The whole video
+            </button>
+          )}
+        </Group>
+      )}
+      <Actions editor={editor} sel={sel} />
+    </div>
+  );
+}
+
+function Actions({ editor, sel }) {
+  const A = editor.actions;
+  const locked = sel.every((e) => e.locked);
+  const hidden = sel.every((e) => e.hidden);
+  const isGroup = sel.length === 1 && sel[0].type === 'group';
+  const prot = sel.some((e) => PROTECTED_TYPES.has(e.type));
+  return (
+    <Group title="Arrange">
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={chipCls(false)} onClick={() => A.order('front')} title="Bring to front (Ctrl+Shift+])">
+          To front
+        </button>
+        <button type="button" className={chipCls(false)} onClick={() => A.order('forward')} title="Bring forward (Ctrl+])">
+          Forward
+        </button>
+        <button type="button" className={chipCls(false)} onClick={() => A.order('backward')} title="Send backward (Ctrl+[)">
+          Backward
+        </button>
+        <button type="button" className={chipCls(false)} onClick={() => A.order('back')} title="Send to back (Ctrl+Shift+[)">
+          To back
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={chipCls(false)} onClick={A.duplicate} title="Duplicate (Ctrl+D)">
+          Duplicate
+        </button>
+        {sel.length > 1 && (
+          <button type="button" className={chipCls(false)} onClick={A.group} title="Group (Ctrl+G)">
+            Group
+          </button>
+        )}
+        {isGroup && (
+          <button type="button" className={chipCls(false)} onClick={A.ungroup} title="Ungroup (Ctrl+Shift+G)">
+            Ungroup
+          </button>
+        )}
+        <button type="button" className={chipCls(locked)} onClick={() => A.lock(!locked)} title="A locked element can't be picked on the canvas">
+          {locked ? 'Unlock' : 'Lock'}
+        </button>
+        {!prot && (
+          <button type="button" className={chipCls(hidden)} onClick={() => A.hide(!hidden)}>
+            {hidden ? 'Show' : 'Hide'}
+          </button>
+        )}
+        {!prot && (
+          <button type="button" className="rounded-md border border-red-400/40 px-2 py-1 text-xs font-semibold text-red-200 hover:bg-red-500/15" onClick={A.remove} title="Delete">
+            Delete
+          </button>
+        )}
+      </div>
+    </Group>
+  );
+}
+
+// The elements, top of the stack first; groups with their members indented.
+// Click to select (Shift adds); the eye and lock act at once; arrows reorder.
+export function LayerList({ editor, doc, selIds }) {
+  const A = editor.actions;
+  const items = doc.elements.filter((e) => e.type !== 'template');
+  if (!items.length) return null;
+  const depth = (e) => {
+    let n = 0;
+    for (let p = e; p?.parent; p = doc.elements.find((x) => x.id === p.parent)) n++;
+    return n;
+  };
+  return (
+    <ol className="space-y-0.5" aria-label="Layers">
+      {items
+        .slice()
+        .reverse()
+        .map((e) => {
+          const on = selIds.includes(e.id);
+          const prot = PROTECTED_TYPES.has(e.type);
+          return (
+            <li key={e.id} className={`flex items-center gap-1 rounded-md border px-1.5 py-1 ${on ? 'border-sky-400/60 bg-sky-400/10' : 'border-transparent hover:bg-slate-900'}`} style={{ marginLeft: depth(e) * 14 }}>
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate text-left text-sm text-slate-200"
+                onClick={(ev) => A.select(ev.shiftKey ? (on ? selIds.filter((x) => x !== e.id) : [...selIds, e.id]) : [e.id])}
+                aria-pressed={on}
+              >
+                <span className="mr-1.5 text-[11px] text-slate-500">{TYPE_NAMES[e.type]}</span>
+                {e.type === 'text' || e.name ? nameOf(e) : ''}
+              </button>
+              {!prot && (
+                <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => A.update(e.id, { hidden: !e.hidden })} aria-label={e.hidden ? `Show ${nameOf(e)}` : `Hide ${nameOf(e)}`}>
+                  {e.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => A.update(e.id, { locked: !e.locked })} aria-label={e.locked ? `Unlock ${nameOf(e)}` : `Lock ${nameOf(e)}`}>
+                {e.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5 opacity-40" />}
+              </button>
+              <button
+                type="button"
+                className="rounded p-1 text-slate-400 hover:text-white"
+                onClick={() => {
+                  A.select([e.id]);
+                  A.order('forward');
+                }}
+                aria-label={`Move ${nameOf(e)} up`}
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="rounded p-1 text-slate-400 hover:text-white"
+                onClick={() => {
+                  A.select([e.id]);
+                  A.order('backward');
+                }}
+                aria-label={`Move ${nameOf(e)} down`}
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          );
+        })}
+    </ol>
+  );
+}

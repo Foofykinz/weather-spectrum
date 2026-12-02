@@ -1,0 +1,521 @@
+// Tests for the composition document (src/studio/composition): the model,
+// commands, geometry, migrations from older saved projects, and undo with
+// compositions. Run: node scripts/test-composition.mjs
+import assert from 'node:assert/strict';
+import { newComposition, newElement, checkComposition, validSize, boxIn, SIZES } from '../src/studio/composition/document.js';
+import { applyCommand, cloneElements, CommandRefused, withDescendants } from '../src/studio/composition/commands.js';
+import { corners, hitElement, hitTest, inMarquee, alignMoves, distributeMoves, snapMove, resizeBox, rotationTo, elementBounds } from '../src/studio/composition/geometry.js';
+import { compositionFromSnapshot, toSnapshotV3, elementFromLayer } from '../src/studio/composition/migrate.js';
+import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
+import { migrateSnapshot } from '../src/studio/projects.js';
+import { createCompositionEditor } from '../src/studio/composition/editor.js';
+
+let passed = 0;
+const failures = [];
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+  }
+}
+const near = (a, b, eps = 1e-6, msg = '') => assert.ok(Math.abs(a - b) <= eps, `${msg} ${a} vs ${b}`);
+const doc0 = () => {
+  let d = newComposition({ format: '4x5' });
+  d = applyCommand(d, { type: 'add', elements: [newElement('rect', { id: 'a', box: { x: 0, y: 0, w: 100, h: 100 } }), newElement('ellipse', { id: 'b', box: { x: 200, y: 0, w: 100, h: 100 } }), newElement('text', { id: 'c', box: { x: 400, y: 0, w: 100, h: 50 } }), newElement('credit', { id: 'cr', name: 'Source credit' })] });
+  return d;
+};
+
+// ---------- document
+test('a new composition is valid, serializable and has the shape asked for', () => {
+  const d = newComposition({ format: '16x9' });
+  assert.deepEqual([d.canvas.w, d.canvas.h], SIZES['16x9']);
+  assert.deepEqual(checkComposition(d), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(d)), d);
+});
+test('element ids are unique and kept through serialization', () => {
+  const d = doc0();
+  const ids = d.elements.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const back = JSON.parse(JSON.stringify(d));
+  assert.deepEqual(back.elements.map((e) => e.id), ids);
+  assert.deepEqual(checkComposition(back), []);
+});
+test('custom sizes are validated against browser limits', () => {
+  assert.equal(validSize(1920, 1080), null);
+  assert.equal(validSize(4096, 2304), null);
+  assert.ok(validSize(5000, 1000));
+  assert.ok(validSize(4096, 4096));
+  assert.ok(validSize(10, 1000));
+  assert.ok(validSize(NaN, 100));
+});
+test('checkComposition finds duplicate ids, bad boxes and missing groups', () => {
+  const d = doc0();
+  const bad = { ...d, elements: [...d.elements, { ...d.elements[0] }, { ...newElement('rect'), box: { x: 'no' } }, { ...newElement('rect'), parent: 'nope' }] };
+  const p = checkComposition(bad);
+  assert.ok(p.some((x) => x.includes('share the id')));
+  assert.ok(p.some((x) => x.includes('no valid box')));
+  assert.ok(p.some((x) => x.includes('missing group')));
+});
+
+// ---------- commands
+test('an update makes a new element and keeps every other element object (structural sharing)', () => {
+  const d = doc0();
+  const n = applyCommand(d, { type: 'update', id: 'b', patch: { style: { fill: '#ff0000' } } });
+  assert.notEqual(n, d);
+  assert.equal(n.elements[0], d.elements[0]);
+  assert.notEqual(n.elements[1], d.elements[1]);
+  assert.equal(n.elements[1].style.fill, '#ff0000');
+  assert.equal(n.elements[1].style.stroke, d.elements[1].style.stroke); // the rest of the style kept
+  assert.equal(d.elements[1].style.fill, null); // the old document untouched
+});
+test('a command that changes nothing returns the same document', () => {
+  const d = doc0();
+  assert.equal(applyCommand(d, { type: 'update', id: 'a', patch: { box: { x: 0 } } }), d);
+  assert.equal(applyCommand(d, { type: 'move', ids: ['a'], dx: 0, dy: 0 }), d);
+  assert.equal(applyCommand(d, { type: 'order', ids: ['cr'], to: 'front' }), d);
+});
+test('protected information can be moved and restyled, never deleted, hidden or faded out', () => {
+  const d = doc0();
+  const moved = applyCommand(d, { type: 'move', ids: ['cr'], dx: 10, dy: -20 });
+  assert.equal(moved.elements.find((e) => e.id === 'cr').box.x, d.elements.find((e) => e.id === 'cr').box.x + 10);
+  assert.ok(applyCommand(d, { type: 'update', id: 'cr', patch: { style: { color: '#000000' } } }));
+  assert.throws(() => applyCommand(d, { type: 'remove', ids: ['cr'] }), CommandRefused);
+  assert.throws(() => applyCommand(d, { type: 'update', id: 'cr', patch: { hidden: true } }), CommandRefused);
+  assert.throws(() => applyCommand(d, { type: 'update', id: 'cr', patch: { opacity: 0.1 } }), CommandRefused);
+});
+test('group: members follow the group in order; moving the group moves them; ungroup restores', () => {
+  let d = doc0();
+  d = applyCommand(d, { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  const order = d.elements.map((e) => e.id);
+  assert.deepEqual(order.slice(0, 3), ['g1', 'a', 'b']);
+  assert.ok(d.elements.filter((e) => e.parent === 'g1').length === 2);
+  assert.deepEqual(d.elements.find((e) => e.id === 'g1').box, { x: 0, y: 0, w: 300, h: 100 });
+  const m = applyCommand(d, { type: 'move', ids: ['g1'], dx: 50, dy: 5 });
+  assert.equal(m.elements.find((e) => e.id === 'a').box.x, 50);
+  assert.equal(m.elements.find((e) => e.id === 'b').box.y, 5);
+  const u = applyCommand(m, { type: 'ungroup', id: 'g1' });
+  assert.ok(!u.elements.some((e) => e.id === 'g1'));
+  assert.ok(u.elements.every((e) => e.parent == null));
+  assert.equal(u.elements.find((e) => e.id === 'a').box.x, 50);
+});
+test('only elements at the same level are grouped', () => {
+  let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  assert.throws(() => applyCommand(d, { type: 'group', ids: ['a', 'c'] }), CommandRefused);
+});
+test('removing a group removes its members (and their shape overrides)', () => {
+  let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  d = applyCommand(d, { type: 'setVariantBox', format: '1x1', id: 'a', box: { x: 1, y: 2, w: 3, h: 4 } });
+  const r = applyCommand(d, { type: 'remove', ids: ['g1'] });
+  assert.deepEqual(r.elements.map((e) => e.id), ['c', 'cr']);
+  assert.deepEqual(r.variants['1x1'].boxes, {});
+});
+test('layer order: front, back, forward, backward (groups move as one)', () => {
+  let d = doc0();
+  const ids = (x) => x.elements.map((e) => e.id).join(',');
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['a'], to: 'front' })), 'b,c,cr,a');
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['c'], to: 'back' })), 'c,a,b,cr');
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['a'], to: 'forward' })), 'b,a,c,cr');
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['c'], to: 'backward' })), 'a,c,b,cr');
+  d = applyCommand(d, { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['c'], to: 'backward' })), 'c,g1,a,b,cr');
+  assert.equal(ids(applyCommand(d, { type: 'order', ids: ['g1'], to: 'forward' })), 'c,g1,a,b,cr');
+});
+test('duplicate and paste: new ids, group kept among the copies, offset, protected copies become text', () => {
+  let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  const n = applyCommand(d, { type: 'duplicate', ids: ['g1'], offset: 20 });
+  assert.equal(n.elements.length, d.elements.length + 3);
+  const copyG = n.elements.find((e) => e.type === 'group' && e.id !== 'g1');
+  const members = n.elements.filter((e) => e.parent === copyG.id);
+  assert.equal(members.length, 2);
+  assert.equal(members[0].box.x, 20);
+  const pasted = cloneElements([d.elements.find((e) => e.id === 'cr')], 0);
+  assert.equal(pasted[0].type, 'text');
+  assert.deepEqual(checkComposition(n), []);
+});
+test('withDescendants finds nested members', () => {
+  let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  d = applyCommand(d, { type: 'group', ids: ['g1', 'c'], id: 'g2' });
+  assert.deepEqual([...withDescendants(d, ['g2'])].sort(), ['a', 'b', 'c', 'g1', 'g2']);
+});
+test('layout variants: each shape keeps its own box', () => {
+  let d = doc0();
+  d = applyCommand(d, { type: 'setVariantBox', format: '16x9', size: [1920, 1080], id: 'a', box: { x: 900, y: 10, w: 100, h: 100 } });
+  const a = d.elements.find((e) => e.id === 'a');
+  assert.equal(boxIn(d, a, '16x9').x, 900);
+  assert.equal(boxIn(d, a, '4x5').x, 0);
+  // No box of its own in 1:1: the same relative place, scaled evenly.
+  const sq = boxIn(d, d.elements.find((e) => e.id === 'b'), '1x1');
+  near(sq.w, sq.h); // a circle stays a circle
+  near(sq.x + sq.w / 2, 250); // its center at the same fraction across
+  near(sq.y + sq.h / 2, 50 * (1080 / 1350));
+});
+
+// ---------- geometry
+test('corners and bounds of a rotated box', () => {
+  const c = corners({ x: 0, y: 0, w: 100, h: 50 }, 90);
+  near(c[0][0], 75);
+  near(c[0][1], -25);
+  const b = elementBounds({ box: { x: 0, y: 0, w: 100, h: 50 }, rotation: 90 });
+  near(b.w, 50);
+  near(b.h, 100);
+});
+test('hit testing follows rotation (a corner area outside the rotated box misses)', () => {
+  const el = newElement('rect', { box: { x: 0, y: 0, w: 200, h: 20 }, rotation: 90 });
+  assert.ok(hitElement(el, [100, 10], 0));
+  assert.ok(hitElement(el, [100, 90], 0)); // inside once rotated
+  assert.ok(!hitElement(el, [5, 10], 0)); // was inside before rotation
+});
+test('hit testing: lines by distance, ellipses by shape, topmost wins, hidden and locked skipped', () => {
+  const line = newElement('line', { box: { x: 0, y: 0, w: 100, h: 0 }, style: { strokeW: 10 } });
+  assert.ok(hitElement(line, [50, 4], 0)); // a 10 px line covers 5 px either side
+  assert.ok(!hitElement(line, [50, 20], 0));
+  const el = newElement('ellipse', { box: { x: 0, y: 0, w: 100, h: 100 } });
+  assert.ok(!hitElement(el, [3, 3], 0));
+  const d = doc0();
+  const over = newElement('rect', { id: 'top', box: { x: 0, y: 0, w: 50, h: 50 } });
+  const els = [...d.elements, over];
+  assert.equal(hitTest(els, [10, 10]).id, 'top');
+  assert.equal(hitTest(els.map((e) => (e.id === 'top' ? { ...e, hidden: true } : e)), [10, 10]).id, 'a');
+  assert.equal(hitTest(els.map((e) => (e.id === 'top' ? { ...e, locked: true } : e)), [10, 10]).id, 'a');
+});
+test('marquee selects what lies wholly inside', () => {
+  const d = doc0();
+  assert.deepEqual(inMarquee(d.elements, { x: -5, y: -5, w: 320, h: 120 }).map((e) => e.id), ['a', 'b']);
+  assert.deepEqual(inMarquee(d.elements, { x: 315, y: 115, w: -320, h: -120 }).map((e) => e.id), ['a', 'b']); // dragged backwards
+});
+test('align and distribute', () => {
+  const d = doc0();
+  const els = d.elements.slice(0, 3);
+  const right = alignMoves(els, 'right');
+  assert.deepEqual(right.map((m) => m.dx), [400, 200, 0]);
+  const els2 = [{ id: 'p', box: { x: 0, y: 0, w: 10, h: 10 } }, { id: 'q', box: { x: 15, y: 0, w: 10, h: 10 } }, { id: 'r', box: { x: 90, y: 0, w: 10, h: 10 } }];
+  const dist = distributeMoves(els2, 'x');
+  assert.equal(dist.find((m) => m.id === 'q').dx, 30);
+});
+test('snapping to the canvas middle and other elements', () => {
+  const s = snapMove({ x: 487, y: 0, w: 100, h: 10 }, [], { w: 1080, h: 1350 }, 8);
+  assert.equal(s.dx, 3);
+  const s2 = snapMove({ x: 103, y: 500, w: 50, h: 10 }, [{ box: { x: 0, y: 0, w: 100, h: 100 } }], { w: 1080, h: 1350 }, 8);
+  assert.equal(s2.dx, -3);
+  assert.equal(snapMove({ x: 300, y: 300, w: 10, h: 10 }, [], { w: 1080, h: 1350 }, 8).dx, 0);
+});
+test('resizing from a handle keeps the opposite side in place, rotated or not, with and without ratio', () => {
+  const el = { box: { x: 100, y: 100, w: 200, h: 100 }, rotation: 0 };
+  assert.deepEqual(resizeBox(el, 'e', 50, 0), { x: 100, y: 100, w: 250, h: 100 });
+  assert.deepEqual(resizeBox(el, 'nw', -20, -10), { x: 80, y: 90, w: 220, h: 110 });
+  const r = resizeBox(el, 'se', 100, 0, { keepRatio: true });
+  near(r.w / r.h, 2);
+  // Rotated 90°: dragging the east handle down (screen) widens it, west edge stays.
+  const rot = { box: { x: 100, y: 100, w: 200, h: 100 }, rotation: 90 };
+  const before = corners(rot.box, 90);
+  const after = corners(resizeBox(rot, 'e', 0, 40), 90);
+  near(after[0][0], before[0][0], 1e-6, 'top-left x');
+  near(after[0][1], before[0][1], 1e-6, 'top-left y');
+  near(after[3][0], before[3][0], 1e-6);
+});
+test('rotation handle angles, with 15° snapping', () => {
+  const el = { box: { x: 0, y: 0, w: 100, h: 100 } };
+  near(rotationTo(el, [50, -100]), 0);
+  near(rotationTo(el, [200, 50]), 90);
+  near(rotationTo(el, [140, -30], true), 45); // 48.4° snaps to 45°
+  near(rotationTo(el, [140, -30]), 48.37, 0.01);
+});
+
+// ---------- migration from older saved projects
+const areas = (kind, format) => {
+  const [w, h] = SIZES[format];
+  const map = kind === 'video' ? (format === '16x9' ? { x: 0, y: 0, w: 1180, h: 1080 } : { x: 0, y: 312, w: 1080, h: 800 }) : { x: 0, y: 230, w: w, h: h - 560 };
+  return { frame: { x: 0, y: 0, w, h }, map };
+};
+const groupOf = (t) => (t.startsWith('f') ? 'forecast' : t.startsWith('p') || t.startsWith('b') ? 'posts' : 'content');
+const env = { groupOf, areasFor: areas };
+const v1 = { v: 1, template: 'top3', thumbMode: false, data: { kind: 'year', year: 2024 }, words: { hook: 'Old', edits: { key: '', list: {} }, title: '', subtitle: '', thumb: null, callouts: null }, media: { music: { mediaId: 'm1', name: 'song.mp3' } }, view: null,
+  layers: [
+    { id: 'L1', type: 'text', anchor: 'frame', x: 0.2, y: 0.4, w: 0.6, h: 0.08, text: 'Hi', size: 64, weight: 800, color: '#fff', align: 'center', opacity: 1, shadow: true, from: 1, to: 4 },
+    { id: 'L2', type: 'box', anchor: 'map', x: 0.1, y: 0.1, w: 0.5, h: 0.25, fill: 'rgba(0,0,0,0.5)', stroke: '#38bdf8', strokeW: 4, radius: 18, opacity: 0.8 },
+    { id: 'L3', type: 'arrow', anchor: 'frame', x: 0.6, y: 0.6, x2: 0.3, y2: 0.4, stroke: '#ff0', strokeW: 12, w: 0, h: 0 },
+    { id: 'L4', type: 'image', anchor: 'frame', x: 0.3, y: 0.3, w: 0.4, h: 0.2, mediaId: 'img1', ratio: 2 },
+    { id: 'L5', type: 'clip', anchor: 'frame', x: 0.5, y: 0.3, w: 0.4, h: 0.2, mediaId: 'vid1', trimIn: 2, from: 0, to: 3 },
+  ],
+  design: { format: '9x16', gFormat: '4x5', kitId: 'k1' } };
+test('a v1 video project migrates to v3 with the template under its layers, in order', () => {
+  const s = toSnapshotV3(migrateSnapshot(v1), env);
+  assert.equal(s.v, 3);
+  assert.ok(!('layers' in s));
+  const c = s.composition;
+  assert.deepEqual(checkComposition(c), []);
+  assert.deepEqual(c.elements.map((e) => e.id), ['template', 'L1', 'L2', 'L3', 'L4', 'L5']);
+  assert.deepEqual(c.elements.map((e) => e.type), ['template', 'text', 'rect', 'line', 'image', 'clip']);
+  assert.equal(c.kind, 'video');
+  assert.deepEqual([c.canvas.w, c.canvas.h], [1080, 1920]);
+  assert.equal(c.brand.kitId, 'k1');
+  assert.deepEqual(c.assets.map((a) => a.id).sort(), ['img1', 'm1', 'vid1']);
+  // Everything else in the snapshot is untouched.
+  assert.equal(s.words.hook, 'Old');
+  assert.deepEqual(s.media, v1.media);
+});
+test('migrated layers keep their exact place in the project shape and every other shape', () => {
+  const c = compositionFromSnapshot(migrateSnapshot(v1), env);
+  const L2 = c.elements.find((e) => e.id === 'L2');
+  assert.deepEqual(L2.box, { x: 108, y: 392, w: 540, h: 200 }); // on the 9:16 map (0, 312, 1080 x 800)
+  assert.deepEqual(c.variants['16x9'].boxes.L2, { x: 118, y: 108, w: 590, h: 270 }); // on 16:9's map
+  const L1 = c.elements.find((e) => e.id === 'L1');
+  assert.deepEqual(c.variants['1x1'].boxes.L1, { x: 216, y: 432, w: 648, h: 86.4 });
+  assert.deepEqual(L1.time, { from: 1, to: 4 });
+  // The arrow's tip (x2, y2) is where it was: points run from tail to tip inside its box.
+  const L3 = c.elements.find((e) => e.id === 'L3');
+  const tip = [L3.box.x + L3.points[1][0] * L3.box.w, L3.box.y + L3.points[1][1] * L3.box.h];
+  near(tip[0], 0.3 * 1080);
+  near(tip[1], 0.4 * 1920);
+  // Images keep their shape (ratio), centered where they were.
+  const L4 = c.elements.find((e) => e.id === 'L4');
+  near(L4.box.w / L4.box.h, 2, 0.01);
+});
+test('migration is deterministic and never changes the old snapshot', () => {
+  const src = JSON.parse(JSON.stringify(v1));
+  const a = toSnapshotV3(migrateSnapshot(src), env);
+  const b = toSnapshotV3(migrateSnapshot(src), env);
+  assert.equal(JSON.stringify(a), JSON.stringify(b));
+  assert.deepEqual(src, v1);
+  assert.equal(toSnapshotV3(a, env), a); // already v3: as it is
+});
+test('a v2 forecast project migrates as a forecast graphic with its times as integrity data', () => {
+  const v2 = { v: 2, template: 'fSnow', data: {}, words: {}, layers: [], design: { gFormat: '1x1' }, forecast: { kind: 'fSnow', title: 'Snow totals', features: [], times: { issued: '2026-12-01T09:00', validFrom: '2026-12-01T12:00', validTo: '2026-12-02T12:00', tz: 'America/Chicago' } } };
+  const s = toSnapshotV3(v2, env);
+  assert.equal(s.composition.kind, 'forecast');
+  assert.deepEqual([s.composition.canvas.w, s.composition.canvas.h], [1080, 1080]);
+  assert.equal(s.composition.integrity.independent, true);
+  assert.equal(s.composition.integrity.validTo, '2026-12-02T12:00');
+  assert.equal(s.forecast, v2.forecast); // the forecast document itself is untouched
+});
+test('a thumbnail project migrates at 16:9; an empty layer list gives just the template', () => {
+  const s = toSnapshotV3({ ...v1, thumbMode: true, layers: [] }, env);
+  assert.equal(s.composition.canvas.format, '16x9');
+  assert.equal(s.composition.elements.length, 1);
+});
+test('a layer of an unknown type is left out rather than breaking the project', () => {
+  const s = toSnapshotV3({ ...v1, layers: [...v1.layers, { id: 'X', type: 'sparkle' }] }, env);
+  assert.ok(!s.composition.elements.some((e) => e.id === 'X'));
+  assert.equal(elementFromLayer({ id: 'Y', type: 'nope' }, areas('video', '9x16')), null);
+});
+
+// ---------- undo with compositions
+test('undo shares unchanged elements between steps and restores exactly', () => {
+  const big = newComposition({ format: '4x5' });
+  const els = Array.from({ length: 400 }, (_, i) => newElement('text', { id: `t${i}`, text: 'x'.repeat(200), box: { x: i, y: i, w: 100, h: 40 } }));
+  let comp = applyCommand(big, { type: 'add', elements: els });
+  const snap = (c) => ({ v: 3, template: 'fBlank', composition: c, design: {} });
+  const steps = [encodeSnapshot(snap(comp))];
+  for (let i = 0; i < 30; i++) {
+    comp = applyCommand(comp, { type: 'move', ids: [`t${i}`], dx: 5, dy: 0 });
+    steps.push(encodeSnapshot(snap(comp)));
+  }
+  const one = historyBytes([steps[0]]);
+  const all = historyBytes(steps);
+  assert.ok(all - one < 31 * 1200, `${all - one} bytes for 30 steps`);
+  const back = decodeSnapshot(steps[10]);
+  assert.equal(JSON.stringify(back), JSON.stringify(decodeSnapshot(steps[10])));
+  assert.equal(back.composition.elements[3].box.x, 3 + 5);
+  assert.equal(back.composition.elements[20].box.x, 20);
+  assert.ok(sameSnapshot(encodeSnapshot(back), steps[10]));
+  assert.ok(!('layers' in back)); // no key a v3 snapshot didn't have
+});
+test('exceptionally large documents keep fewer than 5 steps, never none', () => {
+  const h = { past: [], future: [], last: null };
+  for (let i = 0; i < 8; i++) h.past.push({ skel: 'x'.repeat(1000) + i, f: null, l: [], c: null });
+  h.last = h.past[7];
+  trimHistory(h, { maxBytes: 1500, hardBytes: 2500 });
+  assert.equal(h.past.length, 2); // two 1 KB steps fit under the 2.5 KB ceiling
+  trimHistory(h, { maxBytes: 1500, hardBytes: 1500 });
+  assert.equal(h.past.length, 1);
+  const h2 = { past: h.past.slice(), future: [], last: h.last };
+  trimHistory(h2, { maxBytes: 1500, hardBytes: 2500 });
+  assert.equal(h2.past.length, 1);
+});
+
+// ---------- the editor (pointer and keys, with a stand-in host)
+function hostFor(doc, format = null) {
+  const h = { doc, steps: [], live: 0, notes: [], clip: null, fmt: format };
+  h.host = {
+    getDoc: () => h.doc,
+    setDoc: (d, { live } = {}) => {
+      h.doc = d;
+      if (live) h.live++;
+      else h.steps.push(d);
+    },
+    format: () => h.fmt || h.doc.canvas.format,
+    pxPerScreen: () => 1,
+    notify: (t) => h.notes.push(t),
+    clipboard: { get: () => h.clip, set: (v) => (h.clip = v) },
+  };
+  h.ed = createCompositionEditor(h.host);
+  return h;
+}
+const elOf = (h, id) => h.doc.elements.find((e) => e.id === id);
+test('editor: click selects, drag moves, the whole drag is one step', () => {
+  const h = hostFor(doc0());
+  h.ed.down([50, 50]);
+  for (let i = 1; i <= 20; i++) h.ed.move([50 + i * 3, 50 + i], { altKey: true }); // (no snapping: this is about the step)
+  h.ed.up([110, 70]);
+  assert.deepEqual(h.ed.state.sel, ['a']);
+  assert.ok(h.live >= 19);
+  assert.equal(h.steps.length, 1);
+  assert.equal(elOf(h, 'a').box.x, 60);
+  assert.equal(elOf(h, 'a').box.y, 20);
+});
+test('editor: a tiny wobble is a click, not a move', () => {
+  const h = hostFor(doc0());
+  h.ed.down([50, 50]);
+  h.ed.move([52, 51]);
+  h.ed.up([52, 51]);
+  assert.equal(h.steps.length, 0);
+  assert.equal(elOf(h, 'a').box.x, 0);
+});
+test('editor: shift-click adds and removes; empty click clears; marquee selects', () => {
+  const h = hostFor(doc0());
+  h.ed.down([50, 50]);
+  h.ed.up([50, 50]);
+  h.ed.down([250, 50], { shiftKey: true });
+  h.ed.up([250, 50]);
+  assert.deepEqual(h.ed.state.sel, ['a', 'b']);
+  h.ed.down([250, 50], { shiftKey: true });
+  h.ed.up([250, 50]);
+  assert.deepEqual(h.ed.state.sel, ['a']);
+  h.ed.down([800, 800]);
+  h.ed.up([800, 800]);
+  assert.deepEqual(h.ed.state.sel, []);
+  h.ed.down([-10, -10]);
+  h.ed.move([520, 120]);
+  h.ed.up([520, 120]);
+  assert.deepEqual(h.ed.state.sel.sort(), ['a', 'b', 'c']);
+});
+test('editor: drag snaps to the canvas middle; Alt turns snapping off', () => {
+  const h = hostFor(doc0());
+  h.ed.down([50, 50]);
+  h.ed.move([50 + 487, 50]); // box center to 537: 3 px off the middle (540)
+  h.ed.up([537, 50]);
+  assert.equal(elOf(h, 'a').box.x + 50, 540);
+  const h2 = hostFor(doc0());
+  h2.ed.down([50, 50]);
+  h2.ed.move([537, 50], { altKey: true });
+  h2.ed.up([537, 50]);
+  assert.equal(elOf(h2, 'a').box.x + 50, 537);
+});
+test('editor: resize from a corner handle; pictures keep their proportions', () => {
+  const h = hostFor(doc0());
+  h.ed.down([50, 50]);
+  h.ed.up([50, 50]);
+  h.ed.down([100, 100]); // the se handle
+  h.ed.move([150, 120]);
+  h.ed.up([150, 120]);
+  assert.deepEqual(elOf(h, 'a').box, { x: 0, y: 0, w: 150, h: 120 });
+  let d = applyCommand(doc0(), { type: 'add', elements: [newElement('image', { id: 'img', box: { x: 600, y: 600, w: 200, h: 100 } })] });
+  const h2 = hostFor(d);
+  h2.ed.actions.select(['img']);
+  h2.ed.down([800, 700]);
+  h2.ed.move([900, 700]);
+  h2.ed.up([900, 700]);
+  near(elOf(h2, 'img').box.w / elOf(h2, 'img').box.h, 2);
+});
+test('editor: rotate handle sets the rotation in 15° steps', () => {
+  const h = hostFor(doc0());
+  h.ed.actions.select(['a']);
+  h.ed.down([50, -34]); // the rotate handle above the box
+  h.ed.move([150, 50]);
+  h.ed.up([150, 50]);
+  assert.equal(elOf(h, 'a').rotation, 90);
+});
+test('editor: a line end follows the pointer and the box refits', () => {
+  let d = applyCommand(doc0(), { type: 'add', elements: [newElement('line', { id: 'ln', box: { x: 600, y: 600, w: 200, h: 0 }, points: [[0, 0], [1, 0]] })] });
+  const h = hostFor(d);
+  h.ed.actions.select(['ln']);
+  h.ed.down([800, 600]);
+  h.ed.move([800, 800]);
+  h.ed.up([800, 800]);
+  const ln = elOf(h, 'ln');
+  const tip = [ln.box.x + ln.points[1][0] * ln.box.w, ln.box.y + ln.points[1][1] * ln.box.h];
+  assert.deepEqual(tip, [800, 800]);
+  const tail = [ln.box.x + ln.points[0][0] * ln.box.w, ln.box.y + ln.points[0][1] * ln.box.h];
+  assert.deepEqual(tail, [600, 600]);
+});
+test('editor: keys nudge, duplicate, group, order, copy and paste, delete', () => {
+  const h = hostFor(doc0());
+  h.ed.actions.select(['a']);
+  h.ed.key({ key: 'ArrowRight' });
+  h.ed.key({ key: 'ArrowDown', shiftKey: true });
+  assert.deepEqual([elOf(h, 'a').box.x, elOf(h, 'a').box.y], [1, 10]);
+  h.ed.key({ key: 'd', ctrlKey: true });
+  assert.equal(h.doc.elements.length, 5);
+  h.ed.actions.select(['a', 'b']);
+  h.ed.key({ key: 'g', ctrlKey: true });
+  const g = h.doc.elements.find((e) => e.type === 'group');
+  assert.deepEqual(h.ed.state.sel, [g.id]);
+  h.ed.key({ key: ']', ctrlKey: true, shiftKey: true });
+  assert.equal(h.doc.elements[h.doc.elements.length - 1].parent, g.id); // the group's last member on top
+  h.ed.key({ key: 'c', ctrlKey: true });
+  h.ed.key({ key: 'v', ctrlKey: true });
+  assert.equal(h.doc.elements.filter((e) => e.type === 'group').length, 2);
+  h.ed.key({ key: 'Delete' });
+  assert.equal(h.doc.elements.filter((e) => e.type === 'group').length, 1);
+  h.ed.actions.select(['cr']);
+  h.ed.key({ key: 'Delete' });
+  assert.ok(elOf(h, 'cr'));
+  assert.ok(h.notes.some((n) => n.includes("can't be deleted")));
+});
+test('editor: clicking a group member selects the group; Ctrl-click the member', () => {
+  let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
+  const h = hostFor(d);
+  h.ed.down([50, 50]);
+  h.ed.up([50, 50]);
+  assert.deepEqual(h.ed.state.sel, ['g1']);
+  h.ed.down([50, 50], { ctrlKey: true });
+  h.ed.up([50, 50]);
+  assert.deepEqual(h.ed.state.sel, ['a']);
+});
+test('editor: locked elements are not picked or moved; cancel puts a drag back', () => {
+  let d = applyCommand(doc0(), { type: 'update', id: 'a', patch: { locked: true } });
+  const h = hostFor(d);
+  h.ed.down([50, 50]);
+  h.ed.up([50, 50]);
+  assert.deepEqual(h.ed.state.sel, []);
+  const h2 = hostFor(doc0());
+  h2.ed.down([250, 50]);
+  h2.ed.move([400, 50]);
+  h2.ed.cancel();
+  assert.equal(elOf(h2, 'b').box.x, 200);
+});
+test('editor: in another shape, moves are saved as that shape\'s own boxes', () => {
+  const h = hostFor(doc0(), '1x1');
+  const before = elOf(h, 'a').box;
+  const startBox = boxIn(h.doc, elOf(h, 'a'), '1x1');
+  h.ed.down([startBox.x + 10, startBox.y + 10]);
+  h.ed.move([startBox.x + 210, startBox.y + 10], { altKey: true });
+  h.ed.up([startBox.x + 210, startBox.y + 10]);
+  assert.deepEqual(elOf(h, 'a').box, before); // the 4:5 layout untouched
+  assert.equal(h.doc.variants['1x1'].boxes.a.x, startBox.x + 200);
+});
+test('editor: align and distribute through actions', () => {
+  const h = hostFor(doc0());
+  h.ed.actions.select(['a', 'b', 'c']);
+  h.ed.actions.align('bottom');
+  assert.deepEqual(['a', 'b', 'c'].map((id) => elOf(h, id).box.y + elOf(h, id).box.h), [100, 100, 100]);
+  h.ed.actions.distribute('x');
+  assert.equal(elOf(h, 'b').box.x, 200);
+  h.ed.actions.select(['c']);
+  h.ed.actions.align('hcenter', true);
+  assert.equal(elOf(h, 'c').box.x + 50, 540);
+});
+test('editor: the overlay shows rotated handles and nothing for locked or groups', () => {
+  const h = hostFor(applyCommand(doc0(), { type: 'update', id: 'a', patch: { rotation: 90 } }));
+  h.ed.actions.select(['a']);
+  const o = h.ed.overlay();
+  near(o.handles.at.n[0], 100);
+  near(o.handles.at.n[1], 50);
+  near(o.handles.rotate[0], 134);
+});
+
+console.log(`${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log(`FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);
