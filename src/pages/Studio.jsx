@@ -57,7 +57,9 @@ import useForecast from '../components/studio/forecast/useForecast';
 import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
-import { buildForecastGraphic } from '../studio/forecast/render';
+import { buildForecastGraphic, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
+import { designation as forecastDesignation } from '../studio/forecast/integrity';
+import { validText, issuedText } from '../studio/forecast/times';
 import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
 import { referenceOf, loadReference, radarSiteFor, satelliteBackdrop, REFERENCES } from '../studio/forecast/references';
 import { createMapData } from '../studio/composition/mapData';
@@ -793,8 +795,26 @@ export default function Studio() {
   };
   // Custom forecasts: the drawing tools get the pointer; two fingers (or the
   // Move tool, or Frame the map) move the map instead.
+  // The topmost map panel showing your forecast under a point, or null.
+  const forecastPanelAt = (p) => {
+    const els = compEditor.view(compRef.current);
+    for (let i = els.length - 1; i >= 0; i--) {
+      const e = els[i];
+      if (e.type === 'map' && !e.hidden && (e.map.layers || []).some((l) => l.forecast) && inBox(e.box, p)) return e;
+    }
+    return null;
+  };
   const forecastDown = (e) => {
     const pt = canvasPoint(e);
+    // Drawing on a forecast panel draws your forecast through that panel's view (stored in lon/lat as always).
+    const panel = fx.pointers.size === 0 ? forecastPanelAt(pt) : null;
+    fx.setTarget(panel ? { box: panel.box, view: panel.map.view } : null);
+    if (panel && (camMode || fx.editor.state.tool === 'pan') && fx.pointers.size === 0) {
+      // Moving the map on a panel moves that panel's view, not the main one.
+      mapGesture.current = { el: mapEl(panel.id), b: panel.box, p0: pt, cam: camForBox(panel.map.view, panel.box, 1) };
+      canvas.current.setPointerCapture(e.pointerId);
+      return undefined;
+    }
     fx.pointers.set(e.pointerId, pt);
     if (fx.pointers.size >= 2) {
       fx.editor.cancelGesture();
@@ -871,6 +891,10 @@ export default function Studio() {
   const mapWheel = (e, p) => {
     const el = mapMode && mapEl(mapMode);
     if (!el) return false;
+    return panelWheel(e, p, el);
+  };
+  // The wheel over a map panel zooms its geography around the pointer.
+  const panelWheel = (e, p, el) => {
     const b = panelBox(el);
     if (!inBox(b, p)) return false;
     e.preventDefault();
@@ -1035,6 +1059,12 @@ export default function Studio() {
   // What a panel draws: areas, radar, and a satellite picture as its background.
   const panelData = (el) => {
     const out = { layers: [], radar: null, backdrop: null };
+    // This project's custom forecast, when the panel shows it: its areas, then its lines, points and labels.
+    const doc = fxNow.current?.doc;
+    if (doc && (el.map.layers || []).some((l) => l.forecast)) {
+      out.layers.push({ id: 'fc-areas', key: `${idOfData(doc.features)}|${idOfData(doc.categories)}`, paint: (c, px) => paintForecastAreas(c, px, doc) });
+      out.after = (ctx, cam, box) => drawForecastMarks(ctx, doc, cam, box);
+    }
     for (const p of panelProducts(el)) {
       if (p.status !== 'ready' || !p.data) continue;
       const a = Math.max(0.05, Math.min(1, p.ref.opacity ?? 0.6));
@@ -1104,6 +1134,17 @@ export default function Studio() {
   };
   // The words of a bound element: a map's credit names exactly what that map draws.
   const boundText = (el) => {
+    // A custom forecast's own required pieces: its designation, times and legend.
+    if (el.source?.forecast) {
+      const doc = fxNow.current?.doc;
+      if (!doc) return null;
+      if (el.type === 'designation') {
+        const d = forecastDesignation(doc, kit?.brandName || '');
+        return d.sub ? `${d.main} · ${d.sub}` : d.main;
+      }
+      if (el.type === 'validity') return [issuedText(doc.times || {}), validText(doc.times || {})].filter(Boolean).join(' · ') || null;
+      if (el.type === 'legend') return hasLegend(doc) ? 'legend' : null;
+    }
     if (el.type === 'value') {
       const s0 = bindingState(el);
       return s0.status === 'ready' ? s0.resolved.text : s0.status === 'loading' ? '…' : 'Unavailable';
@@ -1190,6 +1231,23 @@ export default function Studio() {
         fontFamily: fontFamilyOf,
         text: boundText,
         table: tableOf,
+        // A forecast's legend: its categories and fronts, laid out in the element's box.
+        legend: (c, el, b) => {
+          const doc = fxNow.current?.doc;
+          if (!el.source?.forecast || !doc) return false;
+          const st = el.style || {};
+          if (st.fill) {
+            c.save();
+            c.beginPath();
+            c.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+            c.fillStyle = st.fill;
+            c.fill();
+            c.restore();
+          }
+          const pad = st.padding ?? 12;
+          drawForecastLegend(c, doc, { x: b.x + pad, y: b.y + pad, w: b.w - pad * 2, h: b.h - pad * 2 }, { vertical: st.layout === 'vertical', align: st.align === 'left' ? 'left' : 'center' });
+          return true;
+        },
         beforeProtected: (c, items) => {
           // The average color behind each piece of required information (for the contrast check).
           const out = new Map();
@@ -3081,10 +3139,15 @@ export default function Studio() {
   wheelRef.current = (e) => {
     if (mapMode && mapWheel(e, canvasPoint(e))) return;
     if (video?.forecast && fx.doc) {
-      // Forecasts: the wheel always zooms, around the place under the pointer.
+      // Forecasts: the wheel always zooms, around the place under the pointer
+      // (on a forecast panel, that panel's view; otherwise the main map).
       e.preventDefault();
       markUser(e);
-      fx.zoomAt(canvasPoint(e), Math.exp(-e.deltaY * 0.0015));
+      const p = canvasPoint(e);
+      const panel = forecastPanelAt(p);
+      if (panel) return panelWheel(e, p, mapEl(panel.id));
+      fx.setTarget(null);
+      fx.zoomAt(p, Math.exp(-e.deltaY * 0.0015));
       return;
     }
     if (!camMode) return;
@@ -3472,7 +3535,19 @@ export default function Studio() {
   }, [sceneItems, userEls, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
-    addElements(presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid }));
+    const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null });
+    if (id === 'forecastMap') {
+      if (!isForecast || !fx.doc) return setMessage('Your forecast on a map is added from Custom forecasts.');
+      // An independent forecast always says what it is and when it's valid: once in the piece, wherever you put them.
+      const fw = canvas.current.width;
+      const u = fw / 1080;
+      const map = els[0];
+      // (A custom forecast template already prints both, protected, over everything.)
+      const have = (t) => !!video?.forecast || compRef.current.elements.some((e) => e.type === t && e.source?.forecast);
+      if (!have('designation')) els.push(newElement('designation', { name: 'Independent forecast', source: { forecast: true }, box: { x: map.box.x, y: Math.max(10 * u, map.box.y - 52 * u), w: map.box.w, h: 44 * u }, style: { size: 24 * u, weight: 800, color: '#ffffff', fill: 'rgba(8,12,22,0.9)', align: 'center', padding: 10 * u, radius: 22 * u, fit: 'shrink' } }));
+      if (!have('validity')) els.push(newElement('validity', { name: 'Forecast times', source: { forecast: true }, box: { x: map.box.x, y: Math.min(canvas.current.height - 46 * u, els[2].box.y + els[2].box.h + 8 * u), w: map.box.w, h: 40 * u }, style: { size: 20 * u, weight: 600, color: '#fbbf24', fill: 'rgba(8,12,22,0.85)', align: 'center', padding: 8 * u, radius: 10 * u, fit: 'shrink' } }));
+    }
+    addElements(els);
     setSheet(null);
   };
   // A picture or clip already in this project, added again.
@@ -3989,6 +4064,7 @@ export default function Studio() {
                 accent={style.accent || T.accentSolid}
                 addBlocked={addBlocked}
                 onAddPreset={addPreset}
+                inForecast={isForecast && !!fx.doc}
                 onAddImage={() => layerFile.current?.click()}
                 onAddClip={() => addClip('layer')}
                 canClip={isVideo}

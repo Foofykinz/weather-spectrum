@@ -203,6 +203,10 @@ function drawElement(rc, el, b, report, used) {
       drawTable(ctx, el, b, t, st, R.fontFamily, k, sk, rc.mode);
       return;
     }
+    case 'legend':
+      // A legend bound to data draws itself (a forecast's categories and fronts); otherwise as text.
+      if (R.legend?.(ctx, el, b, rc)) return;
+    // falls through
     case 'value':
     case 'text':
     case 'credit':
@@ -541,6 +545,8 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
       ctx.clip();
       p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [] });
+      // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the panel.
+      d.after?.(ctx, cam, box);
       ctx.restore();
       if (el.style?.stroke && el.style?.strokeW) {
         ctx.beginPath();

@@ -130,9 +130,9 @@ function paintAreas(c, px, doc) {
 }
 
 // Lines, fronts, arrows, points and labels (frame pixels), over the map.
-function drawMarks(ctx, doc, cam) {
+function drawMarks(ctx, doc, cam, M = MAP) {
   const cats = catMap(doc);
-  const fp = (w) => worldToFrame(w, cam, MAP);
+  const fp = (w) => worldToFrame(w, cam, M);
   const font = S.body;
   for (const f of doc.features || []) {
     const p = f.properties;
@@ -175,6 +175,19 @@ function drawMarks(ctx, doc, cam) {
     }
   }
 }
+
+// ---------- for map panels in a composition (composition/render.js)
+// A forecast's areas into a panel's cached layer, its lines, points and labels
+// on top (box: the panel in canvas pixels), and its legend into any box.
+export const paintForecastAreas = (c, px, doc) => paintAreas(c, px, doc);
+export const drawForecastMarks = (ctx, doc, cam, box) => drawMarks(ctx, doc, cam, box);
+export function drawForecastLegend(ctx, doc, box, { vertical = false, align = 'center' } = {}) {
+  const L = layoutLegend(ctx, doc, box, vertical);
+  if (!L) return false;
+  L.draw(align === 'center' ? box.x + (box.w - L.w) / 2 : box.x, box.y + Math.max(0, (box.h - L.h) / 2), align);
+  return true;
+}
+export const hasLegend = (doc) => doc?.legend?.show !== false && legendItems(doc).length > 0;
 
 // ---------- legend
 

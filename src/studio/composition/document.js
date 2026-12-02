@@ -46,7 +46,8 @@ export const ELEMENT_TYPES = ['text', 'value', 'table', 'rect', 'ellipse', 'line
 // Protected elements: required information that can be moved and restyled
 // but not deleted, hidden, covered, shrunk or pushed off (integrity checks
 // run on the final frame, Milestone C).
-export const PROTECTED_TYPES = new Set(['credit', 'validity', 'designation']);
+// A legend is required too: it's how the colors on the map are read.
+export const PROTECTED_TYPES = new Set(['credit', 'validity', 'designation', 'legend']);
 
 const BASE = { rotation: 0, opacity: 1, locked: false, hidden: false, parent: null, name: '' };
 

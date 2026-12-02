@@ -34,7 +34,7 @@ function PresetPreview({ id, accent }) {
   return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
 }
 
-export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset }) {
+export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false }) {
   const [q, setQ] = useState('');
   const query = q.trim().toLowerCase();
   const presets = useMemo(() => PRESETS.filter((p) => !query || `${p.label} ${p.blurb} ${p.group}`.toLowerCase().includes(query)), [query]);
@@ -65,7 +65,7 @@ export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBl
                 {presets
                   .filter((p) => p.group === g)
                   .map((p) => (
-                    <button key={p.id} type="button" disabled={!!addBlocked} onClick={() => onAddPreset(p.id)} className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1 text-left hover:border-slate-700 hover:bg-slate-900 disabled:opacity-40" title={`Add: ${p.label}`}>
+                    <button key={p.id} type="button" disabled={!!addBlocked || (p.needs === 'forecast' && !inForecast)} onClick={() => onAddPreset(p.id)} className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1 text-left hover:border-slate-700 hover:bg-slate-900 disabled:opacity-40" title={p.needs === 'forecast' && !inForecast ? `${p.label}: open Custom forecasts to use it` : `Add: ${p.label}`}>
                       <PresetPreview id={p.id} accent={accent} />
                       <span className="min-w-0">
                         <span className="block text-sm text-slate-200">{p.label}</span>

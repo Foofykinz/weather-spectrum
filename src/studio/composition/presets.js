@@ -31,6 +31,7 @@ export const PRESETS = [
   { id: 'dataTornado', group: 'Weather data', label: 'Tornado chance today', blurb: "SPC's highest tornado probability" },
   { id: 'dataCityHigh', group: 'Weather data', label: "A city's high", blurb: "NWS forecast high for a city" },
   { id: 'dataHighs', group: 'Weather data', label: 'Highs table', blurb: 'Warmest NWS forecast highs, as a table' },
+  { id: 'forecastMap', group: 'Maps', label: 'Your forecast on a map', blurb: 'Another view of your forecast, with its legend', needs: 'forecast' },
   { id: 'map', group: 'Maps', label: 'Map', blurb: 'A map of the lower 48 you can frame and fill' },
   { id: 'mapPair', group: 'Maps', label: 'Two maps side by side', blurb: 'Compare two regions or products' },
   { id: 'mapFour', group: 'Maps', label: 'Four maps', blurb: 'Four panels in a grid' },
@@ -51,7 +52,8 @@ const grouped = (name, members) => {
   return [{ id: gid, type: 'group', name, box: selectionBounds(members), rotation: 0, opacity: 1, locked: false, hidden: false, parent: null }, ...members.map((m) => ({ ...m, parent: gid }))];
 };
 
-export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8' } = {}) {
+// view: a starting lon/lat box for maps that follow something (your forecast's own view).
+export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', view = null } = {}) {
   const u = w / 1080; // sizes follow the canvas width
   const cx = (bw) => Math.round(w / 2 - bw / 2);
   const cy = (bh) => Math.round(h / 2 - bh / 2);
@@ -162,6 +164,21 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8' } = 
     }
     case 'dataHighs':
       return [newElement('table', { name: 'Highs table', box: { x: cx(560 * u), y: cy(560 * u), w: 560 * u, h: 560 * u }, style: { size: 34 * u, accent, radius: 20 * u, padding: 20 * u } })];
+    case 'forecastMap': {
+      // A panel showing this project's forecast (a view of the same document:
+      // drawing on either changes both), its credit and its own legend.
+      // As big as fits with its legend under it.
+      const top = Math.round(h * 0.12);
+      const legendH = 120 * u;
+      const mh = Math.round(Math.min(w * 0.46 * 0.8, h - top - legendH - 12 * u - 30 * u));
+      const mw = Math.round(Math.min(w * 0.46, mh / 0.8));
+      const box = { x: w - mw - 40 * u, y: top, w: mw, h: mh };
+      const [map, credit] = mapWithCredit(box, view || REGIONS[0].box, { u, name: 'Forecast map' });
+      map.map.layers = [{ forecast: true }];
+      map.style = { ...map.style, stroke: '#ffffff', strokeW: 4 * u };
+      const legend = newElement('legend', { name: 'Forecast legend', source: { map: map.id, forecast: true }, box: { x: box.x, y: box.y + mh + 12 * u, w: mw, h: 120 * u }, style: { size: 24, color: '#ffffff', fill: 'rgba(8,12,22,0.85)', radius: 14 * u, layout: 'horizontal', padding: 12 * u } });
+      return [map, credit, legend];
+    }
     case 'map': {
       const mw = w - 80 * u;
       const mh = Math.min(h - 160 * u, mw * 0.72);

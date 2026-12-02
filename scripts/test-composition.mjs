@@ -554,6 +554,15 @@ test("a map's credit can't be deleted on its own, and goes with its map", () => 
   assert.ok(!r.elements.some((e) => e.id === m1.id || e.id === c1.id));
   assert.ok(r.elements.some((e) => e.id === m2.id) && r.elements.some((e) => e.source?.map === m2.id));
 });
+test('a forecast map comes with its own legend: required, and gone with its map', () => {
+  let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: presetElements('forecastMap', { w: 1080, h: 1350, view: { w: -105, e: -90, s: 30, n: 42 } }) });
+  const map = d.elements.find((e) => e.type === 'map');
+  const legend = d.elements.find((e) => e.type === 'legend');
+  assert.ok(map.map.layers.some((l) => l.forecast) && legend.source.map === map.id);
+  assert.deepEqual(map.map.view, { w: -105, e: -90, s: 30, n: 42 }); // starts on your forecast's own view
+  assert.throws(() => applyCommand(d, { type: 'remove', ids: [legend.id] }), CommandRefused);
+  assert.ok(!applyCommand(d, { type: 'remove', ids: [map.id] }).elements.some((e) => e.id === legend.id));
+});
 test('presets use your accent color and make new ids each time', () => {
   const a = presetElements('lowerThird', { accent: '#ff8800' });
   assert.ok(a.some((e) => e.style?.fill === '#ff8800'));

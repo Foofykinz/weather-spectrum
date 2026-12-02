@@ -252,3 +252,65 @@ try {
   b.close();
 }
 console.log(results.join('\n'));
+
+// ---------- Your forecast on a map panel (a second view of the same forecast).
+{
+  const f = await launch({ profile: `${OUT}/profile-comp-cf`, port: 9411 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  try {
+    await f.goto(`${BASE}/studio`);
+    await f.waitFor(`!!window.__studio?.compEditor`);
+    await f.eval(`[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Custom forecasts').click()`);
+    await f.waitFor(`!!window.__fx?.getDoc()`);
+    await f.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Severe weather outlook').click()`);
+    await f.waitFor(`__fx.getDoc()?.kind === 'fSevere'`);
+    await f.sleep(800);
+    await f.eval(`(() => { const M = __fx.lib; const d = __fx.getDoc(); const ring = [[-100, 34], [-95, 34], [-95, 38], [-100, 38], [-100, 34]]; __fx.setDoc({ ...d, features: [M.newFeature('zone', { type: 'Polygon', coordinates: [ring] }, { category: d.categories[2].id })] }); })()`);
+    await f.sleep(500);
+    await f.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+    await f.sleep(400);
+    await f.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Your forecast on a map').click()`);
+    await f.sleep(800);
+    let els = await f.eval(`__studio.comp().elements`);
+    const panel = els.find((e) => e.type === 'map');
+    ok2('adds a forecast map with its credit and legend (the template already shows the designation and times)', !!panel && panel.map.layers.some((l) => l.forecast) && ['credit', 'legend'].every((t) => els.some((e) => e.type === t)) && !els.some((e) => e.type === 'designation'));
+    // Its area is on the panel at its lon/lat, in its category's color.
+    await f.eval(`window.P = await import('/src/studio/projection.js')`).catch(() => {});
+    const px = await f.eval(`(async () => { const P = await import('/src/studio/projection.js'); const el = __studio.comp().elements.find(e => e.type === 'map'); __studio.drawAt(0, true); const c = document.querySelector('canvas[aria-label^="Forecast map"]'); const cam = P.camForBox(el.map.view, el.box, 1); const pt = P.lonLatToFrame([-97.5, 36], cam, el.box).map(Math.round); const d = c.getContext('2d').getImageData(pt[0], pt[1], 1, 1).data; const out = c.getContext('2d').getImageData(Math.round(P.lonLatToFrame([-90, 44], cam, el.box)[0]), Math.round(P.lonLatToFrame([-90, 44], cam, el.box)[1]), 1, 1).data; return { inside: [d[0], d[1], d[2]], outside: [out[0], out[1], out[2]], color: __fx.getDoc().categories[2].color }; })()`);
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const dist = (a, b2) => Math.max(...a.map((v, i) => Math.abs(v - b2[i])));
+    ok2('the forecast area shows on the panel at its place, in its color', dist(px.inside, hex(px.color)) < 110 && dist(px.inside, px.outside) > 40, JSON.stringify(px));
+    // Drawing a point on the panel stores the place under the pointer.
+    await f.eval(`__fx.editor.setTool('point')`);
+    const target = await f.eval(`(async () => { const P = await import('/src/studio/projection.js'); const el = __studio.comp().elements.find(e => e.type === 'map'); const cam = P.camForBox(el.map.view, el.box, 1); const fp = P.lonLatToFrame([-88, 41], cam, el.box); const c = document.querySelector('canvas[aria-label^="Forecast map"]'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return [r.left + fp[0] / c.width * r.width, r.top + fp[1] / c.height * r.height]; })()`);
+    await f.click(target[0], target[1]);
+    await f.sleep(500);
+    const pts = await f.eval(`__fx.getDoc().features.filter(x => x.properties.role === 'point').map(x => x.geometry.coordinates)`);
+    const p0 = pts[0] || [0, 0];
+    ok2('a point drawn on the panel is stored at that place (lon/lat)', pts.length === 1 && Math.abs(p0[0] + 88) < 0.3 && Math.abs(p0[1] - 41) < 0.3, JSON.stringify(pts));
+    await f.key('Escape');
+    // The wheel over the panel zooms the panel, not the main map.
+    const mainBefore = await f.eval(`JSON.stringify(__fx.getDoc().view)`);
+    const panelBefore = await f.eval(`JSON.stringify(__studio.comp().elements.find(e => e.type === 'map').map.view)`);
+    await f.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: target[0], y: target[1], deltaX: 0, deltaY: -300 });
+    await f.sleep(500);
+    ok2('the wheel over the panel zooms its view only', (await f.eval(`JSON.stringify(__fx.getDoc().view)`)) === mainBefore && (await f.eval(`JSON.stringify(__studio.comp().elements.find(e => e.type === 'map').map.view)`)) !== panelBefore);
+    // The legend is required.
+    await f.eval(`__fx.editor.setTool('select')`);
+    const lg = els.find((e) => e.type === 'legend').id;
+    await f.eval(`__studio.compEditor.actions.select(['${lg}'])`);
+    await f.key('Delete');
+    await f.sleep(300);
+    ok2("the forecast's legend can't be deleted on its own", await f.eval(`__studio.comp().elements.some(e => e.id === '${lg}')`));
+    const shot = await f.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('canvas[aria-label^="Forecast map"]').toDataURL('image/png'); })()`);
+    (await import('node:fs')).writeFileSync(`${OUT}/comp-c-forecast-panel.png`, Buffer.from(shot.split(',')[1], 'base64'));
+    const errs = f.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('forecast panel: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL forecast panel crashed: ${err.stack || err.message}`);
+  } finally {
+    f.close();
+  }
+  console.log(res.join('\n'));
+}

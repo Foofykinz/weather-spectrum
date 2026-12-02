@@ -8,7 +8,7 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 |---|---|
 | A. Foundations | Done December 2, 2026 (local commit, not pushed) |
 | B. Workspace and object editing | Done December 2, 2026 (local commits) |
-| C. Maps and data | In progress. Done: integrity fixes (unavailable saved warnings, failed-reference choice before saving, unreachable wording, long titles), map panels in Studio (products, credits, regions, linking, moving the geography), shared map data loader, final-frame checks. Done also: wording checks on all your text; weather values and tables (live and pinned). Remaining: pinned map products (needs the data snapshot store, Milestone F) |
+| C. Maps and data | Done December 2, 2026 (local commits), except pinned map products, which need the data snapshot store (Milestone F) |
 | D. Templates and reuse | Not started |
 | E. Video compositions | Not started |
 | F. Persistence, export, hardening | Not started |
@@ -46,7 +46,11 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 
 See docs/studio-composition.md, "Maps and data in Studio". Tests: `test-composition.mjs` 58/58; `composition-c.mjs` all passing; full regression (forecast-m1 to m6, seo, studio-audit, composition-a, b, c, parity) 297 passed, 0 failed; parity 48/48.
 
-## Next step (was: Milestone C plan)
+## Next step
+
+Milestone D: templates as editable compositions (each template's header, map, legend, facts and credit as elements, same look by default, parity per template), layout presets, layout variants per shape with anchoring, personal templates, reusable components, brand kits extended, asset library.
+
+## Earlier plan notes (Milestone C)
 
 Remaining in Milestone C: wording checks on all your text; data-bound values and tables; live and pinned data. The original order: (1) integrity fixes: a saved warning that's no longer available shows as unavailable with a user choice (no silent first-in-list); a pre-export choice for failed reference layers (retry, cancel, leave out); long forecast titles keep every line; (2) map panels as elements in Studio (Maps in the library; region, basemap, labels, roads, product layers from `forecast/references.js`, opacity; a camera mode to move the geography; linked cameras), with a shared, budgeted data loader and a protected credit bound to each panel; (3) checks on the final frame for protected information (inside the canvas, readable size, opacity, contrast); (4) wording checks on all your text; (5) data bindings (values, tables), live and pinned data.
 

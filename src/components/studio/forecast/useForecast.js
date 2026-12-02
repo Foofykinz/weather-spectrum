@@ -74,10 +74,21 @@ export default function useForecast({ active, template, canvasRef, redraw, brand
   const update = (fn) => setDoc(fn(docRef.current));
 
   // The map area and camera this forecast is drawn with now (frame pixels).
+  // target: a map panel of the composition showing this forecast ({ box, view }
+  // in canvas pixels and lon/lat), when you draw on it; otherwise the
+  // template's own map. Either way, shapes are stored in lon/lat.
+  const target = useRef(null);
   const view = () => {
+    if (target.current) {
+      const t = target.current;
+      return { M: { ...t.box }, cam: camForBox(t.view, t.box, 1) };
+    }
     setFrame('forecast');
     const M = { x: MAP.x, y: MAP.y, w: MAP.w, h: MAP.h };
     return { M, cam: camForBox(docRef.current.view, M, 1) };
+  };
+  const setTarget = (t) => {
+    target.current = t || null;
   };
   const raf = useRef(0);
   const editor = useMemo(
@@ -265,6 +276,7 @@ export default function useForecast({ active, template, canvasRef, redraw, brand
     zoomTo,
     zoomToFeatures,
     view,
+    setTarget,
     load,
     reset,
     problems,
