@@ -209,3 +209,71 @@ console.log(results.join('\n'));
   }
   console.log(res.join('\n'));
 }
+
+// ---------- Forecast posts as parts (live NOAA data: Highs and lows, Rain totals).
+{
+  const g = await launch({ profile: `${OUT}/profile-comp-dp`, port: 9419 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  const click = (sel, text) => g.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+  const grabG = () => g.eval(`(async () => { __studio.drawAt(0, true); await new Promise(r => setTimeout(r, 700)); __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
+  const diffOf = (a, c) => g.eval(`(async () => {
+    const load = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+    const [x, y] = await Promise.all([load(${JSON.stringify(a)}), load(${JSON.stringify(c)})]);
+    if (x.width !== y.width) return 100;
+    const px = (img) => { const k = document.createElement('canvas'); k.width = img.width; k.height = img.height; const gg = k.getContext('2d'); gg.drawImage(img, 0, 0); return gg.getImageData(0, 0, img.width, img.height).data; };
+    const A = px(x), C = px(y); let n = 0; for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - C[i]), Math.abs(A[i + 1] - C[i + 1]), Math.abs(A[i + 2] - C[i + 2])) > 40) n++;
+    return (100 * n) / (A.length / 4);
+  })()`);
+  try {
+    await g.goto(`${BASE}/studio`);
+    await g.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false')`);
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    for (const label of ['Highs and lows', 'Rain totals']) {
+      await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === ${JSON.stringify(label)}).click()`);
+      await g.waitFor(`!!window.__studio?.video?.draw || !!window.__studio?.video?.error`, 120000).catch(() => {});
+      if (!(await g.eval(`!!window.__studio?.video?.parts`))) {
+        res.push(`SKIP ${label}: no data today (${await g.eval(`window.__studio?.video?.error || ''`)})`);
+        continue;
+      }
+      const tmpl = {};
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(1800);
+        tmpl[f] = await grabG();
+      }
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(1200);
+      await click('button', 'Customize layout');
+      await g.sleep(1200);
+      const els = await g.eval(`__studio.comp().elements.map(e => e.type)`);
+      ok2(`${label}: customized into parts (map, credit and the rest)`, !els.includes('template') && els.includes('map') && els.includes('credit'), els.join(','));
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(1800);
+        const now = await grabG();
+        writeFileSync(`${OUT}/post-${label.replace(/\W+/g, '-')}-${f}.png`, Buffer.from(now.split(',')[1], 'base64'));
+        writeFileSync(`${OUT}/post-${label.replace(/\W+/g, '-')}-${f}-template.png`, Buffer.from(tmpl[f].split(',')[1], 'base64'));
+        const d = await diffOf(tmpl[f], now);
+        ok2(`${label} ${f}: the parts look like the template (${d.toFixed(1)}%)`, d < 15, `${d.toFixed(2)}%`);
+        const issues = await g.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+        ok2(`${label} ${f}: nothing to fix`, !issues, issues.slice(0, 160));
+      }
+      for (let i = 0; i < 10 && !(await g.eval(`__studio.comp().elements.some(e => e.type === 'template')`)); i++) {
+        await g.key('z', { modifiers: 2 });
+        await g.sleep(500);
+      }
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(600);
+    }
+    const errs = g.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('posts: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL posts crashed: ${err.stack || err.message}`);
+  } finally {
+    g.close();
+  }
+  console.log(res.join('\n'));
+}

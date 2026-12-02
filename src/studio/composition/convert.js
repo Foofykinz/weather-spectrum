@@ -16,6 +16,54 @@ const lighter = (hex) => {
 };
 
 // badgeText: the designation's words (its badge hugs them, as the template's does; about 15 px a letter at 24 px with spacing).
+// A forecast post (severe risk, rain, flooding rain, snow and ice, highs and
+// lows: posts.js makePost) as parts. Every word, the map's data, the legend,
+// the facts and the credit stay bound to the template's current build
+// (source: { template }), so a refresh of the data updates them.
+//   parts: the template's own (makePost's `parts`); view: the map's lon/lat box.
+export function postParts({ parts, layout: L, view, style = {}, backdrop = 'plain', logo = false }) {
+  const s = L.col.s;
+  const X = (x) => L.col.x + x * s;
+  const Y = (y) => L.col.y + y * s;
+  const box = (x, y, w, h) => ({ x: X(x), y: Y(y), w: w * s, h: h * s });
+  const fade = (hex, a) => {
+    const n = parseInt(String(hex || '#ffffff').replace('#', ''), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  };
+  const text = { font: style.font || 'inter', color: style.text || '#ffffff', shadow: false, valign: 'middle', lineHeight: 1.12, letterSpacing: 0, case: 'none', fit: 'shrink', padding: 0, align: 'center' };
+  const mapId = newId('m');
+  const els = [
+    newElement('rect', { name: 'Background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    newElement('text', { name: 'Title', source: { template: 'title' }, box: box(40, 56, 1000, 140), style: { ...text, size: 62 * s, weight: 800, color: style.title || '#ffffff', fit: 'wrap' } }),
+    newElement('text', { name: 'Second line', source: { template: 'subtitle' }, box: box(40, 198, 1000, 44), style: { ...text, size: 32 * s, weight: 600, color: fade(style.text, 0.6) } }),
+    newElement('map', {
+      id: mapId,
+      name: 'Map',
+      box: { ...L.map },
+      map: { view: { ...view }, basemap: backdrop, look: null, layers: [{ template: true }], link: null, labels: parts.cityLabels !== false, roads: false },
+      style: { radius: L.map.r || 0, stroke: 'rgba(255,255,255,0.12)', strokeW: 2 },
+    }),
+  ];
+  // The legend's rows as the template wraps them (swatch, label at 28 px: about 15 px a character, 1000 px a row).
+  let rows = 0;
+  let w = Infinity;
+  for (const it of parts.legendItems || []) {
+    const iw = 36 + String(it.label).length * 15 + 26;
+    if (w + iw > 1000) {
+      rows += 1;
+      w = 0;
+    }
+    w += iw;
+  }
+  if (rows) els.push(newElement('legend', { name: 'Legend', source: { template: true, map: mapId }, box: box(40, L.below + 24, 1000, 44 * rows + 10), style: { size: 28, scale: s, color: style.text || '#ffffff', fill: null } }));
+  const after = L.below + 46 + 44 * Math.max(0, rows - 1);
+  (parts.factLines || []).slice(0, 3).forEach((_, i) => els.push(newElement('text', { name: i ? `Fact ${i + 1}` : 'Main fact', source: { template: 'fact', i }, box: box(40, after + 70 + i * 52 - 40, 1000, 52), style: { ...text, size: (i ? 34 : 40) * s, weight: i ? 600 : 700, color: i ? fade(style.text, 0.82) : style.text || '#ffffff' } })));
+  if (logo) els.push(newElement('image', { name: 'Your logo', asset: 'brand:logo', box: box(390, L.foot - 55, 300, 70), style: { fit: 'contain', focus: [0.5, 0.5], radius: 0, stroke: null, strokeW: 0, shadow: false } }));
+  else els.push(newElement('text', { name: 'Your name', source: { brand: 'name' }, box: box(40, L.foot - 34, 1000, 44), style: { ...text, size: 36 * s, weight: 700, color: fade(style.text, 0.82) } }));
+  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 18, 1000, 70), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'wrap' } }));
+  return els;
+}
+
 export function forecastParts({ doc, layout: L, style = {}, accent = '#38bdf8', backdrop = 'plain', refs = [], logo = false, badgeText = 'Independent forecast' }) {
   const badgeW = Math.min(1020, badgeText.length * 17.5 + 56);
   const s = L.col.s;

@@ -39,6 +39,8 @@ export function renderComposition(rc, doc) {
   // the frame's width against 1080 (as Studio's layers always have).
   // (A shape's own layout can set its own scale: a customized template's, say.)
   rc.k = doc.variants?.[format]?.k ?? size[0] / doc.canvas.w;
+  rc.doc = doc;
+  rc.format = format;
   rc.frameK = size[0] / 1080;
   ctx.save();
   ctx.setTransform(rc.width / size[0], 0, 0, rc.height / size[1], 0, 0);
@@ -195,10 +197,13 @@ function drawElement(rc, el, b, report, used) {
       }
       return;
     }
-    case 'map':
+    case 'map': {
       used.add(el.id);
-      R.maps?.draw(ctx, el, b, rc);
+      // A shape can have its own view of a map (a customized layout's: the template frames each shape).
+      const v = rc.doc?.variants?.[rc.format]?.views?.[el.id];
+      R.maps?.draw(ctx, v ? { ...el, map: { ...el.map, view: v } } : el, b, rc);
       return;
+    }
     case 'table': {
       const t = R.table?.(el);
       drawTable(ctx, el, b, t, st, R.fontFamily, k, sk, rc.mode);

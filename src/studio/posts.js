@@ -135,6 +135,7 @@ function partsOf(feats, rank) {
   return states.length ? `Parts of ${listNames(states)}` : null;
 }
 
+// The graphic, and its parts (for "Customize layout": composition/convert.js postParts).
 function makePost({ title, subtitle, layers = [], points = [], cityLabels = true, cam, legendItems, factLines, credit, opts, fileBase, extra }) {
   const drawMap = createMapRenderer(worldStates(opts.states), opts.accent || '#38bdf8', opts.backdrop);
   const lines = factLines?.filter(Boolean);
@@ -147,7 +148,24 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
     if (lines?.length) facts(ctx, lines, after + 70);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }
-  return { still: true, duration: 0, draw, cam, fileBase, preload: () => preloadBackdrop(opts.backdrop, [cam]) };
+  return {
+    still: true,
+    duration: 0,
+    draw,
+    cam,
+    fileBase,
+    preload: () => preloadBackdrop(opts.backdrop, [cam]),
+    // The same parts, for "Customize layout": words, the map's layers and camera, legend, facts, credit.
+    parts: { kind: 'post', title, subtitle, layers, points, cityLabels, cam, legendItems: legendItems || [], factLines: lines || [], credit, extra },
+  };
+}
+// The post legend (rows of swatches, centered) drawn in a box (canvas pixels): for a customized layout.
+export function drawPostLegend(ctx, items, box, scale = 1) {
+  ctx.save();
+  ctx.translate(box.x + box.w / 2 - (W / 2) * scale, box.y + 22 * scale);
+  ctx.scale(scale, scale);
+  legend(ctx, items, 0);
+  ctx.restore();
 }
 
 const usCam = () => cameraFor(LOWER_48);
@@ -425,11 +443,12 @@ export function buildTempsPost({ cities, asOf }, which, offset, opts) {
     subtitle: new Date(`${target}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' }),
     cityLabels: false,
     cam,
-    extra: (ctx, c) => {
-      const px = (p) => [MAP.x + MAP.w / 2 + (p[0] - c.cx) * c.k, MAP.y + MAP.h / 2 - (p[1] - c.cy) * c.k];
+    // M: the map area (the template's own, or a customized layout's map panel).
+    extra: (ctx, c, M = MAP) => {
+      const px = (p) => [M.x + M.w / 2 + (p[0] - c.cx) * c.k, M.y + M.h / 2 - (p[1] - c.cy) * c.k];
       ctx.save();
       ctx.beginPath();
-      ctx.rect(MAP.x, MAP.y, MAP.w, MAP.h);
+      ctx.rect(M.x, M.y, M.w, M.h);
       ctx.clip();
       for (const x of world) {
         const [X, Y] = px(x.at);

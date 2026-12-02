@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { FONT, creditBox, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
+import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -31,7 +31,8 @@ import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
-import { forecastParts } from '../studio/composition/convert';
+import { forecastParts, postParts } from '../studio/composition/convert';
+import { drawPostLegend } from '../studio/posts';
 import { designFrom, applyDesign } from '../studio/composition/designs';
 import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
 import { Inspector, LayerList } from '../components/studio/composition/Inspector';
@@ -495,7 +496,9 @@ export default function Studio() {
   );
   // Stable when there's no list: a new [] each render would rebuild the video every render (and run the browser out of memory).
   const histList = data.histItems || NO_ITEMS;
-  const video = useMemo(() => withCalloutBase((() => {
+  // Builds the piece from the data (the template's own graphic or video).
+  // Also called for another shape when customizing a layout (its camera there).
+  const buildPiece = () => {
     if (data.status !== 'ok') return null;
     try {
       if (data.key !== loadKey) return null;
@@ -550,7 +553,8 @@ export default function Studio() {
     } catch (err) {
       return { error: err.message };
     }
-  })()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -850,6 +854,13 @@ export default function Studio() {
   // A new view for a map (and every map linked with it). live: during a drag.
   const setMapView = (el, view, live = false) => {
     const doc = compRef.current;
+    // A shape with its own view of this map (a customized layout's): that shape's view changes.
+    const own = doc.variants?.[shapeNow.current]?.views?.[el.id];
+    if (own && !el.map.link) {
+      const v = doc.variants[shapeNow.current];
+      if (!live) markUser();
+      return setComp({ ...doc, variants: { ...doc.variants, [shapeNow.current]: { ...v, views: { ...v.views, [el.id]: view } } } }, { live });
+    }
     const patches = {};
     for (const e of doc.elements) if (e.type === 'map' && (e.id === el.id || (el.map.link && e.map.link === el.map.link))) patches[e.id] = { map: { ...e.map, view } };
     if (!live) markUser();
@@ -862,6 +873,8 @@ export default function Studio() {
     setComp(applyCommand(compRef.current, { type: 'updateMany', patches: Object.fromEntries(maps.map((m) => [m.id, { map: { ...m.map, link, view } }])) }));
   };
   const panelBox = (el) => boxIn(compRef.current, el, shapeNow.current);
+  // The view a map shows in this shape (its own there, or the map's).
+  const viewOfMap = (el) => compRef.current.variants?.[shapeNow.current]?.views?.[el.id] || el.map.view;
   const inBox = (b, p) => p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h;
   // -> handled?
   const mapDown = (e, p) => {
@@ -872,7 +885,7 @@ export default function Studio() {
       setMapMode(null); // a click outside the map ends moving it
       return false;
     }
-    mapGesture.current = { el, b, p0: p, cam: camForBox(el.map.view, b, 1) };
+    mapGesture.current = { el, b, p0: p, cam: camForBox(viewOfMap(el), b, 1) };
     canvas.current.setPointerCapture(e.pointerId);
     return true;
   };
@@ -901,7 +914,7 @@ export default function Studio() {
     const b = panelBox(el);
     if (!inBox(b, p)) return false;
     e.preventDefault();
-    const cam = camForBox(el.map.view, b, 1);
+    const cam = camForBox(viewOfMap(el), b, 1);
     const k = Math.max(3, Math.min(60000, cam.k * Math.exp(-e.deltaY * 0.0015)));
     const w = frameToWorld(p, cam, b);
     setMapView(el, boxOfCam({ k, cx: w[0] - (p[0] - b.x - b.w / 2) / k, cy: w[1] + (p[1] - b.y - b.h / 2) / k }, b));
@@ -1062,6 +1075,13 @@ export default function Studio() {
   // What a panel draws: areas, radar, and a satellite picture as its background.
   const panelData = (el) => {
     const out = { layers: [], radar: null, backdrop: null };
+    // A customized post's map: the template's own data (its current build), and its marks over the map.
+    const tp = videoNow.current?.parts;
+    if (tp && (el.map.layers || []).some((l) => l.template)) {
+      out.layers.push(...(tp.layers || []));
+      out.points = tp.points || [];
+      if (tp.extra) out.after = (ctx, cam, box) => tp.extra(ctx, cam, box);
+    }
     // This project's custom forecast, when the panel shows it: its areas, then its lines, points and labels.
     const doc = fxNow.current?.doc;
     if (doc && (el.map.layers || []).some((l) => l.forecast)) {
@@ -1138,9 +1158,24 @@ export default function Studio() {
   // The words of a bound element: a map's credit names exactly what that map draws.
   // Is the template drawing itself? (Not once you've customized its layout into elements.)
   const templateShown = () => compRef.current.elements.some((e) => e.type === 'template' && !e.hidden);
+  const videoNow = useRef(null);
+  videoNow.current = video;
   const boundText = (el) => {
     // A customized forecast's own words: its title and second line, its credit; your brand name.
     if (el.source?.brand === 'name') return T.footName || (T.branded ? null : 'theweatherspectrum.com');
+    // A customized post's words: always the template's current ones (they follow the data).
+    if (el.source?.template && el.source.template !== true) {
+      const tp = videoNow.current?.parts;
+      if (!tp) return null;
+      if (el.source.template === 'title') return tp.title || null;
+      if (el.source.template === 'subtitle') return tp.subtitle || null;
+      if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || null;
+      if (el.source.template === 'credit') {
+        const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+        return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
+      }
+    }
+    if (el.type === 'legend' && el.source?.template) return videoNow.current?.parts?.legendItems?.length ? 'legend' : null;
     if (el.source?.forecast === 'title' || el.source?.forecast === 'subtitle' || el.source?.forecast === 'credit') {
       const doc = fxNow.current?.doc;
       if (!doc) return null;
@@ -1251,6 +1286,13 @@ export default function Studio() {
         table: tableOf,
         // A forecast's legend: its categories and fronts, laid out in the element's box.
         legend: (c, el, b, rc) => {
+          if (el.source?.template) {
+            // A customized post's legend: the template's own swatches, in this box.
+            const items = videoNow.current?.parts?.legendItems;
+            if (!items?.length) return true;
+            drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
+            return true;
+          }
           const doc = fxNow.current?.doc;
           if (!el.source?.forecast || !doc) return false;
           const st = el.style || {};
@@ -3565,6 +3607,7 @@ export default function Studio() {
   // (convert.js), placed as the template draws them in this shape; the data
   // stays bound and the required pieces stay required. Undo puts it back.
   const customizeLayout = () => {
+    if (!isForecast && video?.parts?.kind === 'post') return customizePost();
     const doc = fx.getDoc();
     if (!isForecast || !doc) return;
     const L = graphicLayout('forecast', gFormat);
@@ -3626,6 +3669,39 @@ export default function Studio() {
   const removeDesign = async (d) => {
     await deleteDesign(d.id);
     reloadDesigns();
+  };
+  // A forecast post as parts, in every shape (each as the template lays it out there).
+  const customizePost = () => {
+    const tp = video.parts;
+    const L = graphicLayout('post', gFormat);
+    // The template frames its map for each shape: its camera there becomes that shape's map view.
+    const camIn = (f) => {
+      setGraphicFormat(f);
+      try {
+        return buildPiece()?.parts?.cam || tp.cam;
+      } finally {
+        setGraphicFormat(gFormat);
+        setFrame('post');
+      }
+    };
+    const view = boxOfCam(tp.cam, L.map);
+    const make = (Lf, v) => postParts({ parts: tp, layout: Lf, view: v, style, backdrop, logo: !!T.logo });
+    const parts = make(L, view);
+    const mapId = parts.find((e) => e.type === 'map').id;
+    const variants = {};
+    for (const f of Object.keys(FORMATS)) {
+      if (f === gFormat) continue;
+      const Lf = graphicLayout('post', f);
+      const vf = boxOfCam(camIn(f), Lf.map);
+      const pf = make(Lf, vf);
+      variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])), views: { [mapId]: vf } };
+    }
+    const cur = compRef.current;
+    const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
+    markUser();
+    setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
+    compEditor.actions.clear();
+    setMessage("Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data; the credit stays required. Undo (Ctrl+Z) puts the template back.");
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
@@ -3811,12 +3887,12 @@ export default function Studio() {
           </ul>
         ) : null;
       })()}
-      {isForecast && fx.doc && templateShown() && (
+      {((isForecast && fx.doc) || video?.parts?.kind === 'post') && templateShown() && (
         <div className="rounded-md border border-slate-800 p-2">
           <button type="button" className={chip(false)} onClick={customizeLayout} title="Break the forecast graphic into parts you can move and restyle">
             Customize layout
           </button>
-          <p className="mt-1 text-[11px] leading-snug text-slate-500">Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.</p>
+          <p className="mt-1 text-[11px] leading-snug text-slate-500">{isForecast ? 'Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.' : 'Turns the title, map, legend, facts, credit and branding into elements you can arrange freely. They keep following the data.'}</p>
         </div>
       )}
       {userEls.length > 0 && (
