@@ -3,7 +3,8 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-export async function launch({ port = 9333, width = 1400, height = 1000, profile, mobile = false } = {}) {
+// tour: show Studio's first-visit tour (otherwise it's marked as seen, so it doesn't cover what a test clicks).
+export async function launch({ port = 9333, width = 1400, height = 1000, profile, mobile = false, tour = false } = {}) {
   mkdirSync(profile, { recursive: true });
   const proc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, '--mute-audio', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
   let list;
@@ -37,6 +38,7 @@ export async function launch({ port = 9333, width = 1400, height = 1000, profile
     });
   await send('Page.enable');
   await send('Runtime.enable');
+  if (!tour) await send('Page.addScriptToEvaluateOnNewDocument', { source: "try { if (!localStorage.getItem('ws.studio.tour.v1')) localStorage.setItem('ws.studio.tour.v1', 'true'); } catch (e) {}" });
   if (mobile) {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

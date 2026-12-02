@@ -6,7 +6,7 @@ import { remembered, remember } from '../../studio/remember';
 export default function Section({ id, title, aside, open: openDefault = true, children }) {
   const [open, setOpen] = useState(() => remembered(`ws.studio.sec.${id}`, openDefault));
   return (
-    <section className="border-b border-slate-800/80">
+    <section className="border-b border-slate-800/80" data-section={id}>
       <button
         type="button"
         onClick={() =>

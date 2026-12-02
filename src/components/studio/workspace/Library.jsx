@@ -73,7 +73,7 @@ export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBl
     </button>
   );
   return (
-    <div>
+    <div data-tour="library">
       <div className="sticky top-0 z-10 space-y-2 border-b border-slate-800 bg-slate-950 px-3 py-2.5">
         <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1" role="tablist" aria-label="Library">
           {tabBtn('templates', 'Templates')}

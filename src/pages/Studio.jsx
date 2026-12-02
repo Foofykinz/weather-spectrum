@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
@@ -49,6 +49,8 @@ import SUMMARY from '../seo/climatology-summary.json';
 // Loaded when first needed: the video encoder (with mp4-muxer) when a video is saved, the brand kit editor when it opens.
 const loadRecorder = () => import('../studio/record');
 const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
+const StudioTour = lazy(() => import('../components/studio/StudioTour'));
+const TOUR_KEY = 'ws.studio.tour.v1'; // (StudioTour.jsx) seen: not shown again on its own
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
 import { publishInUse, startInUse } from '../studio/inUse';
@@ -2176,6 +2178,7 @@ export default function Studio() {
   keys.current = { undo, redo };
   useEffect(() => {
     const onKey = (e) => {
+      if (e.target?.closest?.('[aria-modal="true"]')) return; // a dialog's own keys (the tour, projects)
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return; // the field's own undo
@@ -2194,6 +2197,7 @@ export default function Studio() {
   // Your elements' keys (nudge, duplicate, group, copy, paste, delete...), unless you're typing in a field.
   useEffect(() => {
     const onKey = (e) => {
+      if (e.target?.closest?.('[aria-modal="true"]')) return; // a dialog's own keys (the tour, projects)
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) return; // undo and redo are Studio's
@@ -2218,6 +2222,17 @@ export default function Studio() {
   // Saved projects (this browser). Untitled work isn't saved; once saved, every change is.
   const [project, setProject] = useState(null); // { id, name, created }
   const [showProjects, setShowProjects] = useState(false);
+  // The tour: once for a new visitor (after Studio has drawn), and from "Tour" any time.
+  const [showTour, setShowTour] = useState(false);
+  useEffect(() => {
+    if (remembered(TOUR_KEY, false)) return undefined;
+    const id = setTimeout(() => setShowTour(true), 900);
+    return () => clearTimeout(id);
+  }, []);
+  const closeTour = useCallback(() => {
+    remember(TOUR_KEY, true);
+    setShowTour(false);
+  }, []);
   const [saveState, setSaveState] = useState(null); // 'saving' | 'saved' | an error
   const labelNow = thumbMode ? THUMB_ITEM.label : TEMPLATES.find((x) => x.id === template).label;
   const writeProject = (meta) =>
@@ -4663,6 +4678,7 @@ export default function Studio() {
               type="button"
               role="tab"
               aria-selected={studio === id}
+              data-tour={`tab-${id}`}
               className={`rounded-md px-3 py-1.5 text-sm font-semibold sm:px-4 ${studio === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
               onClick={() => switchStudio(id)}
             >
@@ -4693,7 +4709,10 @@ export default function Studio() {
           <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">
             Redo
           </button>
-          <button type="button" className={chip(false)} onClick={() => setShowProjects(true)}>
+          <button type="button" className={chip(false)} onClick={() => setShowTour(true)} title="A quick tour of Studio">
+            Tour
+          </button>
+          <button type="button" className={chip(false)} onClick={() => setShowProjects(true)} data-tour="projects">
             Projects
           </button>
           {!project && (
@@ -5143,6 +5162,11 @@ export default function Studio() {
           Export
         </button>
       </nav>
+      {showTour && (
+        <Suspense fallback={null}>
+          <StudioTour onClose={closeTour} />
+        </Suspense>
+      )}
       {showProjects && <ProjectsPanel
           currentId={project?.id}
           onOpen={openProject}

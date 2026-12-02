@@ -129,3 +129,31 @@ a.ws-glass:not(.ws-glass-active):hover {
 .leaflet-radar-pane canvas.leaflet-tile {
   image-rendering: pixelated;
 }
+
+/* Studio tour: the lit part (everything else dimmed around it) and the card popping in. */
+.ws-tour-spot {
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.74), 0 0 0 2px rgba(56, 189, 248, 0.9), 0 0 28px 6px rgba(56, 189, 248, 0.35);
+  transition: left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+.ws-tour-pop {
+  animation: ws-tour-pop 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+  transition: left 0.3s ease, top 0.3s ease;
+}
+@keyframes ws-tour-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-tour-spot,
+  .ws-tour-pop {
+    animation: none;
+    transition: none;
+  }
+}
