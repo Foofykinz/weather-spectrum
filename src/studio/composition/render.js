@@ -14,19 +14,23 @@
 //   maps: createMapPanels(...) (below); template(ctx, el, rc): draws a template element (compatibility)
 //   text(el) -> the words of a bound element (credit, validity, legend), or null while loading
 //   fontFamily(id) -> a CSS font family for a font id
+//   Videos (animate.js): duration (seconds); scene(uid) -> { start, len } of a
+//   scene in the scene list; onlyScene: draw only that scene's elements (a
+//   scene draws its own, inside the scene list's transitions). Without it,
+//   only elements that belong to no scene are drawn.
 
 import { createMapRenderer, FONT, loadCities } from '../canvas.js';
 import { camForBox, lonLatToFrame } from '../projection.js';
 import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
 import { hiddenSet } from './geometry.js';
 import { overBudget } from '../budget.js';
+import { windowAt, poseAt, posedBox } from './animate.js';
 
 export function createRenderContext({ ctx, mode = 'preview', time = null, format = null, resources = {} }) {
   return { ctx, mode, time, format, resources, width: ctx.canvas.width, height: ctx.canvas.height };
 }
 
 const RAD = Math.PI / 180;
-const visibleAt = (el, t) => !el.time || t == null || ((el.time.from == null || t >= el.time.from) && (el.time.to == null || t < el.time.to));
 
 // Draws doc into rc.ctx, scaled from the composition's canvas to the context's size.
 export function renderComposition(rc, doc) {
@@ -57,12 +61,26 @@ export function renderComposition(rc, doc) {
   const boxOf = (el) => boxIn(doc, el, format);
   // Protected information goes last, over everything else.
   const order = [...doc.elements.filter((e) => !PROTECTED_TYPES.has(e.type)), ...doc.elements.filter((e) => PROTECTED_TYPES.has(e.type))];
+  // What's on screen now and how it looks (its motion): before drawing, so a
+  // callout can follow its map's camera wherever the map is in the order.
+  const R = rc.resources;
+  const scope = R.onlyScene || null;
+  const posed = new Map();
+  for (const el of doc.elements) {
+    if ((el.scene || null) !== scope) continue;
+    const w = windowAt(el, rc.time, { scene: R.scene, duration: R.duration });
+    if (!w) continue;
+    const p = poseAt(el, w);
+    posed.set(el.id, { p, box: posedBox(boxOf(el), p, rc.k), view: p.view });
+  }
+  rc.posed = posed;
   const used = new Set();
   const firstProtected = order.findIndex((e) => PROTECTED_TYPES.has(e.type));
   for (const [i, el] of order.entries()) {
     // What's behind the required information, before it's drawn (the contrast checks look here).
-    if (i === firstProtected) rc.resources.beforeProtected?.(ctx, order.slice(i).map((e) => ({ el: e, box: boxOf(e) })));
-    if (el.type === 'group' || hidden.has(el.id) || !visibleAt(el, rc.time)) continue;
+    if (i === firstProtected) rc.resources.beforeProtected?.(ctx, order.slice(i).filter((e) => posed.has(e.id)).map((e) => ({ el: e, box: posed.get(e.id).box })));
+    const pose = posed.get(el.id);
+    if (el.type === 'group' || hidden.has(el.id) || !pose) continue;
     ctx.save();
     // Groups' rotation and opacity apply to their members.
     const chain = [];
@@ -72,11 +90,11 @@ export function renderComposition(rc, doc) {
       alpha *= g.opacity ?? 1;
       if (g.rotation) rotateAbout(ctx, boxOf(g), g.rotation);
     }
-    const box = boxOf(el);
-    if (el.rotation && el.type !== 'map') rotateAbout(ctx, box, el.rotation);
-    ctx.globalAlpha = alpha * (el.opacity ?? 1);
+    const box = pose.box;
+    if (pose.p.rotation && el.type !== 'map') rotateAbout(ctx, box, pose.p.rotation);
+    ctx.globalAlpha = alpha * (el.opacity ?? 1) * pose.p.opacity;
     try {
-      drawElement(rc, el, box, report, used);
+      drawElement(rc, pose.view ? { ...el, map: { ...el.map, view: pose.view }, keyedView: true } : el, box, report, used);
     } finally {
       ctx.restore();
     }
@@ -201,8 +219,9 @@ function drawElement(rc, el, b, report, used) {
       // The pointer: to its place, through its map's view in this shape (only while that place is on the map).
       const mapEl = rc.doc?.elements.find((e) => e.id === el.map && e.type === 'map');
       if (mapEl) {
-        const mb = boxIn(rc.doc, mapEl, rc.format);
-        const view = rc.doc.variants?.[rc.format]?.views?.[mapEl.id] || mapEl.map.view;
+        const pm = rc.posed?.get(mapEl.id);
+        const mb = pm?.box || boxIn(rc.doc, mapEl, rc.format);
+        const view = pm?.view || rc.doc.variants?.[rc.format]?.views?.[mapEl.id] || mapEl.map.view;
         const [tx, ty] = lonLatToFrame(el.at, camForBox(view, mb, 1), mb);
         if (tx >= mb.x && tx <= mb.x + mb.w && ty >= mb.y && ty <= mb.y + mb.h) {
           const ex = Math.max(b.x, Math.min(tx, b.x + b.w));
@@ -248,7 +267,7 @@ function drawElement(rc, el, b, report, used) {
     case 'map': {
       used.add(el.id);
       // A shape can have its own view of a map (a customized layout's: the template frames each shape).
-      const v = rc.doc?.variants?.[rc.format]?.views?.[el.id];
+      const v = !el.keyedView && rc.doc?.variants?.[rc.format]?.views?.[el.id];
       R.maps?.draw(ctx, v ? { ...el, map: { ...el.map, view: v } } : el, b, rc);
       return;
     }

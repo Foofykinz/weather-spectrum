@@ -3,6 +3,7 @@ import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react'
 import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
+import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
 
 // The properties of what's selected on the canvas, and the list of elements.
 // Every control changes the document through the composition editor
@@ -13,6 +14,82 @@ export const TYPE_NAMES = { callout: 'Callout', value: 'Weather value', table: '
 export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text || '').slice(0, 40) || 'Text' : TYPE_NAMES[el.type] || el.type);
 const pct = (v) => `${Math.round(v * 100)}%`;
 const sec = (v) => `${v.toFixed(1)} s`;
+
+// How an element moves in a video (animate.js): how it comes in and goes out,
+// and keyframes. motion: { keyTime(el) -> the moment on its clock the preview
+// is on, or null; span(el) -> { start, len } of its clock in the video;
+// seek(t); viewNow(el) -> a map's view on screen }.
+function MotionSection({ el, editor, motion }) {
+  const A = editor.actions;
+  const an = el.anim || {};
+  const kt = motion.keyTime(el);
+  const span = motion.span(el);
+  const keys = an.keys || [];
+  const here = kt != null ? keys.find((k) => Math.abs(k.t - kt) <= KEY_SNAP) : null;
+  const pick = (label, list, spec, side) => (
+    <div className="space-y-1">
+      <label className="flex items-center gap-2 text-xs text-slate-300">
+        <span className="w-20 shrink-0 text-slate-400">{label}</span>
+        <select value={spec?.kind || 'none'} onChange={(e) => A.setAnim(el.id, { [side]: { kind: e.target.value, dur: spec?.dur || 0.6 } })} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label={label}>
+          {list.map(([v, t]) => (
+            <option key={v} value={v}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </label>
+      {spec && spec.kind !== 'none' && <Slider label="Taking" value={spec.dur || 0.6} min={0.2} max={3} step={0.1} onChange={(v) => A.setAnim(el.id, { [side]: { ...spec, dur: v } })} show={sec} />}
+    </div>
+  );
+  return (
+    <Group title="Motion">
+      {pick('Comes in', ENTRANCES, an.in, 'in')}
+      {pick('Goes out', EXITS, an.out, 'out')}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className={chipCls(false)}
+            disabled={kt == null || !!here}
+            onClick={() => A.setKey(el.id, kt, el.type === 'map' ? { view: motion.viewNow(el) } : {})}
+            title={kt == null ? 'Move the preview to a moment when it shows' : 'Keeps how it looks at this moment; move, resize or turn it at other moments for more'}
+          >
+            {kt == null ? 'Add a keyframe' : `Add a keyframe at ${kt.toFixed(1)} s`}
+          </button>
+          {keys.length > 0 && (
+            <button type="button" className={chipCls(false)} onClick={() => A.setAnim(el.id, { keys: [] })}>
+              Remove all
+            </button>
+          )}
+        </div>
+        {keys.length > 0 && (
+          <ul className="flex flex-wrap gap-1" aria-label="Keyframes">
+            {keys.map((k) => (
+              <li key={k.t} className={`flex items-center rounded border text-[11px] ${here === k ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : 'border-slate-700 text-slate-300'}`}>
+                <button type="button" className="px-1.5 py-0.5 tabular-nums" onClick={() => motion.seek(span.start + k.t)} title="Go to this keyframe">
+                  {k.t.toFixed(1)} s
+                </button>
+                <button type="button" className="px-1 text-slate-500 hover:text-red-200" onClick={() => A.removeKey(el.id, k.t)} aria-label={`Remove the keyframe at ${k.t.toFixed(1)} s`}>
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {here && <Slider label="Opacity here" value={here.opacity ?? 1} min={0} max={1} step={0.05} onChange={(v) => A.setKey(el.id, here.t, { opacity: v })} show={pct} />}
+        <p className="text-[11px] leading-snug text-slate-500">
+          {keys.length
+            ? el.type === 'map'
+              ? 'Moving, resizing or turning it, or moving the map (Move the map), at another moment adds a keyframe there; it glides between them.'
+              : 'Moving, resizing or turning it at another moment adds a keyframe there; it glides between them.'
+            : el.type === 'map'
+              ? 'A keyframe keeps this place and this view of the map. Add one, go to a later moment and move the map: the camera glides between them.'
+              : 'A keyframe keeps how it looks at this moment. Add one, go to a later moment and move it: it glides between them.'}
+        </p>
+      </div>
+    </Group>
+  );
+}
 
 // A map panel: its region, background, labels, the official products on it
 // (with their state: loading, shown, or why not) and moving its geography.
@@ -158,7 +235,7 @@ function DataSection({ el, set, data }) {
   );
 }
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, onBrand = null }) {
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, onBrand = null, motion = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -339,19 +416,25 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           {'shadow' in st && <Toggle label="Shadow" checked={st.shadow} onChange={(v) => setStyle({ shadow: v })} />}
         </Group>
       )}
-      {isVideo && duration > 0 && el.type !== 'group' && (
-        <Group title="When it shows">
-          <div className="grid grid-cols-2 gap-1.5">
-            <NumberField label="In" value={el.time?.from ?? 0} min={0} max={duration} step={0.1} suffix="s" onChange={(v) => set({ time: { from: v, to: el.time?.to ?? null } })} title="Shows from (seconds)" />
-            <NumberField label="Out" value={el.time?.to ?? Math.round(duration * 10) / 10} min={0} max={duration} step={0.1} suffix="s" onChange={(v) => set({ time: { from: el.time?.from ?? null, to: v } })} title="Shows until (seconds)" />
-          </div>
-          {el.time && (
-            <button type="button" className={chipCls(false)} onClick={() => set({ time: null })}>
-              The whole video
-            </button>
-          )}
-        </Group>
-      )}
+      {isVideo && duration > 0 && el.type !== 'group' && (() => {
+        // An element of one of your scenes counts its times from that scene's start.
+        const len = (el.scene && motion?.span(el)?.len) || duration;
+        return (
+          <Group title={el.scene ? 'When it shows in its scene' : 'When it shows'}>
+            <div className="grid grid-cols-2 gap-1.5">
+              <NumberField label="In" value={el.time?.from ?? 0} min={0} max={len} step={0.1} suffix="s" onChange={(v) => set({ time: { from: v, to: el.time?.to ?? null } })} title="Shows from (seconds)" />
+              <NumberField label="Out" value={el.time?.to ?? Math.round(len * 10) / 10} min={0} max={len} step={0.1} suffix="s" onChange={(v) => set({ time: { from: el.time?.from ?? null, to: v } })} title="Shows until (seconds)" />
+            </div>
+            {el.time && (
+              <button type="button" className={chipCls(false)} onClick={() => set({ time: null })}>
+                {el.scene ? 'The whole scene' : 'The whole video'}
+              </button>
+            )}
+          </Group>
+        );
+      })()}
+      {isVideo && motion && animatable(el, PROTECTED_TYPES) && <MotionSection el={el} editor={editor} motion={motion} />}
+      {isVideo && motion && isProtected && <p className="text-[11px] leading-snug text-slate-500">Required information stays in place, fully shown, for as long as it shows.</p>}
       <Actions editor={editor} sel={sel} onBrand={onBrand} />
     </div>
   );

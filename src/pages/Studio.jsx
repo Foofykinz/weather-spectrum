@@ -28,6 +28,7 @@ import { paneRects } from '../studio/layouts';
 import { loadRadarLoop, buildRadarLoop } from '../studio/radarLoop';
 import { newComposition, newElement, boxIn, sizeIn, mapBox } from '../studio/composition/document';
 import { createCompositionEditor } from '../studio/composition/editor';
+import { windowAt, poseAt, posedBox } from '../studio/composition/animate';
 import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
 import { drawEditorOverlay } from '../studio/composition/overlay';
@@ -633,9 +634,51 @@ export default function Studio() {
     setCompState(next);
   };
   const clipboard = useRef(null);
+  // ---------- Time in videos (animate.js): what's on screen at the frame last drawn, and where.
+  const clock = useRef(0); // the moment last drawn
+  const compNow = useRef(null); // the scene list's timeline (compose)
+  const durNow = useRef(0);
+  const sceneSpan = (uid) => {
+    const it = compNow.current?.items.find((x) => x.uid === uid);
+    return it ? { start: it.start, len: it.len } : null;
+  };
+  const moving = () => !!videoNow.current?.draw && !videoNow.current.still;
+  const shapeK = () => {
+    const doc = compRef.current;
+    const f = shapeNow.current;
+    return doc.variants?.[f]?.k ?? sizeIn(doc, f)[0] / doc.canvas.w;
+  };
+  // An element as it is now (box in the shape given): its motion applied, or null when it isn't showing.
+  const poseEl = (el) => {
+    const t = moving() ? clock.current : null;
+    const w = windowAt(el, t, { scene: sceneSpan, duration: durNow.current });
+    if (!w) return null;
+    if (!el.anim || t == null) return el;
+    const p = poseAt(el, w);
+    return { ...el, box: posedBox(el.box, p, shapeK()), rotation: p.rotation, ...(p.view ? { map: { ...el.map, view: p.view } } : {}) };
+  };
+  // The moment on an element's own clock the preview is on (null: not showing, or a still).
+  const keyTime = (el) => {
+    if (!moving()) return null;
+    const w = windowAt(el, clock.current, { scene: sceneSpan, duration: durNow.current });
+    return w ? Math.round(w.local * 100) / 100 : null;
+  };
+  // Your scene on screen now (a "Your scene" in the scene list), or null.
+  const layoutNow = () => (moving() ? compNow.current?.items.find((x) => x.type === 'layout' && clock.current >= x.start && clock.current < x.start + x.len) || null : null);
+  // New elements join the scene on screen: their times counted from its start.
+  const adopt = (els) => {
+    const it = layoutNow();
+    if (!it) return els.map((e) => (e.scene ? { ...e, scene: undefined } : e));
+    const local = (x) => (x == null ? x : Math.max(0, Math.min(it.len, Math.round((x - it.start) * 10) / 10)));
+    return els.map((e) => ({ ...e, scene: it.uid, ...(e.time && !e.scene ? { time: { from: local(e.time.from), to: local(e.time.to) } } : {}) }));
+  };
   const compEditor = useMemo(
     () =>
       createCompositionEditor({
+        pose: (el) => poseEl(el),
+        keyTime: (el) => keyTime(el),
+        shapeK: () => shapeK(),
+        adopt: (els) => adopt(els),
         getDoc: () => compRef.current,
         setDoc: setComp,
         format: () => shapeNow.current,
@@ -694,11 +737,20 @@ export default function Studio() {
         return;
       }
       if (p.notify && (Object.keys(p.list).length || Object.keys(p.caps?.edits || {}).length || p.caps?.extra?.length || p.scenes))
-        setMessage('The data has changed since this project was saved, so your script, caption and scene edits were set aside.');
+        setMessage(`The data has changed since this project was saved, so your script, caption and scene edits were set aside${(p.scenes || []).some((x) => x.type === 'layout') ? ' (your own scenes are kept, at the end)' : ''}.`);
+      const mine = (p.scenes || []).filter((x) => x.type === 'layout');
+      setEdits({});
+      setCaps(null);
+      setSceneItems(mine.length ? [...defaultItems(sceneList), ...mine] : null);
+      return;
     }
     setEdits({});
     setCaps(null);
-    setSceneItems(null);
+    // Your own scenes don't depend on the template's data: they stay (at the end).
+    setSceneItems((cur) => {
+      const mine = (cur || []).filter((x) => x.type === 'layout');
+      return mine.length ? [...defaultItems(sceneList), ...mine] : null;
+    });
   }, [scriptKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const edited = useMemo(() => (video?.script ? video.script.map((s, i) => ({ ...(edits[i] != null ? { ...s, text: edits[i] } : s), src: i, key: String(i) })) : null), [video, edits]);
   // Timing fitted to the script (paced.js): parts hold until their line has been read.
@@ -710,9 +762,12 @@ export default function Studio() {
     () => ({ logo: T.logo, siteLogo: !T.branded, name: kit ? kit.brandName : 'Weather Spectrum', handle: kit ? kit.handle : 'theweatherspectrum.com' }),
     [T.logo, T.branded, kit] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const comp = useMemo(() => (timed ? compose(timed, sceneList, sceneItems || defaultItems(sceneList), cardBrand, clipSource) : null), [timed, sceneList, sceneItems, cardBrand, clipSource]);
+  const layoutRef = useRef(null); // draws your scene's elements (set where drawElements is)
+  const comp = useMemo(() => (timed ? compose(timed, sceneList, sceneItems || defaultItems(sceneList), cardBrand, clipSource, (ctx, it, local) => layoutRef.current?.(ctx, it, local)) : null), [timed, sceneList, sceneItems, cardBrand, clipSource]);
+  compNow.current = comp;
   const script = comp ? comp.script : edited;
   const duration = comp ? comp.duration : video?.duration || 0;
+  durNow.current = duration;
   const drawVideo = (ctx, t) => (comp ? comp.draw(ctx, t) : video.draw(ctx, t));
   const cues = useMemo(() => (script && video?.draw && !video.still ? buildCues(script, { edits: capEdits, extra: capExtra }, duration) : []), [script, video, capEdits, capExtra, duration]);
   // Where captions sit: a template's own spot, or the bottom (or top) of the map.
@@ -802,7 +857,7 @@ export default function Studio() {
       list = [...list, newElement('credit', { name: 'Data sources', source: { data: true }, box: { x: 40 * u, y, w: fw - 80 * u, h: 44 * u }, style: { size: 20 * u, color: '#ffffff', fill: 'rgba(0,0,0,0.55)', align: 'center', padding: 10 * u, fit: 'shrink', weight: 500, radius: 8 * u } })];
     }
     markUser();
-    compEditor.actions.add(list);
+    compEditor.actions.add(adopt(list));
   };
   // Custom forecasts: the drawing tools get the pointer; two fingers (or the
   // Move tool, or Frame the map) move the map instead.
@@ -858,6 +913,13 @@ export default function Studio() {
   // A new view for a map (and every map linked with it). live: during a drag.
   const setMapView = (el, view, live = false) => {
     const doc = compRef.current;
+    // A map with a camera move: the view at this moment is a key.
+    const keyed = doc.elements.find((e) => e.id === el.id)?.anim?.keys?.some((k) => k.view);
+    const kt = keyed ? keyTime(el) : null;
+    if (kt != null) {
+      if (!live) markUser();
+      return setComp(applyCommand(doc, { type: 'setKey', id: el.id, t: kt, patch: { view } }), { live });
+    }
     // A shape with its own view of this map (a customized layout's): that shape's view changes.
     const own = doc.variants?.[shapeNow.current]?.views?.[el.id];
     if (own && !el.map.link) {
@@ -876,9 +938,14 @@ export default function Studio() {
     markUser();
     setComp(applyCommand(compRef.current, { type: 'updateMany', patches: Object.fromEntries(maps.map((m) => [m.id, { map: { ...m.map, link, view } }])) }));
   };
-  const panelBox = (el) => boxIn(compRef.current, el, shapeNow.current);
-  // The view a map shows in this shape (its own there, or the map's).
-  const viewOfMap = (el) => compRef.current.variants?.[shapeNow.current]?.views?.[el.id] || el.map.view;
+  const shownEl = (el) => compEditor.view().find((e) => e.id === el.id);
+  const panelBox = (el) => shownEl(el)?.box || boxIn(compRef.current, el, shapeNow.current);
+  // The view a map shows in this shape now (a camera move's, its own there, or the map's).
+  const viewOfMap = (el) => {
+    const s = shownEl(el);
+    if (s && s.map !== el.map) return s.map.view;
+    return compRef.current.variants?.[shapeNow.current]?.views?.[el.id] || el.map.view;
+  };
   const inBox = (b, p) => p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h;
   // -> handled?
   const mapDown = (e, p) => {
@@ -928,6 +995,13 @@ export default function Studio() {
     if (video?.forecast && fx.editor.state.tool !== 'select') return;
     const hit = hitTest(compEditor.view(), canvasPoint(e), { tol: 2 });
     if (hit?.type === 'map') setMapMode(hit.id);
+  };
+  // The inspector's Motion: an element's clock, and going to a moment.
+  const motionApi = {
+    keyTime,
+    span: (el) => (el.scene ? sceneSpan(el.scene) : null) || { start: 0, len: duration },
+    seek: (t) => seek(t),
+    viewNow: (el) => viewOfMap(el),
   };
   const mapApi = {
     products: (el) => panelProducts(el),
@@ -1248,7 +1322,7 @@ export default function Studio() {
       size: [canvas.current.width, canvas.current.height],
       format: shapeNow.current,
       elements: compEditor.view(compRef.current),
-      templateCredit: video?.forecast || thumbMode || !templateShown() ? null : creditBox(),
+      templateCredit: video?.forecast || thumbMode || !templateShown() || layoutNow() ? null : creditBox(),
       hasWords: (el) => !!boundText(el),
       background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
     }).concat(wordingIssues(), dataIssues());
@@ -1286,9 +1360,16 @@ export default function Studio() {
     }
     return out;
   };
-  const drawElements = (ctx, t, mode) => {
+  // onlyScene: a scene of yours (drawn by the scene list, inside its transitions); otherwise what belongs to no scene.
+  const drawMode = useRef('preview');
+  const sceneReport = useRef(null);
+  const drawElements = (ctx, t, mode, onlyScene = null) => {
     const doc = compRef.current;
-    if (!doc.elements.some((e) => e.type !== 'template')) return;
+    const main = ctx.canvas === canvas.current;
+    if (!doc.elements.some((e) => e.type !== 'template')) {
+      if (main && !onlyScene) compReport.current = sceneReport.current || { overflow: [], missing: [] };
+      return;
+    }
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
     compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el) => panelData(el) });
     const rc = createRenderContext({
@@ -1297,6 +1378,9 @@ export default function Studio() {
       time: video?.still ? null : t,
       format: shapeNow.current,
       resources: {
+        scene: sceneSpan,
+        duration: durNow.current,
+        onlyScene,
         images: (id) => (id === 'brand:logo' ? T.logo || (T.branded ? null : siteLogoImage()) : layerImgs[id] || null),
         videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
         maps: compMaps.current,
@@ -1341,7 +1425,8 @@ export default function Studio() {
         },
         beforeProtected: (c, items) => {
           // The average color behind each piece of required information (for the contrast check).
-          const out = new Map();
+          if (c.canvas !== canvas.current) return; // a scene's small picture, a crossfade's other frame
+          const out = behindProtected.current;
           for (const { el, box: b } of items) {
             const x = Math.max(0, Math.floor(b.x));
             const y = Math.max(0, Math.floor(b.y));
@@ -1369,15 +1454,22 @@ export default function Studio() {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     try {
-      compReport.current = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template') });
+      const r = renderComposition(rc, { ...doc, elements: doc.elements.filter((e) => e.type !== 'template') });
+      if (main && onlyScene) sceneReport.current = r;
+      else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing] } : r;
     } finally {
       ctx.restore();
     }
   };
+  layoutRef.current = (ctx, it, local) => drawElements(ctx, it.start + local, drawMode.current, it.uid);
   // clean: for the file (no selection outline or guides).
   const drawAt = (t, clean = false) => {
     const c = canvas.current;
     if (!c || !video?.draw) return;
+    clock.current = t;
+    drawMode.current = clean ? 'export' : 'preview';
+    sceneReport.current = null;
+    behindProtected.current = new Map();
     setFrame(video.frame || (video.briefing ? 'briefing' : video.still ? 'post' : 'video'));
     setStyle(style, fontDef, captions && !video.still ? capY : null, T.accentSolid);
     const ctx = c.getContext('2d');
@@ -1455,7 +1547,7 @@ export default function Studio() {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -1769,6 +1861,9 @@ export default function Studio() {
       const drawFrame = async (t) => {
         await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
+        clock.current = t;
+        drawMode.current = 'export';
+        sceneReport.current = null;
         if (templateShown()) drawVideo(ctx, t);
         else ctx.clearRect(0, 0, canvas.current.width, canvas.current.height);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1805,8 +1900,12 @@ export default function Studio() {
     setRecording(0);
     try {
       await compMaps.current?.ready();
-      drawAt(0, true);
-      const issues = frameIssues(true);
+      // The first frame, and a frame well into each of your scenes (each can have its own required pieces).
+      const issues = [];
+      for (const at of [0, ...(comp?.items || []).filter((x) => x.type === 'layout').map((x) => x.start + x.len * 0.6)]) {
+        drawAt(at, true);
+        for (const p of frameIssues(true)) if (!issues.some((q) => q.id === p.id && q.message === p.message)) issues.push(p);
+      }
       drawAt(time);
       if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
       const { blob, name } = await makeVideo();
@@ -3341,8 +3440,68 @@ export default function Studio() {
   };
   const clipInput = <input ref={clipFile} type="file" accept="video/mp4,video/webm,video/quicktime" onChange={pickClip} className="hidden" aria-label="Video clip" />;
 
+  // ---------- Your designs and components (Elements > Yours), also the start of a scene of yours.
+  const [designs, setDesigns] = useState([]);
+  const reloadDesigns = () => listDesigns().then(setDesigns).catch(() => {});
+  useEffect(() => {
+    reloadDesigns();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---------- Scenes.
   const editItems = (fn) => setSceneItems(fn((sceneItems || defaultItems(sceneList)).map((x) => ({ ...x }))));
+  // Your scene: elements you place and animate, after the scene the preview is on.
+  // From a design: its elements in this video's shape; what's tied to its own
+  // template or forecast (that template's map data, legend, words) can't show
+  // here, so it's left out, and the message says what.
+  const goToScene = useRef(null);
+  const addLayout = (d = null) => {
+    const uid = newUid();
+    const item = { uid, type: 'layout', name: d ? d.name : 'Your scene', len: 5, transition: 'fade', bg: style.bg || '#0b1220' };
+    let left = [];
+    if (d) {
+      const a = applyDesign(d);
+      const doc = compRef.current;
+      const fmt = doc.canvas.format;
+      const tied = (e) => !!(e.source?.template || e.source?.forecast || (e.map?.layers || []).some((l) => l.template || l.forecast));
+      let keep = a.elements.filter((e) => !tied(e));
+      const ids = new Set(keep.map((e) => e.id));
+      keep = keep.filter((e) => !(e.type === 'callout' && e.map && !ids.has(e.map)) && !(e.source?.map && !ids.has(e.source.map)));
+      const kept = new Set(keep.map((e) => e.id));
+      left = [...new Set(a.elements.filter((e) => !kept.has(e.id) && e.type !== 'group').map((e) => e.name || e.type))];
+      const vb = a.variants?.[fmt];
+      const els = keep.map((e) => ({
+        ...e,
+        scene: uid,
+        time: null,
+        parent: e.parent && kept.has(e.parent) ? e.parent : null,
+        box: vb?.boxes?.[e.id] || mapBox(e.box, [a.canvas.w, a.canvas.h], [doc.canvas.w, doc.canvas.h], e.type),
+        ...(e.type === 'map' && vb?.views?.[e.id] ? { map: { ...e.map, view: vb.views[e.id] } } : {}),
+      }));
+      if (!els.length) return setMessage(`Nothing in "${d.name}" can be shown in a video scene: ${left.join(', ')} belong to its own template.`);
+      markUser();
+      setComp(applyCommand(compRef.current, { type: 'add', elements: els }));
+    }
+    editItems((l) => {
+      const at = comp?.items.find((x) => time < x.start + x.len);
+      const k = at ? idxOf(l, at.uid) : l.length - 1;
+      l.splice(k + 1, 0, item);
+      return l;
+    });
+    goToScene.current = uid;
+    setMessage(
+      d
+        ? `Added a scene from "${d.name}".${left.length ? ` Left out (they belong to its own template): ${left.slice(0, 4).join(', ')}${left.length > 4 ? ' and more' : ''}.` : ''}`
+        : 'Added your scene. While it is on screen, anything you add belongs to it, with its times counted from its start.'
+    );
+  };
+  // The preview goes to a scene just added.
+  useEffect(() => {
+    const uid = goToScene.current;
+    const it = uid && comp?.items.find((x) => x.uid === uid);
+    if (!it) return;
+    goToScene.current = null;
+    seek(it.start + Math.min(0.5, it.len / 2));
+  }, [comp]); // eslint-disable-line react-hooks/exhaustive-deps
   const idxOf = (list, uid) => list.findIndex((x) => x.uid === uid);
   const moveItem = (uid, dir) =>
     editItems((l) => {
@@ -3352,13 +3511,31 @@ export default function Studio() {
       [l[k], l[j]] = [l[j], l[k]];
       return l;
     });
-  const copyItem = (uid) =>
+  const copyItem = (uid) => {
+    const to = newUid();
+    const src = (sceneItems || defaultItems(sceneList)).find((x) => x.uid === uid);
+    // Your scene's elements are copied with it (required pieces stay required).
+    if (src?.type === 'layout') {
+      markUser();
+      setComp(applyCommand(compRef.current, { type: 'copyScene', from: uid, to }));
+    }
     editItems((l) => {
       const k = idxOf(l, uid);
-      if (k >= 0) l.splice(k + 1, 0, { ...l[k], uid: newUid() });
+      if (k >= 0) l.splice(k + 1, 0, { ...l[k], uid: to, ...(l[k].type === 'layout' ? { name: `${l[k].name || 'Your scene'} (copy)` } : {}) });
       return l;
     });
-  const removeItem = (uid) => editItems((l) => (l.length > 1 ? l.filter((x) => x.uid !== uid) : l));
+  };
+  const removeItem = (uid) => {
+    const list = sceneItems || defaultItems(sceneList);
+    if (list.length < 2) return;
+    // Your scene's elements go with it.
+    if (list.find((x) => x.uid === uid)?.type === 'layout') {
+      markUser();
+      compEditor.actions.clear();
+      setComp(applyCommand(compRef.current, { type: 'removeScene', scene: uid }));
+    }
+    editItems((l) => l.filter((x) => x.uid !== uid));
+  };
   const setItem = (uid, patch) => editItems((l) => l.map((x) => (x.uid === uid ? { ...x, ...patch } : x)));
   const addCard = (kind) =>
     editItems((l) => {
@@ -3384,7 +3561,7 @@ export default function Studio() {
         comp.draw(c.getContext('2d'), it.start + it.len * 0.6);
         out[it.uid] = previewOf(c, 72);
       }
-      drawAt(time); // the preview back as it was
+      redrawNow.current?.(); // the preview back as it is now (the time may have moved since this was scheduled)
       setSceneThumbs(out);
     }, 500);
     return () => clearTimeout(id);
@@ -3405,8 +3582,39 @@ export default function Studio() {
         <button type="button" className={chip(false)} onClick={() => addClip('scene')} title="Your own video, as a scene after the one the preview is on">
           Add clip
         </button>
+        <button type="button" className={chip(false)} onClick={() => addLayout()} title="A scene of your own elements, after the one the preview is on">
+          Add your scene
+        </button>
+        {designs.some((d) => d.kind === 'layout') && (
+          <select
+            value=""
+            onChange={(e) => {
+              const d = designs.find((x) => String(x.id) === e.target.value);
+              if (d) addLayout(d);
+            }}
+            className="rounded-md border border-slate-700/80 bg-slate-900 px-1.5 py-1 text-xs text-slate-300"
+            aria-label="Add a scene from one of your designs"
+          >
+            <option value="">Scene from a design...</option>
+            {designs
+              .filter((d) => d.kind === 'layout')
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+          </select>
+        )}
         {sceneItems && (
-          <button type="button" className={chip(false)} onClick={() => setSceneItems(null)}>
+          <button
+            type="button"
+            className={chip(false)}
+            onClick={() => {
+              // Back to the template's own scenes; your own scenes stay (at the end), with their elements.
+              const mine = sceneItems.filter((x) => x.type === 'layout');
+              setSceneItems(mine.length ? [...defaultItems(sceneList), ...mine] : null);
+            }}
+          >
             Reset scenes
           </button>
         )}
@@ -3424,7 +3632,7 @@ export default function Studio() {
                 </button>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-slate-100" title={sc ? sc.label : it.type === 'clip' ? it.name : it.title}>
-                    {k + 1}. {sc ? sc.label : it.type === 'clip' ? `Your clip: ${it.name}` : CARD_KINDS[it.kind]}
+                    {k + 1}. {sc ? sc.label : it.type === 'clip' ? `Your clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]}
                   </p>
                   <p className="text-[11px] tabular-nums text-slate-500">
                     {stamp(Math.floor(it.start))} to {stamp(Math.floor(it.start + it.len))}, {it.len.toFixed(1)} s{sc && it.speed !== 1 ? `, ${it.speed > 1 ? 'faster' : 'slower'} than the template` : ''}
@@ -3472,7 +3680,7 @@ export default function Studio() {
                 <input
                   type="range"
                   min={Math.round(min * 10) / 10}
-                  max={sc ? Math.max(Math.round(sc.len * 25) / 10, min + 1) : 8}
+                  max={sc ? Math.max(Math.round(sc.len * 25) / 10, min + 1) : it.type === 'layout' ? 30 : 8}
                   step="0.1"
                   value={it.len}
                   onChange={(e) => (sc ? setItem(it.uid, { speed: sc.len / Number(e.target.value) }) : setItem(it.uid, { len: Number(e.target.value) }))}
@@ -3545,6 +3753,24 @@ export default function Studio() {
                   ))}
                 </div>
               )}
+              {it.type === 'layout' && (
+                <div className="mt-2 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={it.name || ''}
+                      maxLength={60}
+                      onChange={(e) => setItem(it.uid, { name: e.target.value })}
+                      placeholder="Scene name"
+                      className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+                      aria-label={`Scene ${k + 1} name`}
+                    />
+                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(it.bg || '') ? it.bg : '#0b1220'} onChange={(e) => setItem(it.uid, { bg: e.target.value })} className="h-7 w-9 shrink-0 cursor-pointer rounded border border-slate-700 bg-transparent" aria-label={`Scene ${k + 1} background`} title="Background" />
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-500">
+                    {cdoc.elements.filter((e) => e.scene === it.uid).length} element(s). Go to it (its picture) to place and animate them: what you add while it is on screen belongs to it.
+                  </p>
+                </div>
+              )}
               {it.type === 'card' && (
                 <div className="mt-2 space-y-1.5">
                   <input
@@ -3570,7 +3796,7 @@ export default function Studio() {
         })}
       </ol>
       <p className="text-[11px] leading-snug text-slate-500">
-        Each scene is a part of the template&apos;s own animation and shows exactly its data: moving, repeating or timing a scene never changes what it shows. A scene can&apos;t be shorter than its narration takes to read. Cards are your words on your branding.
+        Each scene is a part of the template&apos;s own animation and shows exactly its data: moving, repeating or timing a scene never changes what it shows. A scene can&apos;t be shorter than its narration takes to read. Cards are your words on your branding. Your scenes are entirely yours: elements you place and animate.
       </p>
     </div>
   );
@@ -3657,11 +3883,6 @@ export default function Studio() {
     setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation, times and credit stay required. Undo (Ctrl+Z) puts the template back.');
   };
   // ---------- Your designs and components (designs.js), kept in this browser.
-  const [designs, setDesigns] = useState([]);
-  const reloadDesigns = () => listDesigns().then(setDesigns).catch(() => {});
-  useEffect(() => {
-    reloadDesigns();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const saveDesign = async (kind) => {
     const doc = compRef.current;
     const sel = kind === 'component' ? compEditor.state.sel : null;
@@ -4040,7 +4261,7 @@ export default function Studio() {
       )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
       <PaletteContext.Provider value={brandPalette}>
-        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} onBrand={kit ? applyBrand : null} />
+        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
       </PaletteContext.Provider>
       <p className="text-[11px] leading-snug text-slate-500">
         Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
@@ -4544,7 +4765,7 @@ export default function Studio() {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : CARD_KINDS[it.kind] }))} />
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind] }))} />
               <input
                 type="range"
                 min="0"

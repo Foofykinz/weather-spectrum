@@ -7,6 +7,12 @@
 //   host.pxPerScreen() (canvas pixels per screen pixel: handles keep their size
 //     on screen), host.redraw(), host.changed() (selection or tool changed),
 //   host.notify(text) (a refusal or hint to show), host.clipboard (get/set, optional).
+//   Videos (optional): host.pose(el) -> el as it is on screen now (its motion
+//   applied) or null when it isn't showing; host.keyTime(el) -> the moment on
+//   el's own clock (animate.js) while the preview is on a moving element, else
+//   null; host.shapeK() -> the shape's scale against the composition;
+//   host.adopt(elements) -> pasted elements made part of what's on screen. A move,
+//   resize or turn of an element with keyframes records a key at that moment.
 //
 // Every change goes through applyCommand (commands.js). In a shape other than
 // the composition's own, moves and resizes are saved as that shape's own
@@ -16,6 +22,7 @@
 
 import { applyCommand, cloneElements, CommandRefused, withDescendants } from './commands.js';
 import { boxIn } from './document.js';
+import { poseFor } from './animate.js';
 import { corners, hitTest, inMarquee, resizeBox, rotationTo, selectionBounds, snapMove, toLocal, lockedUp, alignMoves, distributeMoves } from './geometry.js';
 
 const HANDLE = 9; // screen pixels
@@ -29,10 +36,21 @@ export function createCompositionEditor(host) {
   const st = { sel: [], gesture: null, guides: [], marquee: null, hover: null, mapMode: null };
   const fmt = () => host.format?.() || host.getDoc().canvas.format;
   // The elements as they are in the shape being edited (variant boxes applied).
-  const view = (doc = host.getDoc()) => doc.elements.map((e) => {
-    const b = boxIn(doc, e, fmt());
-    return b === e.box ? e : { ...e, box: b };
-  });
+  const view = (doc = host.getDoc()) =>
+    doc.elements.flatMap((e) => {
+      const b = boxIn(doc, e, fmt());
+      const el = b === e.box ? e : { ...e, box: b };
+      if (!host.pose) return [el];
+      const p = host.pose(el, doc);
+      return p ? [p] : [];
+    });
+  // The moment a keyframed element's change is recorded at (null: change its place itself).
+  const keyAt = (el) => (el?.anim?.keys?.length ? host.keyTime?.(el) ?? null : null);
+  const rotCmd = (doc, id, rotation) => {
+    const el = doc.elements.find((e) => e.id === id);
+    const t = keyAt(el);
+    return t != null ? { type: 'setKey', id, t, patch: { rotation } } : { type: 'update', id, patch: { rotation } };
+  };
   const s = () => host.pxPerScreen?.() || 1;
   const byId = (els, id) => els.find((e) => e.id === id);
   const run = (doc, cmd) => {
@@ -47,7 +65,13 @@ export function createCompositionEditor(host) {
     }
   };
   // A new box for an element in the shape being edited.
-  const boxCmd = (doc, id, box) =>
+  const boxCmd = (doc, id, box) => {
+    const el = doc.elements.find((e) => e.id === id);
+    const t = keyAt(el);
+    if (t != null) return { type: 'setKey', id, t, patch: poseFor(boxIn(doc, el, fmt()), box, host.shapeK?.() || 1) };
+    return boxCmdPlain(doc, id, box);
+  };
+  const boxCmdPlain = (doc, id, box) =>
     fmt() === doc.canvas.format || !doc.variants
       ? { type: 'setBox', id, box }
       : { type: 'setVariantBox', format: fmt(), id, box, size: doc.variants?.[fmt()]?.size };
@@ -168,7 +192,7 @@ export function createCompositionEditor(host) {
     }
     if (g.kind === 'rotate') {
       const rot = rotationTo(el, p, !e.shiftKey);
-      host.setDoc(run(base, { type: 'update', id: el.id, patch: { rotation: rot } }), { live: true }); // rotation is the same in every shape
+      host.setDoc(run(base, rotCmd(base, el.id, rot)), { live: true }); // rotation is the same in every shape
       return true;
     }
     if (g.kind === 'point') {
@@ -263,7 +287,8 @@ export function createCompositionEditor(host) {
       const items = host.clipboard?.get();
       if (!items?.length) return;
       apply((doc) => {
-        const copies = cloneElements(items, 24);
+        // host.adopt: what's pasted joins the scene on screen (its times counted from there).
+        const copies = host.adopt ? host.adopt(cloneElements(items, 24)) : cloneElements(items, 24);
         host.clipboard.set(copies.map((c) => ({ ...c }))); // pasting again steps further
         st.sel = copies.filter((c) => !c.parent || !copies.some((x) => x.id === c.parent)).map((c) => c.id);
         return run(doc, { type: 'add', elements: copies });
@@ -313,11 +338,16 @@ export function createCompositionEditor(host) {
     // Typed numbers in the inspector (shape being edited).
     setBox: (id, box, rotation) =>
       apply((doc) => {
-        let d = box ? run(doc, boxCmd(doc, id, { ...boxIn(doc, doc.elements.find((e) => e.id === id), fmt()), ...box })) : doc;
-        if (rotation != null) d = run(d, { type: 'update', id, patch: { rotation } });
+        const shown = byId(view(doc), id) || { box: boxIn(doc, doc.elements.find((e) => e.id === id), fmt()) };
+        let d = box ? run(doc, boxCmd(doc, id, { ...shown.box, ...box })) : doc;
+        if (rotation != null) d = run(d, rotCmd(d, id, rotation));
         return d;
       }),
     update: (id, patch) => apply((doc) => run(doc, { type: 'update', id, patch })),
+    // Motion (videos): entrance and exit, keyframes at a moment on the element's clock.
+    setAnim: (id, patch) => apply((doc) => run(doc, { type: 'setAnim', id, patch })),
+    setKey: (id, t, patch) => apply((doc) => run(doc, { type: 'setKey', id, t, patch })),
+    removeKey: (id, t) => apply((doc) => run(doc, { type: 'removeKey', id, t })),
     updateSelected: (patch) => apply((doc) => run(doc, { type: 'updateMany', patches: Object.fromEntries(st.sel.map((id) => [id, patch])) })),
     add: (els, select = true) =>
       apply((doc) => {

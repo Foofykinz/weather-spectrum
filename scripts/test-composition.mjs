@@ -17,6 +17,7 @@ import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
 import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
+import { windowAt, poseAt, posedBox, poseFor, keyed, mixView, withKey } from '../src/studio/composition/animate.js';
 
 let passed = 0;
 const failures = [];
@@ -785,6 +786,143 @@ atest('map data: products not shown now are let go past the memory budget', asyn
   await tick();
   assert.ok(md.bytes() <= 30000 + 20000, String(md.bytes()));
   assert.equal(md.want([{ refId: 'c' }])[0].status, 'ready');
+});
+
+// ---------- Motion (Milestone E): when elements show, entrances, exits, keyframes, camera moves.
+test('motion: an element shows only in its time, counted from its scene', () => {
+  const el = newElement('text', { time: { from: 1, to: 3 }, scene: 'u1' });
+  const scene = (uid) => (uid === 'u1' ? { start: 10, len: 5 } : null);
+  assert.equal(windowAt(el, 10.5, { scene }), null);
+  assert.equal(windowAt(el, 11.5, { scene }).local, 1.5);
+  assert.equal(windowAt(el, 13.2, { scene }), null);
+  assert.equal(windowAt(el, 16, { scene }), null);
+  assert.equal(windowAt(newElement('text', { scene: 'gone' }), 1, { scene }), null);
+  // A still: no clock, always shown, never moved.
+  assert.deepEqual(windowAt(el, null), { local: null, from: 0, to: null });
+  assert.equal(poseAt({ ...el, anim: { in: { kind: 'fade', dur: 1 } } }, windowAt(el, null)).opacity, 1);
+});
+test('motion: entrances and exits', () => {
+  const el = newElement('text', { time: { from: 0, to: 4 }, anim: { in: { kind: 'rise', dur: 1 }, out: { kind: 'fade', dur: 1 } } });
+  const at = (t) => poseAt(el, windowAt(el, t, { duration: 10 }));
+  assert.ok(at(0).dy > 100 && at(0).opacity === 0, 'starts below, unseen');
+  assert.ok(at(0.5).dy > 0 && at(0.5).dy < at(0).dy);
+  assert.equal(at(1.5).dy, 0);
+  assert.equal(at(2).opacity, 1);
+  assert.ok(Math.abs(at(3.5).opacity - 0.5) < 1e-9, 'fading out');
+  const pop = poseAt({ ...el, anim: { in: { kind: 'pop', dur: 1 } } }, { local: 0, from: 0, to: 4 });
+  assert.ok(pop.sx < 1 && pop.sx === pop.sy);
+  // Rise away ends above; to the left ends on the left.
+  const up = poseAt({ ...el, anim: { out: { kind: 'rise', dur: 1 } } }, { local: 3.99, from: 0, to: 4 });
+  assert.ok(up.dy < -100);
+  const left = poseAt({ ...el, anim: { out: { kind: 'left', dur: 1 } } }, { local: 3.99, from: 0, to: 4 });
+  assert.ok(left.dx < -100);
+});
+test('motion: keyframes move, size, turn and fade between keys, held outside', () => {
+  const keys = [{ t: 1, dx: 0, dy: 0, sx: 1, sy: 1, rotation: 0, opacity: 1 }, { t: 3, dx: 200, dy: -100, sx: 2, sy: 2, rotation: 90, opacity: 0.5 }];
+  const el = newElement('rect', { anim: { keys } });
+  const at = (t) => poseAt(el, { local: t, from: 0, to: null });
+  assert.equal(at(0).dx, 0);
+  assert.equal(at(2).dx, 100, 'halfway');
+  assert.equal(at(2).rotation, 45);
+  assert.equal(at(5).sx, 2);
+  assert.equal(at(5).opacity, 0.5);
+  const b = posedBox({ x: 100, y: 100, w: 100, h: 50 }, at(3), 0.5);
+  assert.deepEqual(b, { x: 150, y: 25, w: 200, h: 100 }, 'center moved by the offset times the shape scale, size doubled');
+  // Recording a key from where it's shown: back to the same pose.
+  const p = poseFor({ x: 100, y: 100, w: 100, h: 50 }, b, 0.5);
+  assert.deepEqual(p, { dx: 200, dy: -100, sx: 2, sy: 2 });
+  // Only some properties: each moves among the keys that have it.
+  assert.equal(keyed([{ t: 0, opacity: 0 }, { t: 1, dx: 50 }, { t: 2, opacity: 1 }], 'dx', 0.5), 50);
+});
+test('motion: a new key starts from how the element looks there; close keys merge', () => {
+  const el = newElement('rect', { anim: { keys: [{ t: 0, dx: 0 }, { t: 2, dx: 100 }] } });
+  const ks = withKey(el, 1, { dy: 30 });
+  assert.equal(ks.length, 3);
+  assert.equal(ks[1].dx, 50);
+  assert.equal(ks[1].dy, 30);
+  assert.equal(withKey(el, 2.03, { dx: 10 }).length, 2);
+});
+test('motion: a camera move between two views', () => {
+  const a = { w: -100, e: -90, s: 30, n: 40 };
+  const b = { w: -98, e: -96, s: 34, n: 36 };
+  const m = mixView(a, b, 0.5);
+  assert.ok(m.e - m.w < 10 && m.e - m.w > 2, 'zoomed part way');
+  assert.ok(Math.abs((m.e - m.w) - Math.sqrt(10 * 2)) < 1e-9, 'evenly in scale');
+  const el = newElement('map', { anim: { keys: [{ t: 0, view: a }, { t: 4, view: b }] } });
+  assert.deepEqual(poseAt(el, { local: 4, from: 0, to: null }).view, b);
+});
+test('motion: commands record keys and refuse to move required information', () => {
+  let doc = newComposition({ format: '9x16', kind: 'video' });
+  const r = newElement('rect');
+  const c = newElement('credit', { name: 'Source credit' });
+  doc = applyCommand(doc, { type: 'add', elements: [r, c] });
+  doc = applyCommand(doc, { type: 'setAnim', id: r.id, patch: { in: { kind: 'fade', dur: 0.5 } } });
+  assert.equal(doc.elements[0].anim.in.kind, 'fade');
+  doc = applyCommand(doc, { type: 'setKey', id: r.id, t: 1, patch: { dx: 10 } });
+  doc = applyCommand(doc, { type: 'setKey', id: r.id, t: 2, patch: { dx: 20 } });
+  assert.equal(doc.elements[0].anim.keys.length, 2);
+  doc = applyCommand(doc, { type: 'removeKey', id: r.id, t: 1 });
+  assert.equal(doc.elements[0].anim.keys.length, 1);
+  doc = applyCommand(doc, { type: 'setAnim', id: r.id, patch: { in: { kind: 'none' } } });
+  assert.equal(doc.elements[0].anim.in, undefined);
+  assert.throws(() => applyCommand(doc, { type: 'setAnim', id: c.id, patch: { out: { kind: 'fade' } } }), CommandRefused);
+  assert.throws(() => applyCommand(doc, { type: 'setKey', id: c.id, t: 0, patch: { dx: 5 } }), CommandRefused);
+});
+test('scenes: copying a scene keeps required pieces and its links; removing one takes its elements', () => {
+  let doc = newComposition({ format: '9x16', kind: 'video' });
+  const m = newElement('map', { scene: 'a' });
+  const co = newElement('callout', { scene: 'a', map: m.id });
+  const cr = newElement('credit', { scene: 'a', source: { template: 'credit', map: m.id } });
+  const other = newElement('text', { scene: 'b' });
+  doc = applyCommand(doc, { type: 'add', elements: [m, co, cr, other] });
+  doc = { ...doc, variants: { '16x9': { size: [1920, 1080], boxes: { [m.id]: { x: 1, y: 2, w: 3, h: 4 } }, views: { [m.id]: { w: -1, e: 1, s: -1, n: 1 } } } } };
+  doc = applyCommand(doc, { type: 'copyScene', from: 'a', to: 'c' });
+  const copies = doc.elements.filter((e) => e.scene === 'c');
+  assert.equal(copies.length, 3);
+  const m2 = copies.find((e) => e.type === 'map');
+  assert.notEqual(m2.id, m.id);
+  assert.equal(copies.find((e) => e.type === 'callout').map, m2.id);
+  const cr2 = copies.find((e) => e.type === 'credit');
+  assert.equal(cr2.source.map, m2.id, 'a copied credit stays a credit, for the copied map');
+  assert.deepEqual(doc.variants['16x9'].boxes[m2.id], { x: 1, y: 2, w: 3, h: 4 });
+  assert.ok(doc.variants['16x9'].views[m2.id]);
+  doc = applyCommand(doc, { type: 'removeScene', scene: 'a' });
+  assert.equal(doc.elements.filter((e) => e.scene === 'a').length, 0);
+  assert.equal(doc.variants['16x9'].boxes[m.id], undefined);
+  assert.equal(doc.elements.length, 4);
+});
+test('motion: the editor shows elements where they are now and records a key when one with keys is moved', () => {
+  let doc = newComposition({ format: '9x16', kind: 'video' });
+  const r = newElement('rect', { box: { x: 100, y: 100, w: 200, h: 100 }, anim: { keys: [{ t: 0, dx: 0, dy: 0 }, { t: 2, dx: 400, dy: 0 }] } });
+  const gone = newElement('rect', { box: { x: 600, y: 600, w: 100, h: 100 }, time: { from: 5, to: 6 } });
+  doc = applyCommand(doc, { type: 'add', elements: [r, gone] });
+  let t = 2;
+  const host = {
+    getDoc: () => doc,
+    setDoc: (d) => (doc = d),
+    pose: (el) => {
+      const w = windowAt(el, t, { duration: 10 });
+      if (!w) return null;
+      const p = poseAt(el, w);
+      return { ...el, box: posedBox(el.box, p, 1), rotation: p.rotation };
+    },
+    keyTime: (el) => windowAt(el, t, { duration: 10 })?.local ?? null,
+  };
+  const ed = createCompositionEditor(host);
+  assert.equal(ed.view().length, 1, 'only what shows now');
+  assert.equal(ed.view()[0].box.x, 500, 'where it is at 2 s');
+  ed.down([550, 150]);
+  ed.move([600, 180]);
+  ed.up();
+  const k = doc.elements[0].anim.keys.find((x) => x.t === 2);
+  assert.equal(k.dx, 450);
+  assert.equal(k.dy, 30);
+  assert.deepEqual(doc.elements[0].box, r.box, 'its own place unchanged');
+  t = 1;
+  ed.actions.select([r.id]);
+  ed.actions.setBox(r.id, null, 30);
+  assert.equal(doc.elements[0].anim.keys.find((x) => x.t === 1).rotation, 30, 'a turn at 1 s is a key too');
+  assert.equal(doc.elements[0].rotation, 0);
 });
 
 for (const [name, fn] of asyncTests) {

@@ -5,13 +5,15 @@
 //
 // Commands: add, update, updateMany, remove, move, setBox, order, group,
 // ungroup, duplicate, setCanvas, setVariantBox, setMeta, setIntegrity,
-// setBinding, setAssets. Protected elements (credit, validity, designation)
+// setBinding, setAssets; motion: setAnim, setKey, removeKey (animate.js);
+// scenes: copyScene. Protected elements (credit, validity, designation)
 // can be moved and restyled but not removed or hidden: those throw.
 //
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
 import { newId, PROTECTED_TYPES } from './document.js';
 import { selectionBounds } from './geometry.js';
+import { animatable, withKey, KEY_SNAP } from './animate.js';
 
 export class CommandRefused extends Error {}
 
@@ -92,7 +94,7 @@ export function applyCommand(doc, cmd) {
       const inGroup = withDescendants(doc, members.map((m) => m.id));
       const top = Math.max(...doc.elements.map((e, i) => (inGroup.has(e.id) ? i : -1)));
       const b = selectionBounds(members);
-      const group = { id: gid, type: 'group', name: cmd.name || 'Group', box: b, rotation: 0, opacity: 1, locked: false, hidden: false, parent };
+      const group = { id: gid, type: 'group', name: cmd.name || 'Group', box: b, rotation: 0, opacity: 1, locked: false, hidden: false, parent, ...(members[0].scene ? { scene: members[0].scene } : {}) };
       // The group takes the topmost member's place; its members follow it, in their order.
       const moving = doc.elements.filter((e) => inGroup.has(e.id)).map((e) => (members.some((m) => m.id === e.id) ? { ...e, parent: gid } : e));
       const rest = doc.elements.filter((e) => !inGroup.has(e.id));
@@ -128,6 +130,58 @@ export function applyCommand(doc, cmd) {
       return { ...doc, bindings: cmd.binding ? { ...doc.bindings, [cmd.id]: cmd.binding } : Object.fromEntries(Object.entries(doc.bindings).filter(([k]) => k !== cmd.id)) };
     case 'setAssets':
       return { ...doc, assets: cmd.assets };
+    // A scene's elements copied into another scene (to): everything kept as it
+    // is (required pieces stay required), with new ids; maps, callouts,
+    // credits and each shape's own boxes and views follow the copies.
+    case 'copyScene': {
+      const src = doc.elements.filter((e) => e.scene === cmd.from);
+      if (!src.length) return doc;
+      const ids = new Map(src.map((e) => [e.id, newId(e.type === 'group' ? 'g' : 'e')]));
+      const re = (id) => (id && ids.has(id) ? ids.get(id) : id);
+      const copies = src.map((e) => ({
+        ...e,
+        id: ids.get(e.id),
+        scene: cmd.to,
+        parent: re(e.parent),
+        ...(e.type === 'callout' ? { map: re(e.map) } : {}),
+        ...(e.source?.map ? { source: { ...e.source, map: re(e.source.map) } } : {}),
+      }));
+      const variants = Object.fromEntries(
+        Object.entries(doc.variants || {}).map(([f, v]) => {
+          const boxes = { ...(v.boxes || {}) };
+          const views = v.views ? { ...v.views } : undefined;
+          for (const [a, b] of ids) {
+            if (v.boxes?.[a]) boxes[b] = v.boxes[a];
+            if (views && v.views[a]) views[b] = v.views[a];
+          }
+          return [f, { ...v, boxes, ...(views ? { views } : {}) }];
+        })
+      );
+      return { ...doc, elements: [...doc.elements, ...copies], variants };
+    }
+    // A scene's elements gone with it.
+    case 'removeScene': {
+      if (!doc.elements.some((e) => e.scene === cmd.scene)) return doc;
+      const gone = new Set(doc.elements.filter((e) => e.scene === cmd.scene).map((e) => e.id));
+      const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !gone.has(id))) }]));
+      return { ...doc, elements: doc.elements.filter((e) => !gone.has(e.id)), variants };
+    }
+    // Motion (animate.js): entrance, exit and keyframes. Required information,
+    // groups and templates stay still.
+    case 'setAnim':
+    case 'setKey':
+    case 'removeKey':
+      return mapEls(doc, (e) => {
+        if (e.id !== cmd.id) return e;
+        if (!animatable(e, PROTECTED_TYPES)) throw new CommandRefused(PROTECTED_TYPES.has(e.type) ? `${e.name || 'This information'} is required, so it stays in place for the whole video.` : "This can't be animated.");
+        const anim = { ...(e.anim || {}) };
+        if (cmd.type === 'setAnim') Object.assign(anim, cmd.patch);
+        else if (cmd.type === 'setKey') anim.keys = withKey(e, cmd.t, cmd.patch);
+        else anim.keys = (anim.keys || []).filter((k) => Math.abs(k.t - cmd.t) > KEY_SNAP);
+        if (!anim.keys?.length) delete anim.keys;
+        for (const k of ['in', 'out']) if (anim[k]?.kind === 'none') delete anim[k];
+        return { ...e, anim: Object.keys(anim).length ? anim : undefined };
+      });
     default:
       throw new Error(`Unknown command ${cmd.type}`);
   }

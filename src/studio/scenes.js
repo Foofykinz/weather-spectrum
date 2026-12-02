@@ -5,6 +5,9 @@
 // with one script line (its data drawn exactly as the template draws it).
 // Editing scenes only changes which part plays when and for how long; it never
 // changes what a part shows. Cards are yours: your words on your branding.
+// "Your scenes" are yours entirely: elements you place and animate (the
+// composition's elements with that scene's uid), drawn by Studio through
+// compose's layout(ctx, item, local) on the scene's background.
 import { W, S, wrapText, siteLogoImage, setCamAdjust, adjustCam, mixCam, ease } from './canvas';
 import { need } from './pacing';
 
@@ -21,7 +24,8 @@ export function baseScenes(timed) {
   });
 }
 
-// Items: { uid, type: 'scene', ref, speed, transition } | { uid, type: 'card', kind, title, sub, len, transition }.
+// Items: { uid, type: 'scene', ref, speed, transition } | { uid, type: 'card', kind, title, sub, len, transition }
+//   | { uid, type: 'clip', ... } | { uid, type: 'layout', name, len, bg, transition } (your scene).
 export const defaultItems = (scenes) => scenes.map((s) => ({ uid: `s${s.id}`, type: 'scene', ref: s.id, speed: 1, transition: 'cut' }));
 export const TRANSITIONS = [
   ['cut', 'Cut'],
@@ -39,7 +43,7 @@ export const minLen = (scene, script) => Math.max(0.8, ...scene.lines.map((i) =>
 // (items with start and len; script lines carry key, a stable name for
 // captions, and src, the template line they come from).
 // clips: { get(mediaId) } -> a <video> for your clip scenes (placed on the right frame by Studio).
-export function compose(timed, scenes, items, brand, clips = null) {
+export function compose(timed, scenes, items, brand, clips = null, layout = null) {
   const byId = new Map(scenes.map((s) => [s.id, s]));
   const list = [];
   let at = 0;
@@ -60,7 +64,7 @@ export function compose(timed, scenes, items, brand, clips = null) {
       list.push({ ...it, scene: sc, start: at, len });
       at += len;
     } else {
-      const len = it.type === 'clip' ? Math.max(0.5, (it.trimOut ?? 3) - (it.trimIn ?? 0)) : Math.max(1, it.len || 3);
+      const len = it.type === 'clip' ? Math.max(0.5, (it.trimOut ?? 3) - (it.trimIn ?? 0)) : it.type === 'layout' ? Math.max(0.5, it.len || 5) : Math.max(1, it.len || 3);
       list.push({ ...it, start: at, len });
       at += len;
     }
@@ -77,6 +81,14 @@ export function compose(timed, scenes, items, brand, clips = null) {
         ctx.setTransform(1, 0, 0, 1, 0, 0); // back to frame pixels (templates draw in their column)
       }
     } else if (it.type === 'clip') drawClip(ctx, it, clips);
+    else if (it.type === 'layout') {
+      ctx.save();
+      ctx.fillStyle = it.bg || S.bg;
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.restore();
+      layout?.(ctx, it, local);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
     else drawCard(ctx, it, local, brand);
   };
   const draw = (ctx, T) => {

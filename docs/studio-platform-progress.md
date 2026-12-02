@@ -10,7 +10,7 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 | B. Workspace and object editing | Done December 2, 2026 (local commits) |
 | C. Maps and data | Done December 2, 2026 (local commits), except pinned map products, which need the data snapshot store (Milestone F) |
 | D. Templates and reuse | Done. Done: Customize layout for custom forecasts (parts measured 1.6 to 3.8% from the template). Done also: every shape laid out at once, your designs and components. Done also: forecast posts as parts (every shape, measured). Done also: briefings as parts (callouts on their places). Done also: media library, brand colors and "Apply my brand". Done also: Warning on radar as parts (one panel per radar scan, measured 1.8 to 4.1%). |
-| E. Video compositions | Not started |
+| E. Video compositions | Done December 2, 2026 (local commit): motion (entrances, exits, keyframes, camera moves), editing at a moment, your scenes in the scene list (blank, from a design, copy, remove). Scenes from a custom forecast are not offered (they need the forecast data in a video). |
 | F. Persistence, export, hardening | Not started |
 
 ## Milestone A: what exists
