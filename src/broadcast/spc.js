@@ -87,7 +87,8 @@ function maxProb(j) {
     if (l === 'SIGN') significant = true;
     else if (/^0?\.\d+$/.test(l)) pct = Math.max(pct, Math.round(parseFloat(l) * 100));
   }
-  return { pct, significant };
+  // loaded: false when the file couldn't be had (so 0% is never claimed when it isn't known).
+  return { pct, significant, loaded: !!j };
 }
 
 // Even-odd point-in-polygon for GeoJSON Polygon / MultiPolygon.

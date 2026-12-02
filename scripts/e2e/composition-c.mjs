@@ -179,6 +179,71 @@ try {
   await clickText('button', 'Save image');
   for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
   ok('moved off the credit, it saves', readdirSync(DL).some((f) => f.endsWith('.png')));
+
+  // ---------- Wording: your piece can't present itself as an official product.
+  for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Headline').click()`);
+  await b.sleep(400);
+  const tid = await b.eval(`__studio.compEditor.state.sel[0]`);
+  await b.eval(`__studio.compEditor.actions.update('${tid}', { text: 'Official NWS graphic' })`);
+  await b.sleep(400);
+  ok('wording that claims to be an official product is flagged', await b.eval(`/official agency product/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
+  await clickText('button', 'Save image');
+  await b.sleep(2500);
+  ok('and the image is not saved', !readdirSync(DL).some((f) => f.endsWith('.png')));
+  await b.eval(`__studio.compEditor.actions.update('${tid}', { text: 'A Tornado Warning was issued by the NWS for Moore' })`);
+  await b.sleep(400);
+  await clickText('button', 'Save image');
+  for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
+  ok('talking about a real warning is fine: it saves', readdirSync(DL).some((f) => f.endsWith('.png')));
+
+  // ---------- Weather values: live from the source, pinned exactly, never made up.
+  await b.eval(`__studio.compEditor.actions.selectAll(); __studio.compEditor.actions.remove()`);
+  await b.sleep(300);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Tornado warnings now').click()`);
+  await b.waitFor(`(() => { const v = __studio.comp().elements.find(e => e.type === 'value'); return v && /in effect|Unavailable/.test(document.querySelector('[aria-label="Weather value properties"]')?.innerText || document.body.innerText); })()`, 30000).catch(() => {});
+  await b.eval(`__studio.compEditor.actions.select([__studio.comp().elements.find(e => e.type === 'value').id])`);
+  await b.sleep(1500);
+  const vPanel = await b.eval(`document.querySelector('[aria-label="Weather value properties"]')?.innerText || ''`);
+  ok('a live warning count shows its source and time', /NOAA\/NWS warnings in effect as of/.test(vPanel), vPanel.match(/NOAA[^\n]*/)?.[0] || vPanel.slice(0, 100));
+  ok('a required "Data sources" credit is added with it', await b.eval(`__studio.comp().elements.some(e => e.type === 'credit' && e.source?.data)`));
+  // Pin it, save, reopen: exactly the same words.
+  await clickText('[aria-label="Weather value properties"] button', 'Pin this value');
+  await b.sleep(400);
+  const pinned = await b.eval(`__studio.comp().elements.find(e => e.type === 'value').bind`);
+  ok('pinning keeps the value with its times', pinned.mode === 'pinned' && pinned.pinned?.text != null && !!pinned.pinned.retrieved, JSON.stringify(pinned).slice(0, 160));
+  // (A project is already open from earlier: autosave keeps it; otherwise save it.)
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Save project')?.click()`);
+  await b.sleep(2500);
+  await b.goto(`${BASE}/studio`);
+  await clickText('button', 'Projects');
+  await b.waitFor(`!!document.querySelector('[aria-label^="Open "]')`);
+  await b.eval(`document.querySelector('[aria-label^="Open "]').click()`);
+  await b.sleep(2500);
+  const again = await b.eval(`__studio.comp().elements.find(e => e.type === 'value')?.bind`);
+  ok('a pinned value reopens exactly as kept (not reloaded)', again?.mode === 'pinned' && JSON.stringify(again.pinned) === JSON.stringify(pinned.pinned), JSON.stringify(again || null).slice(0, 200));
+  // A table of highs (NWS point forecasts for two dozen cities).
+  await b.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);
+  await b.sleep(300);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Highs table').click()`);
+  await b.sleep(500);
+  await b.waitFor(`(() => { const t = __studio.comp().elements.find(e => e.type === 'table'); __studio.compEditor.actions.select([t.id]); return /point forecasts|Unavailable/.test(document.querySelector('[aria-label="Table properties"]')?.innerText || ''); })()`, 90000).catch(() => {});
+  const tPanel = await b.eval(`document.querySelector('[aria-label="Table properties"]')?.innerText || ''`);
+  ok('a table of NWS highs loads with its source (or says why not)', /point forecasts|Unavailable/.test(tPanel), tPanel.match(/(NOAA|Unavailable)[^\n]*/)?.[0] || '');
+  const shot2 = await b.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
+  (await import('node:fs')).writeFileSync(`${OUT}/comp-c-data.png`, Buffer.from(shot2.split(',')[1], 'base64'));
+  // SPC unreachable: the tornado chance is unavailable (never 0%), and nothing is saved.
+  await b.send('Fetch.enable', { patterns: [{ urlPattern: '*spc.noaa.gov*' }] });
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Tornado chance today').click()`);
+  await b.waitFor(`/Unavailable/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`, 30000).catch(() => {});
+  const issues = await b.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+  const shownText = await b.eval(`(() => { const v = __studio.comp().elements.filter(e => e.type === 'value').pop(); __studio.compEditor.actions.select([v.id]); return true; })()`);
+  ok('SPC unreachable: the tornado chance is unavailable, not 0%, and listed before saving', shownText && /unavailable/i.test(issues) && !/0%/.test(issues), issues.slice(0, 200));
+  for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
+  await clickText('button', 'Save image');
+  await b.sleep(2500);
+  ok('an unavailable value is never exported', !readdirSync(DL).some((f) => f.endsWith('.png')));
+  await b.send('Fetch.disable');
 } catch (err) {
   results.push(`FAIL crashed: ${err.stack || err.message}`);
 } finally {

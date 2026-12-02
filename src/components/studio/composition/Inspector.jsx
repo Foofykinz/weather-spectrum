@@ -9,7 +9,7 @@ import { MAP_REGIONS } from '../../../studio/composition/presets';
 // (src/studio/composition/editor.js), so each change is one undo step and is
 // drawn exactly as it will export.
 
-export const TYPE_NAMES = { text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
+export const TYPE_NAMES = { value: 'Weather value', table: 'Table', text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
 export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text || '').slice(0, 40) || 'Text' : TYPE_NAMES[el.type] || el.type);
 const pct = (v) => `${Math.round(v * 100)}%`;
 const sec = (v) => `${v.toFixed(1)} s`;
@@ -90,7 +90,75 @@ function MapSection({ el, set, map }) {
   );
 }
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null }) {
+// A weather value or table: which official value, live or pinned, and its source and time.
+function DataSection({ el, set, data }) {
+  const b = el.bind || {};
+  const st = data.state(el);
+  const setBind = (patch) => set({ bind: { ...b, ...patch } });
+  const cur = data.bindable.find((x) => x.source === b.source && x.field === b.field);
+  const cities = b.source === 'temps' ? data.cities() : [];
+  const pinned = b.mode === 'pinned';
+  return (
+    <Group title="Data">
+      {el.type === 'value' ? (
+        <select value={cur?.id || ''} disabled={pinned} onChange={(e) => { const x = data.bindable.find((y) => y.id === e.target.value); setBind({ source: x.source, field: x.field, ...(x.source === 'temps' ? { offset: b.offset ?? 1 } : {}) }); }} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs disabled:opacity-50" aria-label="Weather value">
+          {data.bindable.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <Segmented label="Shows" value={b.field} options={[['high', 'Highs'], ['low', 'Lows']]} onChange={(v) => !pinned && setBind({ field: v })} />
+      )}
+      {b.source === 'temps' && el.type === 'value' && (
+        <select value={b.city || ''} disabled={pinned} onChange={(e) => setBind({ city: e.target.value || null })} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs disabled:opacity-50" aria-label="City">
+          <option value="">{cities.length ? 'Pick a city' : 'Loading the cities...'}</option>
+          {cities.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      )}
+      {b.source === 'temps' && !pinned && <Segmented label="Day" value={b.offset ?? 1} options={[[0, 'Today'], [1, 'Tomorrow'], [2, 'Day 3']]} onChange={(v) => setBind({ offset: v })} />}
+      {el.type === 'table' && !pinned && (
+        <>
+          <Slider label="Rows" value={b.rows || 8} min={3} max={20} step={1} onChange={(v) => setBind({ rows: v })} />
+          <Segmented label="Order" value={b.order || 'desc'} options={[['desc', 'Warmest first'], ['asc', 'Coldest first']]} onChange={(v) => setBind({ order: v })} />
+        </>
+      )}
+      {el.type === 'value' && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="flex items-center gap-1 text-xs text-slate-300">
+            Before
+            <input value={b.format?.prefix || ''} maxLength={20} onChange={(e) => setBind({ format: { ...b.format, prefix: e.target.value } })} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-xs" aria-label="Words before the value" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-slate-300">
+            After
+            <input value={b.format?.suffix || ''} maxLength={20} onChange={(e) => setBind({ format: { ...b.format, suffix: e.target.value } })} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-xs" aria-label="Words after the value" />
+          </label>
+          <Toggle label="Units (°F, %)" checked={b.format?.units !== false} onChange={(v) => setBind({ format: { ...b.format, units: v } })} />
+        </div>
+      )}
+      <div className={`rounded-md px-2 py-1 text-[11px] leading-snug ${st.status === 'ready' ? 'bg-slate-900 text-slate-400' : st.status === 'loading' ? 'bg-slate-900 text-slate-400' : 'bg-amber-400/10 text-amber-200'}`} role="status">
+        {st.status === 'loading' ? 'Loading...' : st.status === 'unavailable' ? `Unavailable: ${st.why}` : `${st.resolved.credit}.${pinned ? ` Kept as it was on ${new Date(st.resolved.pinnedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}.` : ' Live: updates with the source.'}`}
+      </div>
+      <Segmented
+        label="Value"
+        value={pinned ? 'pinned' : 'live'}
+        options={[
+          ['live', 'Live', 'The newest value from the source each time'],
+          ['pinned', 'Pin this value', 'Keep exactly this value with its times (it will show as of then)'],
+        ]}
+        onChange={(v) => (v === 'pinned' ? data.pin(el) : data.live(el))}
+      />
+      <p className="text-[11px] leading-snug text-slate-500">The value comes from the source and can't be typed over. Style it any way you like; for your own numbers, use a text element.</p>
+    </Group>
+  );
+}
+
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -173,7 +241,8 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
         </Group>
       )}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
-      {(el.type === 'text' || isProtected) && (
+      {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
+      {(el.type === 'text' || el.type === 'value' || isProtected) && (
         <Group title="Text">
           {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
           {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}

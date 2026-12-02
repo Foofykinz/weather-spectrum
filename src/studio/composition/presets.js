@@ -26,6 +26,11 @@ export const PRESETS = [
   { id: 'badge', group: 'Cards', label: 'Number badge', blurb: 'A big number you type, with a label' },
   { id: 'card', group: 'Cards', label: 'Forecast card', blurb: 'Day, your high and low, words' },
   { id: 'header', group: 'Cards', label: 'Branded header', blurb: 'Accent bar with a title' },
+  { id: 'dataWarnings', group: 'Weather data', label: 'Tornado warnings now', blurb: 'How many are in effect (NWS, live)' },
+  { id: 'dataRisk', group: 'Weather data', label: "Today's severe risk", blurb: "SPC's highest category today" },
+  { id: 'dataTornado', group: 'Weather data', label: 'Tornado chance today', blurb: "SPC's highest tornado probability" },
+  { id: 'dataCityHigh', group: 'Weather data', label: "A city's high", blurb: "NWS forecast high for a city" },
+  { id: 'dataHighs', group: 'Weather data', label: 'Highs table', blurb: 'Warmest NWS forecast highs, as a table' },
   { id: 'map', group: 'Maps', label: 'Map', blurb: 'A map of the lower 48 you can frame and fill' },
   { id: 'mapPair', group: 'Maps', label: 'Two maps side by side', blurb: 'Compare two regions or products' },
   { id: 'mapFour', group: 'Maps', label: 'Four maps', blurb: 'Four panels in a grid' },
@@ -135,6 +140,28 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8' } = 
         newElement('rect', { name: 'Accent bar', box: { x: 0, y: 182 * u, w, h: 8 * u }, style: { fill: accent, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
         T('Your title', { x: 40 * u, y: 30 * u, w: w - 80 * u, h: 130 * u }, { size: 80 * u, weight: 900, fit: 'shrink' }),
       ]);
+    case 'dataWarnings':
+    case 'dataRisk':
+    case 'dataTornado':
+    case 'dataCityHigh': {
+      const bind = {
+        dataWarnings: { source: 'warnings', field: 'Tornado Warning' },
+        dataRisk: { source: 'spc1', field: 'risk' },
+        dataTornado: { source: 'spc1', field: 'tornado' },
+        dataCityHigh: { source: 'temps', field: 'high', city: null, offset: 1 },
+      }[id];
+      const label = { dataWarnings: 'Tornado warnings in effect', dataRisk: 'Highest severe risk today', dataTornado: 'Chance of a tornado today', dataCityHigh: 'Forecast high' }[id];
+      const bw = 420 * u;
+      const x = cx(bw);
+      const y = cy(240 * u);
+      return grouped(label, [
+        newElement('rect', { name: 'Card', box: { x, y, w: bw, h: 240 * u }, style: { fill: 'rgba(8,12,22,0.88)', stroke: accent, strokeW: 4 * u, radius: 24 * u, shadow: true } }),
+        newElement('value', { name: label, bind: { ...bind, mode: 'live', pinned: null, format: { decimals: 0, prefix: '', suffix: '', units: true } }, box: { x, y: y + 20 * u, w: bw, h: 140 * u }, style: { size: (id === 'dataRisk' ? 64 : 120) * u, color: accent, padding: 16 * u } }),
+        T(label, { x, y: y + 165 * u, w: bw, h: 60 * u }, { size: 30 * u, weight: 700, fit: 'shrink', padding: 12 * u }),
+      ]);
+    }
+    case 'dataHighs':
+      return [newElement('table', { name: 'Highs table', box: { x: cx(560 * u), y: cy(560 * u), w: 560 * u, h: 560 * u }, style: { size: 34 * u, accent, radius: 20 * u, padding: 20 * u } })];
     case 'map': {
       const mw = w - 80 * u;
       const mh = Math.min(h - 160 * u, mw * 0.72);

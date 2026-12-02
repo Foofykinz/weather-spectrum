@@ -198,6 +198,12 @@ function drawElement(rc, el, b, report, used) {
       used.add(el.id);
       R.maps?.draw(ctx, el, b, rc);
       return;
+    case 'table': {
+      const t = R.table?.(el);
+      drawTable(ctx, el, b, t, st, R.fontFamily, k, sk, rc.mode);
+      return;
+    }
+    case 'value':
     case 'text':
     case 'credit':
     case 'validity':
@@ -405,6 +411,62 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   ctx.restore();
   return { lines, size, overflow };
+}
+
+// A table of rows from a product: a header line, then one row per item
+// (name on the left, value on the right). t: { rows, label } | { unavailable }.
+function drawTable(ctx, el, b, t, st0, fontFamily, k, sk, mode) {
+  const st = { ...st0, size: (st0.size || 34) * k, padding: (st0.padding ?? 18) * k, radius: (st0.radius || 0) * k };
+  const family = fontFamily?.(st.font) || FONT;
+  ctx.save();
+  if (st.fill) {
+    shadowOn(ctx, st.shadow, sk);
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius);
+    ctx.fillStyle = st.fill;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+  }
+  ctx.textBaseline = 'middle';
+  if (!t?.rows) {
+    // Loading or unavailable: said in the preview (an export can't happen in this state).
+    if (mode === 'preview') {
+      ctx.fillStyle = 'rgba(251,191,36,0.95)';
+      ctx.font = `600 ${Math.round(st.size * 0.7)}px ${family}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(t?.unavailable === 'Loading' ? 'Loading...' : `Unavailable: ${t?.unavailable || ''}`, b.x + b.w / 2, b.y + b.h / 2, b.w - 2 * st.padding);
+    }
+    ctx.restore();
+    return;
+  }
+  const head = st.header !== false;
+  const n = t.rows.length + (head ? 1 : 0);
+  const rowH = (b.h - st.padding * 2) / n;
+  const size = Math.min(st.size, rowH * 0.62);
+  let y = b.y + st.padding;
+  if (head) {
+    ctx.font = `800 ${Math.round(size * 0.8)}px ${family}`;
+    ctx.fillStyle = st.accent || '#38bdf8';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(t.label || '').toUpperCase(), b.x + st.padding, y + rowH / 2, b.w - st.padding * 2);
+    y += rowH;
+  }
+  t.rows.forEach((r, i) => {
+    if (st.stripe && i % 2 === 0) {
+      ctx.fillStyle = st.stripe;
+      ctx.fillRect(b.x + st.padding / 2, y, b.w - st.padding, rowH);
+    }
+    ctx.font = `${st.weight || 700} ${Math.round(size)}px ${family}`;
+    ctx.fillStyle = st.color || '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText(r.name, b.x + st.padding, y + rowH / 2, b.w * 0.68);
+    ctx.font = `900 ${Math.round(size)}px ${family}`;
+    ctx.fillStyle = st.accent || '#38bdf8';
+    ctx.textAlign = 'right';
+    ctx.fillText(r.text, b.x + b.w - st.padding, y + rowH / 2, b.w * 0.3);
+    y += rowH;
+  });
+  ctx.restore();
 }
 
 // Text from an older project's layer, drawn exactly as layers were: one line

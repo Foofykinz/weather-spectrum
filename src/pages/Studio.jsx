@@ -5,7 +5,7 @@ import { FONT, creditBox, worldStates, graphicLayout, videoLayout, W, H, stamp, 
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
-import { fetchOutlook } from '../broadcast/spc';
+import { fetchOutlook, outlookUnreachable } from '../broadcast/spc';
 import { buildOutlook } from '../studio/outlook';
 import { buildReports, loadStormReports, stormDay } from '../studio/reports';
 import { buildOnThisDay } from '../studio/history';
@@ -63,6 +63,8 @@ import { referenceOf, loadReference, radarSiteFor, satelliteBackdrop, REFERENCES
 import { createMapData } from '../studio/composition/mapData';
 import { applyCommand } from '../studio/composition/commands';
 import { frameProblems } from '../studio/composition/integrity';
+import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
+import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
@@ -776,6 +778,16 @@ export default function Studio() {
       for (const e of els) d = { ...d, variants: { ...d.variants, [shapeNow.current]: { size: here, boxes: { ...(d.variants?.[shapeNow.current]?.boxes || {}), [e.id]: e.box } } } };
       compRef.current = d;
     }
+    // Weather values and tables come with one shared, required "Data sources" credit.
+    const bound = list.some((e) => e.type === 'value' || e.type === 'table');
+    if (bound && !compRef.current.elements.some((e) => e.type === 'credit' && e.source?.data)) {
+      const [fw, fh] = sizeIn(compRef.current, compRef.current.canvas.format);
+      const u = fw / 1080;
+      // Above the template's own credit (never on it).
+      const tc = video?.draw && !video.forecast && !thumbMode ? creditBox() : null;
+      const y = Math.max(20 * u, Math.min(fh - 64 * u, (tc ? tc.y : fh) - 56 * u));
+      list = [...list, newElement('credit', { name: 'Data sources', source: { data: true }, box: { x: 40 * u, y, w: fw - 80 * u, h: 44 * u }, style: { size: 20 * u, color: '#ffffff', fill: 'rgba(0,0,0,0.55)', align: 'center', padding: 10 * u, fit: 'shrink', weight: 500, radius: 8 * u } })];
+    }
     markUser();
     compEditor.actions.add(list);
   };
@@ -1032,8 +1044,79 @@ export default function Studio() {
     }
     return out;
   };
+  // Weather values and tables (bindings.js): one load per source, shared, with states.
+  const bindData = useRef(null);
+  bindData.current ||= createMapData({
+    load: (src) =>
+      src === 'warnings'
+        ? fetchLiveWarnings().then((list) => ({ list, asOf: new Date() }))
+        : src === 'spc1'
+          ? fetchOutlook(1).then((o) => {
+              if (!o) throw new Error(outlookUnreachable(1) ? "SPC couldn't be reached." : "SPC's day 1 outlook isn't available right now.");
+              return { outlook: o, asOf: new Date() };
+            })
+          : src === 'temps'
+            ? loadTemps()
+            : Promise.reject(new Error('Unknown source.')),
+    onChange: () => {
+      setMapTick((n) => n + 1);
+      requestAnimationFrame(() => redrawNow.current?.());
+    },
+  });
+  // A bound element now: { status: 'ready' | 'loading' | 'unavailable', resolved?, why? }.
+  const bindingState = (el) => {
+    const b = el.bind || {};
+    const solve = el.type === 'table' ? tableRows : resolveBinding;
+    if (b.mode === 'pinned') {
+      const r = solve(b, null);
+      return r.unavailable ? { status: 'unavailable', why: r.unavailable } : { status: 'ready', resolved: r };
+    }
+    const [e] = bindData.current.want([{ refId: b.source }]);
+    if (e.status === 'loading') return { status: 'loading' };
+    if (e.status === 'failed') return { status: 'unavailable', why: e.error };
+    const r = solve(b, e.data);
+    return r.unavailable ? { status: 'unavailable', why: r.unavailable } : { status: 'ready', resolved: r };
+  };
+  const tableOf = (el) => {
+    const s0 = bindingState(el);
+    if (s0.status !== 'ready') return { unavailable: s0.status === 'loading' ? 'Loading' : s0.why };
+    const r = s0.resolved;
+    return { label: `${el.bind.field === 'low' ? 'Lows' : 'Highs'}, ${r.period || ''}`, rows: r.rows.map((x) => ({ name: x.st ? `${x.city}, ${x.st}` : x.city, text: `${x.value}${x.units}` })) };
+  };
+  const tempsCities = () => {
+    const [e] = bindData.current.want([{ refId: 'temps' }]);
+    return e.status === 'ready' ? e.data.cities.map((c) => c.name) : [];
+  };
+  const dataApi = {
+    bindable: BINDABLE,
+    state: bindingState,
+    cities: tempsCities,
+    pin: (el) => {
+      const s0 = bindingState(el);
+      if (s0.status !== 'ready') return;
+      markUser();
+      compEditor.actions.update(el.id, { bind: { ...el.bind, mode: 'pinned', pinned: pinNow(s0.resolved) } });
+    },
+    live: (el) => {
+      markUser();
+      compEditor.actions.update(el.id, { bind: { ...el.bind, mode: 'live', pinned: null } });
+    },
+  };
   // The words of a bound element: a map's credit names exactly what that map draws.
   const boundText = (el) => {
+    if (el.type === 'value') {
+      const s0 = bindingState(el);
+      return s0.status === 'ready' ? s0.resolved.text : s0.status === 'loading' ? '…' : 'Unavailable';
+    }
+    if (el.type === 'credit' && el.source?.data) {
+      // Every weather value and table in this piece, with its source and time.
+      const credits = [];
+      for (const e of compRef.current.elements.filter((x) => (x.type === 'value' || x.type === 'table') && !x.hidden)) {
+        const s0 = bindingState(e);
+        if (s0.status === 'ready' && s0.resolved.credit) credits.push(`${s0.resolved.credit}${e.bind.mode === 'pinned' ? ` (kept from ${new Date(s0.resolved.pinnedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })})` : ''}`);
+      }
+      return credits.length ? `Data: ${[...new Set(credits)].join('; ')}.` : null;
+    }
     if (el.type !== 'credit' || !el.source?.map) return el.text ?? null;
     const panel = compRef.current.elements.find((e) => e.id === el.source.map);
     if (!panel) return null;
@@ -1055,7 +1138,41 @@ export default function Studio() {
       templateCredit: video?.forecast || thumbMode ? null : creditBox(),
       hasWords: (el) => !!boundText(el),
       background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
-    });
+    }).concat(wordingIssues(), dataIssues());
+  // Your wording anywhere in this piece (elements, script and caption edits,
+  // scene cards, titles, thumbnail words). Independent forecasts follow the
+  // forecast rules (no official alert names); everything else may talk about
+  // real official products but not present itself as one. -> [{ id, message }]
+  // Weather values and tables that can't be shown as they are: never exported loading or unavailable.
+  const dataIssues = () =>
+    compRef.current.elements
+      .filter((e) => (e.type === 'value' || e.type === 'table') && !e.hidden)
+      .flatMap((e) => {
+        const s0 = bindingState(e);
+        const name = e.name || (e.type === 'table' ? 'A table' : 'A weather value');
+        if (s0.status === 'loading') return [{ id: e.id, message: `${name} is still loading.` }];
+        if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} is unavailable: ${s0.why} Pin an earlier value, choose another, or remove it.` }];
+        return [];
+      });
+  const wordingIssues = () => {
+    const texts = [];
+    const add = (where, text, id = null) => text && texts.push({ where, text: String(text), id });
+    for (const el of compRef.current.elements) if (el.type === 'text') add(el.name || 'A text element', el.text, el.id);
+    add('Your hook', hook);
+    add('Your title', brief.title);
+    add('Your second line', brief.subtitle);
+    for (const v of Object.values(edits || {})) add('Your script', v);
+    for (const c of Object.values(capEdits || {})) add('A caption you edited', c?.text);
+    for (const c of capExtra || []) add('A caption you added', c?.text);
+    for (const it of sceneItems || []) if (it.type === 'card') (add('A title card', it.title), add('A title card', it.sub));
+    if (thumbMode && thumb) (add('The thumbnail headline', thumb.headline), add('The thumbnail', thumb.stat), add('The thumbnail', thumb.sub));
+    const out = [];
+    for (const t of texts) {
+      const p = isForecast ? wordingProblem(t.text, false) : impersonationProblem(t.text);
+      if (p) out.push({ id: t.id, message: `${t.where}: ${p}` });
+    }
+    return out;
+  };
   const drawElements = (ctx, t, mode) => {
     const doc = compRef.current;
     if (!doc.elements.some((e) => e.type !== 'template')) return;
@@ -1072,6 +1189,7 @@ export default function Studio() {
         maps: compMaps.current,
         fontFamily: fontFamilyOf,
         text: boundText,
+        table: tableOf,
         beforeProtected: (c, items) => {
           // The average color behind each piece of required information (for the contrast check).
           const out = new Map();
@@ -1380,6 +1498,8 @@ export default function Studio() {
     return () => clearTimeout(id);
   }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName, thumbPhoto]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveThumb = async () => {
+    const words = wordingIssues();
+    if (words.length) return setMessage(`Not saved: ${words[0].message}`);
     const out = renderThumb();
     if (!out) return;
     const blob = await new Promise((res) => out.toBlob(res, 'image/png'));
@@ -3508,7 +3628,7 @@ export default function Studio() {
   const layerControls = (
     <div className="space-y-3">
       {addBar}
-      {userEls.length > 0 && video?.draw && !thumbMode && (() => {
+      {video?.draw && !thumbMode && (() => {
         const issues = frameIssues(false);
         return issues.length ? (
           <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
@@ -3523,7 +3643,7 @@ export default function Studio() {
         ) : null;
       })()}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
-      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} />
+      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} />
       <p className="text-[11px] leading-snug text-slate-500">
         Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
       </p>

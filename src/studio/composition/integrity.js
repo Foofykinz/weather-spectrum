@@ -71,7 +71,8 @@ export function frameProblems({ doc, size, elements, templateCredit = null, hasW
   }
   if (templateCredit) {
     for (const el of elements) {
-      if (el.type === 'template' || el.type === 'group' || PROTECTED_TYPES.has(el.type) || hidden.has(el.id)) continue;
+      // Your own credits too: one credit on top of another hides it just the same.
+      if (el.type === 'template' || el.type === 'group' || hidden.has(el.id) || (PROTECTED_TYPES.has(el.type) && !hasWords(el))) continue;
       if (intersects(elementBounds(el), templateCredit)) out.push({ id: el.id, message: `${el.name || 'An element you added'} covers the source credit at the bottom. Move it or make it smaller so the credit shows.` });
     }
   }

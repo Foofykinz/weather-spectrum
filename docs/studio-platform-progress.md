@@ -8,7 +8,7 @@ How to resume: read this, then docs/studio-platform-plan.md (milestones) and doc
 |---|---|
 | A. Foundations | Done December 2, 2026 (local commit, not pushed) |
 | B. Workspace and object editing | Done December 2, 2026 (local commits) |
-| C. Maps and data | In progress. Done: integrity fixes (unavailable saved warnings, failed-reference choice before saving, unreachable wording, long titles), map panels in Studio (products, credits, regions, linking, moving the geography), shared map data loader, final-frame checks. Next: wording checks on all your text; data-bound values and tables; live and pinned data |
+| C. Maps and data | In progress. Done: integrity fixes (unavailable saved warnings, failed-reference choice before saving, unreachable wording, long titles), map panels in Studio (products, credits, regions, linking, moving the geography), shared map data loader, final-frame checks. Done also: wording checks on all your text; weather values and tables (live and pinned). Remaining: pinned map products (needs the data snapshot store, Milestone F) |
 | D. Templates and reuse | Not started |
 | E. Video compositions | Not started |
 | F. Persistence, export, hardening | Not started |

@@ -12,6 +12,7 @@ import { createCompositionEditor } from '../src/studio/composition/editor.js';
 import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
 import { createMapData } from '../src/studio/composition/mapData.js';
 import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integrity.js';
+import { impersonationProblem, wordingProblem } from '../src/studio/forecast/integrity.js';
 
 let passed = 0;
 const failures = [];
@@ -598,6 +599,15 @@ test('frame checks: a credit with nothing to say (a map with no products) is not
 test('contrast ratios match WCAG (white on black 21:1)', () => {
   assert.ok(Math.abs(contrast([255, 255, 255], [0, 0, 0]) - 21) < 0.01);
   assert.deepEqual(rgbaOf('rgba(1,2,3,0.5)'), [1, 2, 3, 0.5]);
+});
+
+test('wording: talking about real official products is fine; presenting your piece as official is not', () => {
+  for (const ok of ['A Tornado Warning was issued by the NWS for Moore', 'Source: NOAA/NWS Storm Prediction Center', 'The SPC issued a Moderate Risk for Tuesday', 'Officials say the storm is moving east', 'Flash Flood Warning until 9 PM']) assert.equal(impersonationProblem(ok), null, ok);
+  for (const bad of ['Official NWS graphic', 'This graphic was issued by the National Weather Service', 'Approved by NOAA', 'This is an official forecast', 'Our forecast was made by the NWS', 'Official National Weather Service forecast', 'NWS-approved outlook']) assert.ok(impersonationProblem(bad), bad);
+});
+test('wording: independent forecasts still may not use official alert names', () => {
+  assert.ok(wordingProblem('Tornado Warning for Moore', false));
+  assert.equal(wordingProblem('Tornado threat for Moore', false), null);
 });
 
 // ---------- map panel data (asynchronous)

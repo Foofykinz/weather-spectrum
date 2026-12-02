@@ -41,7 +41,7 @@ export function validSize(w, h) {
   return null;
 }
 
-export const ELEMENT_TYPES = ['text', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template'];
+export const ELEMENT_TYPES = ['text', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template'];
 
 // Protected elements: required information that can be moved and restyled
 // but not deleted, hidden, covered, shrunk or pushed off (integrity checks
@@ -56,6 +56,10 @@ export function newElement(type, props = {}) {
   const box = { x: 100, y: 100, w: 400, h: 200 };
   const d = {
     text: { box: { x: 100, y: 100, w: 600, h: 120 }, text: 'Your text', style: { font: 'inter', size: 64, weight: 800, color: '#ffffff', align: 'center', valign: 'middle', lineHeight: 1.15, letterSpacing: 0, case: 'none', fill: null, padding: 16, radius: 12, stroke: null, strokeW: 0, shadow: true, fit: 'wrap' } },
+    // A weather value from an official product (bindings.js), drawn like text.
+    value: { box: { x: 100, y: 100, w: 360, h: 160 }, bind: { source: 'warnings', field: 'Tornado Warning', mode: 'live', pinned: null, format: { decimals: 0, prefix: '', suffix: '', units: true } }, style: { font: 'inter', size: 120, weight: 900, color: '#38bdf8', align: 'center', valign: 'middle', lineHeight: 1.1, letterSpacing: 0, case: 'none', fill: null, padding: 8, radius: 12, stroke: null, strokeW: 0, shadow: true, fit: 'shrink' } },
+    // Rows from an official product (bindings.js tableRows).
+    table: { box: { x: 100, y: 100, w: 560, h: 520 }, bind: { source: 'temps', field: 'high', offset: 1, rows: 8, order: 'desc', mode: 'live', pinned: null }, style: { font: 'inter', size: 34, weight: 700, color: '#ffffff', accent: '#38bdf8', fill: 'rgba(8,12,22,0.85)', stripe: 'rgba(255,255,255,0.05)', radius: 18, padding: 18, header: true, shadow: true } },
     rect: { box, style: { fill: 'rgba(8,12,22,0.75)', stroke: '#38bdf8', strokeW: 4, radius: 18, shadow: true, gradient: null } },
     ellipse: { box: { x: 100, y: 100, w: 300, h: 300 }, style: { fill: null, stroke: '#38bdf8', strokeW: 8, shadow: true, gradient: null } },
     line: { box: { x: 100, y: 100, w: 400, h: 0 }, points: [[0, 0], [1, 0]], style: { stroke: '#38bdf8', strokeW: 12, head: 'arrow', tail: 'none', shadow: true, dash: null } },

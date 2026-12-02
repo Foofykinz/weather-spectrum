@@ -37,6 +37,24 @@ export function wordingProblem(text, strict = false) {
   return null;
 }
 
+// Wording on any piece (not only forecasts): talking about real official
+// products is fine ("A Tornado Warning was issued by the NWS for Moore"), but
+// your graphic, video or post may not present itself as official or as made,
+// approved or endorsed by an agency.
+const WORK = '(graphic|image|picture|map|forecast|post|video|briefing|update|product|outlook|report|content|page|channel)';
+const SELF = new RegExp(`\\b(this|our|my)\\s+${WORK}\\s+(is|was|has been)\\s+(issued|produced|made|created|prepared|provided|approved|endorsed|certified|verified|published)\\s+by\\s+(the\\s+)?${AGENCY.source}`, 'i');
+const ENDORSED = new RegExp(`\\b(approved|endorsed|certified|authorized|sanctioned|sponsored)\\s+by\\s+(the\\s+)?${AGENCY.source}`, 'i');
+const OFFICIAL_OF = new RegExp(`\\b(official|authorized)\\s+(the\\s+)?${AGENCY.source}(\\s+\\w+)?\\s+${WORK}\\b`, 'i');
+const AGENCY_APPROVED = new RegExp(`${AGENCY.source}[\\s-]+(approved|endorsed|certified|sanctioned|sponsored)\\b`, 'i');
+const OFFICIAL_SELF = new RegExp(`\\b(this|our|my)\\s+(is\\s+(an?|the)\\s+)?official\\s+${WORK}\\b`, 'i');
+export function impersonationProblem(text) {
+  const s = String(text || '');
+  if (!s.trim()) return null;
+  if (SELF.test(s) || ENDORSED.test(s) || AGENCY_APPROVED.test(s)) return "Your wording can't say a government agency made, issued or approved your piece. Mentioning what an agency issued is fine.";
+  if (OFFICIAL_OF.test(s) || OFFICIAL_SELF.test(s)) return "Your piece can't call itself an official agency product. Credit the source instead (the credit line does this for you).";
+  return null;
+}
+
 // Every place your wording appears, checked. -> [{ where, text, problem }]
 export function wordingProblems(doc) {
   const out = [];
