@@ -609,7 +609,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
       ctx.beginPath();
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
       ctx.clip();
-      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [] });
+      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, dim: d.dim || 0, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [] });
       // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the panel.
       d.after?.(ctx, cam, box);
       ctx.restore();

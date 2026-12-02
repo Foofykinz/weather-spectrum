@@ -24,6 +24,7 @@ import {
 } from '../studio/briefing';
 import { buildTopThree } from '../studio/topThree';
 import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
+import { paneRects } from '../studio/layouts';
 import { loadRadarLoop, buildRadarLoop } from '../studio/radarLoop';
 import { newComposition, newElement, boxIn, sizeIn, mapBox } from '../studio/composition/document';
 import { createCompositionEditor } from '../studio/composition/editor';
@@ -1080,7 +1081,17 @@ export default function Studio() {
     const out = { layers: [], radar: null, backdrop: null };
     // A customized post's map: the template's own data (its current build), and its marks over the map.
     const tp = videoNow.current?.parts;
-    if (tp && (el.map.layers || []).some((l) => l.template)) {
+    const paneOf = (el.map.layers || []).find((l) => l.template && l.pane != null);
+    if (tp?.panes && paneOf) {
+      // A warning on radar's panel: its scan, the warning's outline, its label strip and color bar.
+      const p = tp.panes[paneOf.pane];
+      if (p) {
+        out.radar = { details: p.details };
+        out.dim = 0.35;
+        out.outlines = tp.outlines || [];
+        out.after = (ctx, cam, box) => p.after(ctx, box);
+      }
+    } else if (tp && (el.map.layers || []).some((l) => l.template)) {
       out.layers.push(...(tp.layers || []));
       out.points = tp.points || [];
       out.paths = tp.paths || [];
@@ -3721,27 +3732,34 @@ export default function Studio() {
   const customizeBriefing = () => {
     const tp = video.parts;
     const L = graphicLayout('briefing', gFormat);
-    const camIn = (f) => {
+    const partsIn = (f) => {
       setGraphicFormat(f);
       try {
-        return buildPiece()?.parts?.cam || tp.cam;
+        return buildPiece()?.parts || tp;
       } finally {
         setGraphicFormat(gFormat);
         setFrame('briefing');
       }
     };
-    const shownCam = postView ? adjustCam(tp.cam, postView) : tp.cam; // your framing, if you framed it
-    const view = boxOfCam(shownCam, L.map);
+    // The map's view (or each radar panel's), framed as the template frames it in that shape.
+    const viewsOf = (pp, Lx, mine) => {
+      const shown = (c) => (mine && postView ? adjustCam(c, postView) : c); // your framing, if you framed it
+      if (!pp.panes?.length) return boxOfCam(shown(pp.cam), Lx.map);
+      const rects = paneRects(Lx.map, pp.panes.length);
+      return pp.panes.map((p, i) => boxOfCam(shown(p.cam), rects[i]));
+    };
+    const view = viewsOf(tp, L, true);
     const common = { parts: tp, base: L, style: { ...style, backdrop }, headerStyle: brief.headerStyle, logo: !!T.logo, title: brief.title || null, subtitle: brief.subtitle || null };
     const parts = briefingParts({ ...common, layout: L, view });
-    const mapId = parts.find((e) => e.type === 'map').id;
+    const mapIds = parts.filter((e) => e.type === 'map').map((e) => e.id);
     const variants = {};
     for (const f of Object.keys(FORMATS)) {
       if (f === gFormat) continue;
       const Lf = graphicLayout('briefing', f);
-      const vf = boxOfCam(camIn(f), Lf.map);
+      const vf = viewsOf(partsIn(f), Lf, false);
       const pf = briefingParts({ ...common, layout: Lf, view: vf });
-      variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])), views: { [mapId]: vf } };
+      const vs = Array.isArray(vf) ? vf : [vf];
+      variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])), views: Object.fromEntries(mapIds.map((id, i) => [id, vs[i]])) };
     }
     const cur = compRef.current;
     const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));

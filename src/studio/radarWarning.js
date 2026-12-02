@@ -1,5 +1,6 @@
 import { MAP, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter, preloadBackdrop, withImagery, S, absolute, viewCam } from './canvas';
 import { headerBand, factsStrip } from './briefing';
+import { paneRects } from './layouts';
 import { zoneForStates, timeIn } from './live';
 import { nearestStation } from '../radar/stations';
 import { listLevel3Before, fetchLevel3Key } from '../radar/providers/level3';
@@ -82,14 +83,7 @@ export function buildRadarWarning(warn, radar, opts) {
   const at = timeIn(zone);
   const worldRings = warn.rings.map((r) => r.map(toWorld));
   const full = { ...MAP };
-  const two = radar.scans.length === 2;
-  const side = two && full.w > full.h * 1.05; // wide map area: side by side; tall: stacked
-  const gap = 10;
-  const rects = !two
-    ? [{ ...full }]
-    : side
-      ? [{ x: full.x, y: full.y, w: (full.w - gap) / 2, h: full.h }, { x: full.x + (full.w + gap) / 2, y: full.y, w: (full.w - gap) / 2, h: full.h }]
-      : [{ x: full.x, y: full.y, w: full.w, h: (full.h - gap) / 2 }, { x: full.x, y: full.y + (full.h + gap) / 2, w: full.w, h: (full.h - gap) / 2 }];
+  const rects = paneRects(full, radar.scans.length);
   // Each panel: its own map, its camera fitted to the warning with room around it for the storm.
   const panes = rects.map((rect, i) => {
     Object.assign(MAP, rect, { r: 0 });
@@ -194,6 +188,31 @@ export function buildRadarWarning(warn, radar, opts) {
     cam: panes[0].cam,
     callouts: [],
     defaults: { title: warn.title, subtitle: `Radar at ${at(radar.scans[0].scanTime)}` },
+    // The same parts, for "Customize layout" (a briefing whose map is one radar panel per scan).
+    parts: {
+      kind: 'briefing',
+      title: warn.title,
+      subtitle: `Radar at ${at(radar.scans[0].scanTime)}`,
+      color: warn.color,
+      layers: [],
+      paths: [],
+      cam: panes[0].cam,
+      callouts: [],
+      legend: [],
+      factLines: lines.filter(Boolean),
+      credit,
+      backdrop: opts.backdrop || null,
+      outlines: [{ rings: worldRings, color: warn.color, width: 5 }],
+      panes: panes.map((p) => ({
+        cam: p.cam,
+        details: p.scan.details,
+        // Its label strip and color bar, in whatever box the panel has.
+        after: (ctx, box) => {
+          paneStrip(ctx, { ...p, rect: box });
+          scaleBar(ctx, { ...p, rect: box });
+        },
+      })),
+    },
     fileBase: `${warn.title.toLowerCase().replace(/\W+/g, '-')}-radar-${day}`,
     title: `${warn.title} on radar`,
     preload: () =>

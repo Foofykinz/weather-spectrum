@@ -419,3 +419,87 @@ console.log(results.join('\n'));
   }
   console.log(res.join('\n'));
 }
+
+// ---------- Warning on radar as parts: one radar panel per scan, in every shape.
+{
+  const g = await launch({ profile: `${OUT}/profile-comp-dr`, port: 9425 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  const click = (sel, text) => g.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+  const grabG = () => g.eval(`(async () => { __studio.drawAt(0, true); await new Promise(r => setTimeout(r, 1500)); __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
+  const diffOf = (a, c) => g.eval(`(async () => {
+    const load = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+    const [x, y] = await Promise.all([load(${JSON.stringify(a)}), load(${JSON.stringify(c)})]);
+    if (x.width !== y.width) return 100;
+    const px = (img) => { const k = document.createElement('canvas'); k.width = img.width; k.height = img.height; const gg = k.getContext('2d'); gg.drawImage(img, 0, 0); return gg.getImageData(0, 0, img.width, img.height).data; };
+    const A = px(x), C = px(y); let n = 0; for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - C[i]), Math.abs(A[i + 1] - C[i + 1]), Math.abs(A[i + 2] - C[i + 2])) > 40) n++;
+    return (100 * n) / (A.length / 4);
+  })()`);
+  try {
+    await g.goto(`${BASE}/studio`);
+    await g.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false')`);
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Warning on radar').click()`);
+    await g.sleep(500);
+    await click('button', 'Past tornado warning');
+    await g.waitFor(`!!document.querySelector('input[aria-label="Warning date"]')`);
+    await g.eval(`(() => { const i = document.querySelector('input[aria-label="Warning date"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '2023-03-31'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await g.sleep(300);
+    await click('button', 'Reflectivity and velocity');
+    await g.waitFor(`window.__studio?.video?.parts?.panes?.length === 2 || !!window.__studio?.video?.error`, 180000).catch(() => {});
+    if (!(await g.eval(`window.__studio?.video?.parts?.panes?.length === 2`))) {
+      res.push(`SKIP warning on radar: no radar (${await g.eval(`window.__studio?.video?.error || ''`)})`);
+    } else {
+      await g.sleep(4000);
+      const tmpl = {};
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(3000);
+        tmpl[f] = await grabG();
+      }
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(2000);
+      await click('button', 'Customize layout');
+      await g.sleep(1500);
+      const els = await g.eval(`__studio.comp().elements`);
+      const maps = els.filter((e) => e.type === 'map');
+      ok2('warning on radar: customized into parts, one map per radar panel', !els.some((e) => e.type === 'template') && maps.length === 2 && maps.every((m, i) => m.map.layers[0].pane === i) && els.some((e) => e.type === 'credit'), els.map((e) => e.type).join(','));
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(3000);
+        const now = await grabG();
+        writeFileSync(`${OUT}/radar-warning-${f}.png`, Buffer.from(now.split(',')[1], 'base64'));
+        writeFileSync(`${OUT}/radar-warning-${f}-template.png`, Buffer.from(tmpl[f].split(',')[1], 'base64'));
+        const d = await diffOf(tmpl[f], now);
+        ok2(`warning on radar ${f}: the parts look like the template (${d.toFixed(1)}%)`, d < 15, `${d.toFixed(2)}%`);
+        const issues = await g.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+        ok2(`warning on radar ${f}: nothing to fix`, !issues, issues.slice(0, 160));
+      }
+      // Each panel can be moved on its own; its radar and labels go with it.
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(1000);
+      const second = maps[1].id;
+      await g.eval(`__studio.compEditor.actions.update(${JSON.stringify(second)}, { box: { ...__studio.comp().elements.find(e => e.id === ${JSON.stringify(second)}).box, w: 300, h: 300 } })`);
+      await g.sleep(2500);
+      const box = await g.eval(`__studio.comp().elements.find(e => e.id === ${JSON.stringify(second)}).box`);
+      const shot = await grabG();
+      writeFileSync(`${OUT}/radar-warning-resized.png`, Buffer.from(shot.split(',')[1], 'base64'));
+      const strip = await g.eval(`(() => { __studio.drawAt(0, true); const c = document.querySelector('[aria-label=Preview] canvas').getContext('2d'); const lum = (y) => { const d = c.getImageData(${Math.round(box.x)} + 2, y, 290, 36).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return t / (d.length / 4) / 3; }; return { strip: lum(${Math.round(box.y)} + 4), below: lum(${Math.round(box.y)} + 60) }; })()`);
+      ok2('a resized radar panel keeps its label strip at its top', strip.strip < strip.below * 0.75, JSON.stringify(strip));
+      for (let i = 0; i < 12 && !(await g.eval(`__studio.comp().elements.some(e => e.type === 'template')`)); i++) {
+        await g.key('z', { modifiers: 2 });
+        await g.sleep(500);
+      }
+      ok2('undo puts the radar template back', await g.eval(`__studio.comp().elements.some(e => e.type === 'template')`));
+    }
+    const errs = g.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('warning on radar: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL warning on radar crashed: ${err.stack || err.message}`);
+  } finally {
+    g.close();
+  }
+  console.log(res.join('\n'));
+}

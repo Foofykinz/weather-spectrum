@@ -9,6 +9,7 @@
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
 import { newElement, newId } from './document.js';
+import { paneRects } from '../layouts.js';
 
 const lighter = (hex) => {
   const n = parseInt(String(hex || '#0b1220').replace('#', ''), 16);
@@ -91,8 +92,14 @@ export function briefingParts({ parts, layout: L, base, view, style = {}, header
     ...(banner ? [] : [newElement('rect', { name: 'Accent bar', box: box(0, L.head - 8, 1080, 8), style: { fill: color, stroke: null, strokeW: 0, radius: 0, shadow: false } })]),
     newElement('text', { name: 'Title', source: { template: 'title' }, box: box(20, hasSub ? 36 : 56, 1040, 82), style: { ...text, size: 76 * s, weight: 900, case: 'upper', letterSpacing: 1, color: banner ? (lightBanner ? '#0b1220' : '#ffffff') : style.title || '#ffffff' } }),
     newElement('text', { name: 'Second line', source: { template: 'subtitle' }, box: box(40, 122, 1000, 46), style: { ...text, size: 36 * s, weight: 700, case: 'upper', color: banner ? (lightBanner ? 'rgba(11,18,32,0.8)' : 'rgba(255,255,255,0.85)') : color } }),
-    newElement('map', { id: mapId, name: 'Map', box: { ...L.map }, map: { view: { ...view }, basemap: parts.backdrop || style.backdrop || 'plain', look: null, layers: [{ template: true }], link: null, labels: true, roads: false }, style: { radius: L.map.r || 0, stroke: null, strokeW: 0 } }),
   ];
+  // The map: one panel, or (a warning on radar) one per radar scan, each with its own view.
+  const panes = parts.panes?.length ? paneRects(L.map, parts.panes.length) : [L.map];
+  const views = Array.isArray(view) ? view : [view];
+  panes.forEach((r, i) => {
+    const one = panes.length === 1;
+    els.push(newElement('map', { ...(i === 0 ? { id: mapId } : {}), name: one ? 'Map' : `Radar panel ${i + 1}`, box: { x: r.x, y: r.y, w: r.w, h: r.h }, map: { view: { ...views[i] }, basemap: parts.backdrop || style.backdrop || 'plain', look: null, layers: [{ template: true, ...(parts.panes ? { pane: i } : {}) }], link: null, labels: true, roads: false }, style: { radius: one ? L.map.r || 0 : 0, stroke: null, strokeW: 0 } }));
+  });
   // Callouts, at the same spot on the map as in the shape they were drawn in.
   const k = s / base.col.s;
   for (const c of parts.callouts || []) {

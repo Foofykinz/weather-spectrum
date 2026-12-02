@@ -47,6 +47,14 @@ const GRAPHIC = {
   briefing: { head: 196, below: 274, mapX: 0, mapW: 1080, r: 0, footOff: 82 },
   forecast: { head: 230, below: 330, mapX: 0, mapW: 1080, r: 0, footOff: 60 },
 };
+// Where radar panels go in a map area (Warning on radar): one, or two side by side (wide) or stacked (tall).
+export function paneRects(full, n) {
+  const gap = 10;
+  if (n !== 2) return [{ x: full.x, y: full.y, w: full.w, h: full.h }];
+  return full.w > full.h * 1.05
+    ? [{ x: full.x, y: full.y, w: (full.w - gap) / 2, h: full.h }, { x: full.x + (full.w + gap) / 2, y: full.y, w: (full.w - gap) / 2, h: full.h }]
+    : [{ x: full.x, y: full.y, w: full.w, h: (full.h - gap) / 2 }, { x: full.x, y: full.y + (full.h + gap) / 2, w: full.w, h: (full.h - gap) / 2 }];
+}
 export const GRAPHIC_USES = { '4x5': 'Instagram, Facebook feeds', '1x1': 'Feeds', '9x16': 'Stories', '16x9': 'X, websites, YouTube posts' };
 export function graphicLayout(kind, id) {
   const g = GRAPHIC[kind];
