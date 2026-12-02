@@ -16,7 +16,7 @@
 //   fontFamily(id) -> a CSS font family for a font id
 
 import { createMapRenderer, FONT, loadCities } from '../canvas.js';
-import { camForBox } from '../projection.js';
+import { camForBox, lonLatToFrame } from '../projection.js';
 import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
 import { hiddenSet } from './geometry.js';
 import { overBudget } from '../budget.js';
@@ -195,6 +195,54 @@ function drawElement(rc, el, b, report, used) {
         ctx.lineWidth = st.strokeW * k;
         ctx.stroke();
       }
+      return;
+    }
+    case 'callout': {
+      // The pointer: to its place, through its map's view in this shape (only while that place is on the map).
+      const mapEl = rc.doc?.elements.find((e) => e.id === el.map && e.type === 'map');
+      if (mapEl) {
+        const mb = boxIn(rc.doc, mapEl, rc.format);
+        const view = rc.doc.variants?.[rc.format]?.views?.[mapEl.id] || mapEl.map.view;
+        const [tx, ty] = lonLatToFrame(el.at, camForBox(view, mb, 1), mb);
+        if (tx >= mb.x && tx <= mb.x + mb.w && ty >= mb.y && ty <= mb.y + mb.h) {
+          const ex = Math.max(b.x, Math.min(tx, b.x + b.w));
+          const ey = Math.max(b.y, Math.min(ty, b.y + b.h));
+          if (Math.hypot(tx - ex, ty - ey) > 24 * k) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+            ctx.lineWidth = 8 * k;
+            ctx.beginPath();
+            ctx.moveTo(ex, ey);
+            ctx.lineTo(tx, ty);
+            ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 4 * k;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(tx, ty, 11 * k, 0, Math.PI * 2);
+            ctx.fillStyle = st.accent || '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 4 * k;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+      ctx.save();
+      shadowOn(ctx, st.shadow, sk);
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, (st.radius ?? 12) * k);
+      ctx.fillStyle = st.fill || 'rgba(8,12,22,0.9)';
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, 10 * k, b.h, [(st.radius ?? 12) * k, 0, 0, (st.radius ?? 12) * k]);
+      ctx.fillStyle = st.accent || '#38bdf8';
+      ctx.fill();
+      const out = drawText(ctx, String(el.text || ''), { x: b.x + 22 * k, y: b.y, w: b.w - 22 * k, h: b.h }, { size: st.size || 34, weight: st.weight || 800, color: st.color || '#ffffff', align: 'left', valign: 'middle', lineHeight: 1.24, padding: 10, fit: 'shrink', font: st.font }, R.fontFamily, k, sk);
+      if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
       return;
     }
     case 'map': {
@@ -561,7 +609,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
       ctx.beginPath();
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
       ctx.clip();
-      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [] });
+      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [] });
       // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the panel.
       d.after?.(ctx, cam, box);
       ctx.restore();

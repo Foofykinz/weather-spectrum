@@ -256,7 +256,17 @@ function makeBriefing(spec, opts) {
     defaults: { title: spec.title, subtitle: spec.subtitle },
     fileBase: spec.fileBase,
     preload: () => preloadBackdrop(spec.backdrop || opts.backdrop, [spec.cam]),
+    // The same parts, for "Customize layout" (composition/convert.js briefingParts).
+    parts: { kind: 'briefing', title: spec.title, subtitle: spec.subtitle, color: spec.color, layers: spec.layers || [], paths: spec.paths || [], cam: spec.cam, callouts, legend: spec.legend || [], factLines: (spec.lines || []).filter(Boolean), credit: spec.credit, backdrop: spec.backdrop || null },
   };
+}
+// The legend chips and facts under the map, drawn in a box (canvas pixels): for a customized layout.
+export function drawBriefingFacts(ctx, legend, lines, box, scale = 1) {
+  ctx.save();
+  ctx.translate(box.x + box.w / 2 - (W / 2) * scale, box.y - (BELOW_Y + 25) * scale);
+  ctx.scale(scale, scale);
+  factsStrip(ctx, legend, lines);
+  ctx.restore();
 }
 const fillLayer = (id, items, fill, stroke, lineWidth = 3) => ({ id, key: id, items, fill, stroke, lineWidth });
 const worldItems = (feats, extra) => feats.map((f) => ({ ...extra(f), rings: ringsOf(f.geometry).map((r) => r.map(toWorld)) }));

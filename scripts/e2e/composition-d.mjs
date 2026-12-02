@@ -277,3 +277,82 @@ console.log(results.join('\n'));
   }
   console.log(res.join('\n'));
 }
+
+// ---------- Briefings as parts (live data): callouts stay on their places.
+{
+  const g = await launch({ profile: `${OUT}/profile-comp-db`, port: 9421 });
+  const res = [];
+  const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  const click = (sel, text) => g.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+  const grabG = () => g.eval(`(async () => { __studio.drawAt(0, true); await new Promise(r => setTimeout(r, 700)); __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
+  const diffOf = (a, c) => g.eval(`(async () => {
+    const load = (u) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+    const [x, y] = await Promise.all([load(${JSON.stringify(a)}), load(${JSON.stringify(c)})]);
+    if (x.width !== y.width) return 100;
+    const px = (img) => { const k = document.createElement('canvas'); k.width = img.width; k.height = img.height; const gg = k.getContext('2d'); gg.drawImage(img, 0, 0); return gg.getImageData(0, 0, img.width, img.height).data; };
+    const A = px(x), C = px(y); let n = 0; for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - C[i]), Math.abs(A[i + 1] - C[i + 1]), Math.abs(A[i + 2] - C[i + 2])) > 40) n++;
+    return (100 * n) / (A.length / 4);
+  })()`);
+  try {
+    await g.goto(`${BASE}/studio`);
+    await g.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false')`);
+    await g.goto(`${BASE}/studio`);
+    await g.waitFor(`!!window.__studio?.compEditor`);
+    await click('[role=tab]', 'Graphics');
+    for (const label of ['Warnings & advisories', 'Satellite']) {
+      await g.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === ${JSON.stringify(label)}).click()`);
+      await g.waitFor(`!!window.__studio?.video?.draw || !!window.__studio?.video?.error`, 120000).catch(() => {});
+      if (!(await g.eval(`window.__studio?.video?.parts?.kind === 'briefing'`))) {
+        res.push(`SKIP ${label}: no data today (${await g.eval(`window.__studio?.video?.error || ''`)})`);
+        continue;
+      }
+      const tmpl = {};
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(2000);
+        tmpl[f] = await grabG();
+      }
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(1500);
+      await click('button', 'Customize layout');
+      await g.sleep(1200);
+      const els = await g.eval(`__studio.comp().elements`);
+      ok2(`${label}: customized into parts`, !els.some((e) => e.type === 'template') && els.some((e) => e.type === 'map') && els.some((e) => e.type === 'credit'), els.map((e) => e.type).join(','));
+      const callouts = els.filter((e) => e.type === 'callout');
+      for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+        await click('button', shapeBtn[f]);
+        await g.sleep(2000);
+        const now = await grabG();
+        const name = label.replace(/\W+/g, '-');
+        writeFileSync(`${OUT}/brief-${name}-${f}.png`, Buffer.from(now.split(',')[1], 'base64'));
+        writeFileSync(`${OUT}/brief-${name}-${f}-template.png`, Buffer.from(tmpl[f].split(',')[1], 'base64'));
+        const d = await diffOf(tmpl[f], now);
+        ok2(`${label} ${f}: the parts look like the template (${d.toFixed(1)}%)`, d < 15, `${d.toFixed(2)}%`);
+        const issues = await g.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
+        ok2(`${label} ${f}: nothing to fix`, !issues, issues.slice(0, 160));
+      }
+      if (callouts.length) {
+        // Move the map's geography: the callout's pointer stays on its place.
+        await click('button', shapeBtn['4x5']);
+        await g.sleep(1200);
+        const c = callouts[0];
+        const at = await g.eval(`(async () => { const P = await import('/src/studio/projection.js'); const doc = __studio.comp(); const m = doc.elements.find(e => e.id === ${JSON.stringify(c.map)}); const cam = P.camForBox(m.map.view, m.box, 1); return P.lonLatToFrame(${JSON.stringify(c.at)}, cam, m.box); })()`);
+        const pix = await g.eval(`(() => { __studio.drawAt(0, true); const d = document.querySelector('[aria-label=Preview] canvas').getContext('2d').getImageData(${Math.round(at[0])} - 15, ${Math.round(at[1])} - 15, 31, 31).data; let white = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 230 && d[i + 1] > 230 && d[i + 2] > 230) white++; return white; })()`);
+        ok2(`${label}: the callout's pointer is on its place (its white ring around the spot)`, pix > 30, `${pix} white pixels around the spot`);
+      }
+      for (let i = 0; i < 12 && !(await g.eval(`__studio.comp().elements.some(e => e.type === 'template')`)); i++) {
+        await g.key('z', { modifiers: 2 });
+        await g.sleep(500);
+      }
+      await click('button', shapeBtn['4x5']);
+      await g.sleep(600);
+    }
+    const errs = g.errors.filter((e) => !String(e).includes('OneSignal'));
+    ok2('briefings: no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
+  } catch (err) {
+    res.push(`FAIL briefings crashed: ${err.stack || err.message}`);
+  } finally {
+    g.close();
+  }
+  console.log(res.join('\n'));
+}

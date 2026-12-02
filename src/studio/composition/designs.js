@@ -60,10 +60,12 @@ export function applyDesign(design, { offset = 0 } = {}) {
     out.id = ids.get(e.id);
     if (e.parent) out.parent = ids.get(e.parent) || null;
     if (e.source?.map) out.source = { ...e.source, map: ids.get(e.source.map) || e.source.map };
+    if (e.type === 'callout' && e.map) out.map = ids.get(e.map) || e.map; // a callout points through its own map's copy
     if (e.map?.link) out.map = { ...e.map, link: link(e.map.link) };
     if (offset) out.box = { ...e.box, x: e.box.x + offset, y: e.box.y + offset };
     return out;
   });
-  const variants = Object.fromEntries(Object.entries(design.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).map(([id, b]) => [ids.get(id), b]).filter(([id]) => id)) }]));
+  const remap = (o) => Object.fromEntries(Object.entries(o || {}).map(([id, x]) => [ids.get(id), x]).filter(([id]) => id));
+  const variants = Object.fromEntries(Object.entries(design.variants || {}).map(([f, v]) => [f, { ...v, boxes: remap(v.boxes), ...(v.views ? { views: remap(v.views) } : {}) }]));
   return { elements, variants, canvas: design.canvas };
 }

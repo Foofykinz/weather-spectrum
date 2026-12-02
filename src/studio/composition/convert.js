@@ -64,6 +64,53 @@ export function postParts({ parts, layout: L, view, style = {}, backdrop = 'plai
   return els;
 }
 
+// A briefing (warnings and advisories, severe threat, satellite, tornado
+// tracks: briefing.js makeBriefing) as parts. Callouts become callout
+// elements: their boxes yours to move, their pointers on their places through
+// the map. base: the shape the template was drawn in (its callouts' boxes are
+// measured there; other shapes place them at the same spot on their map).
+export function briefingParts({ parts, layout: L, base, view, style = {}, headerStyle = 'bar', logo = false, title = null, subtitle = null }) {
+  const s = L.col.s;
+  const X = (x) => L.col.x + x * s;
+  const Y = (y) => L.col.y + y * s;
+  const box = (x, y, w, h) => ({ x: X(x), y: Y(y), w: w * s, h: h * s });
+  const fade = (hex, a) => {
+    const n = parseInt(String(hex || '#ffffff').replace('#', ''), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  };
+  const color = parts.color || '#38bdf8';
+  const banner = headerStyle === 'banner';
+  const rgb = color.startsWith('#') ? [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)) : [0, 0, 0];
+  const lightBanner = banner && 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 150;
+  const text = { font: style.font || 'inter', shadow: false, valign: 'middle', lineHeight: 1.1, letterSpacing: 0, case: 'none', fit: 'shrink', padding: 0, align: 'center' };
+  const hasSub = !!(subtitle ?? parts.subtitle);
+  const mapId = newId('m');
+  const els = [
+    newElement('rect', { name: 'Background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    newElement('rect', { name: 'Header band', box: box(0, 0, 1080, L.head - (banner ? 0 : 8)), style: { fill: banner ? color : style.bg || '#0b1220', stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    ...(banner ? [] : [newElement('rect', { name: 'Accent bar', box: box(0, L.head - 8, 1080, 8), style: { fill: color, stroke: null, strokeW: 0, radius: 0, shadow: false } })]),
+    newElement('text', { name: 'Title', source: { template: 'title' }, box: box(20, hasSub ? 36 : 56, 1040, 82), style: { ...text, size: 76 * s, weight: 900, case: 'upper', letterSpacing: 1, color: banner ? (lightBanner ? '#0b1220' : '#ffffff') : style.title || '#ffffff' } }),
+    newElement('text', { name: 'Second line', source: { template: 'subtitle' }, box: box(40, 122, 1000, 46), style: { ...text, size: 36 * s, weight: 700, case: 'upper', color: banner ? (lightBanner ? 'rgba(11,18,32,0.8)' : 'rgba(255,255,255,0.85)') : color } }),
+    newElement('map', { id: mapId, name: 'Map', box: { ...L.map }, map: { view: { ...view }, basemap: parts.backdrop || style.backdrop || 'plain', look: null, layers: [{ template: true }], link: null, labels: true, roads: false }, style: { radius: L.map.r || 0, stroke: null, strokeW: 0 } }),
+  ];
+  // Callouts, at the same spot on the map as in the shape they were drawn in.
+  const k = s / base.col.s;
+  for (const c of parts.callouts || []) {
+    if (!c.text || !c.box) continue;
+    const lines = String(c.text).split('\n').slice(0, 3);
+    const w = (Math.max(...lines.map((l) => l.length)) * 19 + 58) * base.col.s;
+    const h = (lines.length * 42 + 30) * base.col.s;
+    const rx = (c.box.x - base.map.x) / base.map.w;
+    const ry = (c.box.y - base.map.y) / base.map.h;
+    els.push(newElement('callout', { name: 'Callout', text: c.text, at: c.at, map: mapId, box: { x: L.map.x + rx * L.map.w, y: L.map.y + ry * L.map.h, w: w * k, h: h * k }, style: { size: 34 * s, weight: 800, color: '#ffffff', accent: c.color || color, fill: 'rgba(8,12,22,0.9)', radius: 12, shadow: true } }));
+  }
+  if (parts.legend?.length || parts.factLines?.length) els.push(newElement('legend', { name: 'Legend and facts', source: { template: true, map: mapId }, box: box(0, L.below + 18, 1080, 140), style: { size: 27, scale: s, color: style.text || '#ffffff', fill: null } }));
+  if (logo) els.push(newElement('image', { name: 'Your logo', asset: 'brand:logo', box: box(390, L.foot - 55, 300, 70), style: { fit: 'contain', focus: [0.5, 0.5], radius: 0, stroke: null, strokeW: 0, shadow: false } }));
+  else els.push(newElement('text', { name: 'Your name', source: { brand: 'name' }, box: box(40, L.foot - 34, 1000, 44), style: { ...text, size: 36 * s, weight: 700, color: fade(style.text, 0.82) } }));
+  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 14, 1000, 64), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'wrap' } }));
+  return els;
+}
+
 export function forecastParts({ doc, layout: L, style = {}, accent = '#38bdf8', backdrop = 'plain', refs = [], logo = false, badgeText = 'Independent forecast' }) {
   const badgeW = Math.min(1020, badgeText.length * 17.5 + 56);
   const s = L.col.s;

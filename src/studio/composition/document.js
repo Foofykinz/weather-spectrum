@@ -41,7 +41,7 @@ export function validSize(w, h) {
   return null;
 }
 
-export const ELEMENT_TYPES = ['text', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template'];
+export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template'];
 
 // Protected elements: required information that can be moved and restyled
 // but not deleted, hidden, covered, shrunk or pushed off (integrity checks
@@ -57,6 +57,9 @@ export function newElement(type, props = {}) {
   const box = { x: 100, y: 100, w: 400, h: 200 };
   const d = {
     text: { box: { x: 100, y: 100, w: 600, h: 120 }, text: 'Your text', style: { font: 'inter', size: 64, weight: 800, color: '#ffffff', align: 'center', valign: 'middle', lineHeight: 1.15, letterSpacing: 0, case: 'none', fill: null, padding: 16, radius: 12, stroke: null, strokeW: 0, shadow: true, fit: 'wrap' } },
+    // A label pointing at a place on a map: its box is yours to move; its
+    // pointer goes to `at` (lon/lat) through the map panel `map`'s view.
+    callout: { box: { x: 100, y: 100, w: 360, h: 90 }, text: 'Label', at: [-97, 35], map: null, style: { size: 34, weight: 800, color: '#ffffff', accent: '#38bdf8', fill: 'rgba(8,12,22,0.9)', radius: 12, shadow: true } },
     // A weather value from an official product (bindings.js), drawn like text.
     value: { box: { x: 100, y: 100, w: 360, h: 160 }, bind: { source: 'warnings', field: 'Tornado Warning', mode: 'live', pinned: null, format: { decimals: 0, prefix: '', suffix: '', units: true } }, style: { font: 'inter', size: 120, weight: 900, color: '#38bdf8', align: 'center', valign: 'middle', lineHeight: 1.1, letterSpacing: 0, case: 'none', fill: null, padding: 8, radius: 12, stroke: null, strokeW: 0, shadow: true, fit: 'shrink' } },
     // Rows from an official product (bindings.js tableRows).

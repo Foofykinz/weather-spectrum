@@ -31,7 +31,8 @@ import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
-import { forecastParts, postParts } from '../studio/composition/convert';
+import { forecastParts, postParts, briefingParts } from '../studio/composition/convert';
+import { drawBriefingFacts } from '../studio/briefing';
 import { drawPostLegend } from '../studio/posts';
 import { designFrom, applyDesign } from '../studio/composition/designs';
 import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
@@ -945,7 +946,7 @@ export default function Studio() {
       return;
     }
     const [x, y] = p0;
-    const hit = video?.briefing ? (setFrame('briefing'), hitCallout(canvas.current.getContext('2d'), video.callouts, shownCam(), x, y)) : null;
+    const hit = video?.briefing && templateShown() ? (setFrame('briefing'), hitCallout(canvas.current.getContext('2d'), video.callouts, shownCam(), x, y)) : null;
     if (!hit) {
       // Empty canvas: a drag selects what it surrounds; a click clears the selection.
       compEditor.down(p0, e);
@@ -1080,6 +1081,7 @@ export default function Studio() {
     if (tp && (el.map.layers || []).some((l) => l.template)) {
       out.layers.push(...(tp.layers || []));
       out.points = tp.points || [];
+      out.paths = tp.paths || [];
       if (tp.extra) out.after = (ctx, cam, box) => tp.extra(ctx, cam, box);
     }
     // This project's custom forecast, when the panel shows it: its areas, then its lines, points and labels.
@@ -1167,15 +1169,19 @@ export default function Studio() {
     if (el.source?.template && el.source.template !== true) {
       const tp = videoNow.current?.parts;
       if (!tp) return null;
-      if (el.source.template === 'title') return tp.title || null;
-      if (el.source.template === 'subtitle') return tp.subtitle || null;
+      // (A briefing's title and second line: yours when you've typed them, as in the template.)
+      if (el.source.template === 'title') return (tp.kind === 'briefing' && briefRef.current.title) || tp.title || null;
+      if (el.source.template === 'subtitle') return (tp.kind === 'briefing' && briefRef.current.subtitle) || tp.subtitle || null;
       if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || null;
       if (el.source.template === 'credit') {
         const panel = compRef.current.elements.find((e) => e.id === el.source.map);
         return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
       }
     }
-    if (el.type === 'legend' && el.source?.template) return videoNow.current?.parts?.legendItems?.length ? 'legend' : null;
+    if (el.type === 'legend' && el.source?.template) {
+      const tp = videoNow.current?.parts;
+      return tp?.legendItems?.length || tp?.legend?.length || tp?.factLines?.length ? 'legend' : null;
+    }
     if (el.source?.forecast === 'title' || el.source?.forecast === 'subtitle' || el.source?.forecast === 'credit') {
       const doc = fxNow.current?.doc;
       if (!doc) return null;
@@ -1288,7 +1294,12 @@ export default function Studio() {
         legend: (c, el, b, rc) => {
           if (el.source?.template) {
             // A customized post's legend: the template's own swatches, in this box.
-            const items = videoNow.current?.parts?.legendItems;
+            const tp = videoNow.current?.parts;
+            if (tp?.kind === 'briefing') {
+              drawBriefingFacts(c, tp.legend, tp.factLines, b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
+              return true;
+            }
+            const items = tp?.legendItems;
             if (!items?.length) return true;
             drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
             return true;
@@ -3608,6 +3619,7 @@ export default function Studio() {
   // stays bound and the required pieces stay required. Undo puts it back.
   const customizeLayout = () => {
     if (!isForecast && video?.parts?.kind === 'post') return customizePost();
+    if (!isForecast && video?.parts?.kind === 'briefing') return customizeBriefing();
     const doc = fx.getDoc();
     if (!isForecast || !doc) return;
     const L = graphicLayout('forecast', gFormat);
@@ -3702,6 +3714,39 @@ export default function Studio() {
     setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
     compEditor.actions.clear();
     setMessage("Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data; the credit stays required. Undo (Ctrl+Z) puts the template back.");
+  };
+  // A briefing as parts, in every shape; its callouts become callout elements on their places.
+  const customizeBriefing = () => {
+    const tp = video.parts;
+    const L = graphicLayout('briefing', gFormat);
+    const camIn = (f) => {
+      setGraphicFormat(f);
+      try {
+        return buildPiece()?.parts?.cam || tp.cam;
+      } finally {
+        setGraphicFormat(gFormat);
+        setFrame('briefing');
+      }
+    };
+    const shownCam = postView ? adjustCam(tp.cam, postView) : tp.cam; // your framing, if you framed it
+    const view = boxOfCam(shownCam, L.map);
+    const common = { parts: tp, base: L, style: { ...style, backdrop }, headerStyle: brief.headerStyle, logo: !!T.logo, title: brief.title || null, subtitle: brief.subtitle || null };
+    const parts = briefingParts({ ...common, layout: L, view });
+    const mapId = parts.find((e) => e.type === 'map').id;
+    const variants = {};
+    for (const f of Object.keys(FORMATS)) {
+      if (f === gFormat) continue;
+      const Lf = graphicLayout('briefing', f);
+      const vf = boxOfCam(camIn(f), Lf.map);
+      const pf = briefingParts({ ...common, layout: Lf, view: vf });
+      variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])), views: { [mapId]: vf } };
+    }
+    const cur = compRef.current;
+    const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
+    markUser();
+    setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
+    compEditor.actions.clear();
+    setMessage('Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves; the credit stays required. Undo (Ctrl+Z) puts the template back.');
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
@@ -3887,7 +3932,7 @@ export default function Studio() {
           </ul>
         ) : null;
       })()}
-      {((isForecast && fx.doc) || video?.parts?.kind === 'post') && templateShown() && (
+      {((isForecast && fx.doc) || video?.parts?.kind === 'post' || video?.parts?.kind === 'briefing') && templateShown() && (
         <div className="rounded-md border border-slate-800 p-2">
           <button type="button" className={chip(false)} onClick={customizeLayout} title="Break the forecast graphic into parts you can move and restyle">
             Customize layout

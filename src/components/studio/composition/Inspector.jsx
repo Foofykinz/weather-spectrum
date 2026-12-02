@@ -9,7 +9,7 @@ import { MAP_REGIONS } from '../../../studio/composition/presets';
 // (src/studio/composition/editor.js), so each change is one undo step and is
 // drawn exactly as it will export.
 
-export const TYPE_NAMES = { value: 'Weather value', table: 'Table', text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
+export const TYPE_NAMES = { callout: 'Callout', value: 'Weather value', table: 'Table', text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
 export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text || '').slice(0, 40) || 'Text' : TYPE_NAMES[el.type] || el.type);
 const pct = (v) => `${Math.round(v * 100)}%`;
 const sec = (v) => `${v.toFixed(1)} s`;
@@ -242,6 +242,15 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
       )}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
+      {el.type === 'callout' && (
+        <Group title="Callout">
+          <textarea value={el.text || ''} rows={2} maxLength={200} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Callout text" />
+          <Slider label="Size" value={st.size || 34} min={14} max={80} step={1} onChange={(v) => setStyle({ size: v })} />
+          <ColorField label="Pointer" value={st.accent || '#38bdf8'} alpha={false} onChange={(v) => setStyle({ accent: v })} />
+          <ColorField label="Background" value={st.fill || 'rgba(8,12,22,0.9)'} onChange={(v) => setStyle({ fill: v })} />
+          <p className="text-[11px] leading-snug text-slate-500">Its pointer stays on its place on the map as you move or zoom the map. Drag the box anywhere.</p>
+        </Group>
+      )}
       {el.type === 'legend' && (
         <Group title="Legend">
           <Segmented label="Layout" value={st.layout || 'horizontal'} options={[['horizontal', 'In a row'], ['vertical', 'In a column']]} onChange={(v) => setStyle({ layout: v })} />
