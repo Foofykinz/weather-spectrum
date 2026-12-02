@@ -426,13 +426,37 @@ function header(ctx, doc) {
   ctx.fillStyle = S.title;
   let k = S.titleScale;
   let lines;
+  const fontAt = (kk) => `${S.headWeight || 900} ${Math.round(68 * kk)}px ${S.head}`;
   for (;;) {
-    ctx.font = `${S.headWeight || 900} ${Math.round(68 * k)}px ${S.head}`;
+    ctx.font = fontAt(k);
     lines = wrapText(ctx, title, 1000);
     if (lines.length === 1 || k < 0.6) break;
     k *= 0.93;
   }
-  ctx.fillText(lines[0], W / 2, sub ? 146 : 160, 1020);
+  if (lines.length === 1) ctx.fillText(lines[0], W / 2, sub ? 146 : 160, 1020);
+  else {
+    // A long title: two lines, smaller; past what two lines can hold, the
+    // words are narrowed to fit. Every word is always drawn.
+    // Two lines between the designation badge (its bottom near y 76) and the
+    // accent bar: the last baseline, and the largest size whose first line
+    // still clears the badge (a line is about 0.74 of the size above its
+    // baseline; lines are 1.08 apart).
+    const last = sub ? 150 : 194;
+    k = Math.min(S.titleScale * 0.86, (last - 82) / 1.82 / 68);
+    for (;;) {
+      ctx.font = fontAt(k);
+      lines = wrapText(ctx, title, 1000);
+      if (lines.length <= 2 || k < 0.45) break;
+      k *= 0.93;
+    }
+    if (lines.length > 2) {
+      const words = title.split(/\s+/);
+      const half = Math.ceil(words.length / 2);
+      lines = [words.slice(0, half).join(' '), words.slice(half).join(' ')];
+    }
+    const lh = Math.round(68 * k * 1.08);
+    lines.forEach((line, i) => ctx.fillText(line, W / 2, last - (lines.length - 1 - i) * lh, 1020));
+  }
   if (sub) {
     ctx.font = `700 ${Math.round(32 * S.textScale)}px ${S.body}`;
     ctx.fillStyle = S.accent;

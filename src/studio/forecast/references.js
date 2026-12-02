@@ -9,7 +9,7 @@
 //   radar: { details } a decoded Level III scan; satellite: a tile backdrop.
 
 import { toWorld, ringsOf, registerBackdrop, BACKDROPS } from '../canvas';
-import { fetchOutlook, DEFAULT_FILL } from '../../broadcast/spc';
+import { fetchOutlook, DEFAULT_FILL, outlookUnreachable } from '../../broadcast/spc';
 import { loadThreat, loadSatellite } from '../briefing';
 import { loadRain, loadFlood, loadSnow, rainColor, eroOf, chanceOf, utc, issuedAt, RAIN_PERIODS } from '../posts';
 import { fetchLiveWarnings } from '../../radar/providers/warnings';
@@ -63,7 +63,7 @@ export async function loadReference(id, { view } = {}) {
   if (m) {
     const day = +m[1];
     const o = await fetchOutlook(day);
-    if (!o?.features?.length) throw new Error(`SPC's day ${day} outlook has no areas right now.`);
+    if (!o?.features?.length) throw new Error(outlookUnreachable(day) ? `SPC couldn't be reached for the day ${day} outlook. Try again in a little while.` : `SPC's day ${day} outlook has no areas right now.`);
     const feats = o.features.slice();
     return {
       id,

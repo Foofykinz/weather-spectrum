@@ -8,6 +8,7 @@
 
 import { newElement, newId } from './document.js';
 import { selectionBounds } from './geometry.js';
+import { REGIONS } from '../forecast/model.js';
 
 export const PRESETS = [
   { id: 'headline', group: 'Text', label: 'Headline', blurb: 'Big, bold title' },
@@ -25,7 +26,19 @@ export const PRESETS = [
   { id: 'badge', group: 'Cards', label: 'Number badge', blurb: 'A big number you type, with a label' },
   { id: 'card', group: 'Cards', label: 'Forecast card', blurb: 'Day, your high and low, words' },
   { id: 'header', group: 'Cards', label: 'Branded header', blurb: 'Accent bar with a title' },
+  { id: 'map', group: 'Maps', label: 'Map', blurb: 'A map of the lower 48 you can frame and fill' },
+  { id: 'mapPair', group: 'Maps', label: 'Two maps side by side', blurb: 'Compare two regions or products' },
+  { id: 'mapFour', group: 'Maps', label: 'Four maps', blurb: 'Four panels in a grid' },
+  { id: 'mapInset', group: 'Maps', label: 'Region with a local inset', blurb: 'A big map and a close-up' },
 ];
+export const MAP_REGIONS = REGIONS;
+
+// A map panel and its own source credit (required: it names what the map shows).
+export function mapWithCredit(box, view, { accent = '#38bdf8', u = 1, name = 'Map' } = {}) {
+  const map = newElement('map', { name, box, map: { view: { ...view }, basemap: 'plain', look: null, layers: [], link: null, labels: true, roads: false }, style: { radius: 16 * u, stroke: 'rgba(255,255,255,0.18)', strokeW: 2 * u } });
+  const credit = newElement('credit', { name: `${name} credit`, source: { map: map.id }, box: { x: box.x, y: box.y + box.h - 44 * u, w: box.w, h: 40 * u }, style: { size: 20 * u, color: 'rgba(255,255,255,0.85)', fill: 'rgba(0,0,0,0.45)', align: 'left', padding: 12 * u, fit: 'shrink', weight: 500 } });
+  return [map, credit];
+}
 
 const grouped = (name, members) => {
   if (members.length === 1) return members;
@@ -122,6 +135,39 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8' } = 
         newElement('rect', { name: 'Accent bar', box: { x: 0, y: 182 * u, w, h: 8 * u }, style: { fill: accent, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
         T('Your title', { x: 40 * u, y: 30 * u, w: w - 80 * u, h: 130 * u }, { size: 80 * u, weight: 900, fit: 'shrink' }),
       ]);
+    case 'map': {
+      const mw = w - 80 * u;
+      const mh = Math.min(h - 160 * u, mw * 0.72);
+      return mapWithCredit({ x: 40 * u, y: Math.round((h - mh) / 2), w: mw, h: mh }, REGIONS[0].box, { u });
+    }
+    case 'mapPair': {
+      const gap = 24 * u;
+      const landscape = w > h;
+      const pw = landscape ? (w - 80 * u - gap) / 2 : w - 80 * u;
+      const ph = landscape ? Math.min(h - 220 * u, pw) : (h - 260 * u - gap) / 2;
+      const y0 = landscape ? Math.round((h - ph) / 2) : 160 * u;
+      const boxes = [{ x: 40 * u, y: y0, w: pw, h: ph }, landscape ? { x: 40 * u + pw + gap, y: y0, w: pw, h: ph } : { x: 40 * u, y: y0 + ph + gap, w: pw, h: ph }];
+      const views = [REGIONS.find((r) => r.id === 'sp').box, REGIONS.find((r) => r.id === 'ov').box];
+      return [...mapWithCredit(boxes[0], views[0], { u, name: 'Map 1' }), ...mapWithCredit(boxes[1], views[1], { u, name: 'Map 2' })];
+    }
+    case 'mapFour': {
+      const gap = 20 * u;
+      const pw = (w - 80 * u - gap) / 2;
+      const ph = Math.min((h - 200 * u - gap) / 2, pw * 1.1);
+      const y0 = Math.round((h - (ph * 2 + gap)) / 2);
+      const ids = ['sp', 'ov', 'se', 'ne'];
+      return ids.flatMap((rid, i) => mapWithCredit({ x: 40 * u + (i % 2) * (pw + gap), y: y0 + Math.floor(i / 2) * (ph + gap), w: pw, h: ph }, REGIONS.find((r) => r.id === rid).box, { u, name: `Map ${i + 1}` }));
+    }
+    case 'mapInset': {
+      const mw = w - 80 * u;
+      const mh = Math.min(h - 160 * u, mw * 0.72);
+      const y0 = Math.round((h - mh) / 2);
+      const big = mapWithCredit({ x: 40 * u, y: y0, w: mw, h: mh }, REGIONS.find((r) => r.id === 'sp').box, { u, name: 'Region' });
+      const iw = mw * 0.34;
+      const inset = mapWithCredit({ x: 40 * u + mw - iw - 20 * u, y: y0 + 20 * u, w: iw, h: iw * 0.8 }, { w: -98.6, e: -96.4, s: 34.6, n: 36.2 }, { u, name: 'Close-up' });
+      inset[0].style = { ...inset[0].style, stroke: '#ffffff', strokeW: 4 * u };
+      return [...big, ...inset];
+    }
     default:
       throw new Error(`Unknown preset ${id}`);
   }

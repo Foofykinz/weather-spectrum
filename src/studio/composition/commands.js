@@ -65,7 +65,9 @@ export function applyCommand(doc, cmd) {
       return mapEls(doc, (e) => (cmd.patches[e.id] ? patched(e, cmd.patches[e.id]) : e));
     case 'remove': {
       const ids = withDescendants(doc, cmd.ids);
-      const prot = doc.elements.find((e) => ids.has(e.id) && PROTECTED_TYPES.has(e.type));
+      // A map's own credit goes with the map (it has nothing left to credit).
+      for (const e of doc.elements) if (PROTECTED_TYPES.has(e.type) && e.source?.map && ids.has(e.source.map)) ids.add(e.id);
+      const prot = doc.elements.find((e) => ids.has(e.id) && PROTECTED_TYPES.has(e.type) && !(e.source?.map && ids.has(e.source.map)));
       if (prot) throw new CommandRefused(`${prot.name || 'This information'} is required and can't be deleted. You can move it or restyle it.`);
       if (!doc.elements.some((e) => ids.has(e.id))) return doc;
       const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !ids.has(id))) }]));

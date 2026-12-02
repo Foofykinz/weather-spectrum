@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { FONT, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
+import { FONT, creditBox, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -59,7 +59,11 @@ import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, Fo
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
 import { buildForecastGraphic } from '../studio/forecast/render';
 import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
-import { referenceOf } from '../studio/forecast/references';
+import { referenceOf, loadReference, radarSiteFor, satelliteBackdrop, REFERENCES } from '../studio/forecast/references';
+import { createMapData } from '../studio/composition/mapData';
+import { applyCommand } from '../studio/composition/commands';
+import { frameProblems } from '../studio/composition/integrity';
+import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
 // voiceover script. Not linked anywhere and kept out of search engines
@@ -71,6 +75,8 @@ import { referenceOf } from '../studio/forecast/references';
 // by month, This year vs last year.
 
 const NO_ITEMS = [];
+// A saved project's warning that can't be found: shown as unavailable, never replaced by another.
+const MISSING_WARNING = "The warning saved with this project isn't available any more (it has ended, or isn't in the record for this date). Nothing has been put in its place: pick a warning from the list to continue.";
 // A briefing's callouts as built from the data: saved or carried-over callout
 // edits go back only onto the same data.
 const withCalloutBase = (v) => {
@@ -405,13 +411,14 @@ export default function Studio() {
         list = (await loadTornadoWarnings({ kind: 'month', year: y, month: m }, now)).filter((w) => day(w) === radarDate).map(pastWarningInfo);
         if (!list.length) throw new Error(`No tornado warnings on record for ${new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}.`);
       }
-      return { list, warn: list.find((w) => w.key === radarKey) || list[0] };
+      // A warning picked before (a saved project's) is used only if it's still there: never another in its place.
+      return { list, warn: radarKey ? list.find((w) => w.key === radarKey) || null : list[0] };
     };
     const job =
       uses === 'forecast'
         ? loadCities().then(() => ({ asOf: new Date() })) // your own forecast: nothing official to load
         : uses === 'radarLoop'
-        ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: await loadRadarLoop(warn, radarProd), asOf: new Date() }))
+        ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: warn ? await loadRadarLoop(warn, radarProd) : null, asOf: new Date() }))
         : uses === 'live'
         ? Promise.all([fetchLiveWarnings(), loadCities()]).then(([live]) => ({ live, asOf: new Date() }))
         : uses === 'outlook'
@@ -432,7 +439,7 @@ export default function Studio() {
             template === 'bRadar'
               ? (async () => {
                   const { list, warn } = await pickRadarWarning();
-                  const radar = await loadRadarScans(warn, radarPanes, warn.live ? new Date() : new Date(warn.issued.getTime() + 60e3));
+                  const radar = warn ? await loadRadarScans(warn, radarPanes, warn.live ? new Date() : new Date(warn.issued.getTime() + 60e3)) : null;
                   return { list, warn, radar };
                 })()
               : template === 'bAlerts'
@@ -493,7 +500,10 @@ export default function Studio() {
       }
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => briefRef.current };
-        if (template === 'bRadar') return buildRadarWarning(data.post.warn, data.post.radar, po);
+        if (template === 'bRadar') {
+          if (!data.post.warn) throw new Error(MISSING_WARNING);
+          return buildRadarWarning(data.post.warn, data.post.radar, po);
+        }
         if (template === 'bAlerts') return buildAlertsBriefing(data.post, po, alertsWide);
         if (template === 'bThreat') return buildThreatBriefing(data.post, po);
         if (template === 'bSat') return buildSatelliteBriefing(data.post, po);
@@ -505,13 +515,21 @@ export default function Studio() {
         return buildTempsPost(data.post, tempWhich, tempOffset, po);
       }
       if (template === 'live') return buildLiveNow(data.live.filter((w) => !LIVE_SKIP.has(w.type.event)), data.states, o, data.asOf);
-      if (template === 'liveOne') return buildLiveOne(liveList.find((w) => w.key === liveKey) || liveList[0], data.states, o, data.asOf);
+      if (template === 'liveOne') {
+        const w = liveKey ? liveList.find((x) => x.key === liveKey) : liveList[0];
+        if (!w) throw new Error(liveList.length ? MISSING_WARNING : 'No warnings are in effect right now.');
+        return buildLiveOne(w, data.states, o, data.asOf);
+      }
       if (template === 'tracksReel') return buildTracksReel(data.tracks, data.states, o, tracksBusiest);
-      if (template === 'radarLoop') return buildRadarLoop(data.warn, data.loop, data.states, o);
+      if (template === 'radarLoop') {
+        if (!data.warn) throw new Error(MISSING_WARNING);
+        return buildRadarLoop(data.warn, data.loop, data.states, o);
+      }
       if (template === 'outlook') return buildOutlook(data.outlook, outlookDay, data.states, o);
       if (template === 'reports') return buildReports(data.reports, data.day, data.states, o, reportsBack === 0);
       if (template === 'onthisday') {
-        const it = histList.find((x) => x.key === histKey) || histList[0];
+        const it = histKey ? histList.find((x) => x.key === histKey) : histList[0];
+        if (!it && histList.length) throw new Error("The event saved with this project isn't on record for this date any more. Nothing has been put in its place: pick one from the list.");
         if (!it) throw new Error('Nothing notable on record for this date. Try another date.');
         if (it.type === 'tornado') return buildOnThisDay(it.item, it.dayCount, data.states, o);
         if (it.type === 'hurricane') return buildLandfall(it.item, data.states, o);
@@ -783,7 +801,88 @@ export default function Studio() {
     if (fx.editor.down(pt, e)) canvas.current.setPointerCapture(e.pointerId);
     return undefined;
   };
+  // ---------- Moving a map panel's geography ("Move the map": double-click a map, or the button).
+  const [mapMode, setMapModeState] = useState(null); // a map element's id
+  const mapModeRef = useRef(null);
+  mapModeRef.current = mapMode;
+  const mapGesture = useRef(null);
+  const setMapMode = (id) => {
+    setMapModeState(id);
+    if (id) compEditor.actions.select([id]);
+    requestAnimationFrame(() => redrawNow.current?.());
+  };
+  const mapEl = (id) => compRef.current.elements.find((e) => e.id === id && e.type === 'map');
+  // A new view for a map (and every map linked with it). live: during a drag.
+  const setMapView = (el, view, live = false) => {
+    const doc = compRef.current;
+    const patches = {};
+    for (const e of doc.elements) if (e.type === 'map' && (e.id === el.id || (el.map.link && e.map.link === el.map.link))) patches[e.id] = { map: { ...e.map, view } };
+    if (!live) markUser();
+    setComp(applyCommand(doc, { type: 'updateMany', patches }), { live });
+  };
+  const linkMaps = (maps) => {
+    const link = `k${Date.now().toString(36)}`;
+    const view = maps[0].map.view;
+    markUser();
+    setComp(applyCommand(compRef.current, { type: 'updateMany', patches: Object.fromEntries(maps.map((m) => [m.id, { map: { ...m.map, link, view } }])) }));
+  };
+  const panelBox = (el) => boxIn(compRef.current, el, shapeNow.current);
+  const inBox = (b, p) => p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h;
+  // -> handled?
+  const mapDown = (e, p) => {
+    const el = mapMode && mapEl(mapMode);
+    if (!el) return false;
+    const b = panelBox(el);
+    if (!inBox(b, p)) {
+      setMapMode(null); // a click outside the map ends moving it
+      return false;
+    }
+    mapGesture.current = { el, b, p0: p, cam: camForBox(el.map.view, b, 1) };
+    canvas.current.setPointerCapture(e.pointerId);
+    return true;
+  };
+  const mapMove = (p) => {
+    const g = mapGesture.current;
+    if (!g) return false;
+    const cam = { cx: g.cam.cx - (p[0] - g.p0[0]) / g.cam.k, cy: g.cam.cy + (p[1] - g.p0[1]) / g.cam.k, k: g.cam.k };
+    g.view = boxOfCam(cam, g.b);
+    setMapView(g.el, g.view, true);
+    return true;
+  };
+  const mapUp = () => {
+    const g = mapGesture.current;
+    if (!g) return false;
+    mapGesture.current = null;
+    if (g.view) setMapView(g.el, g.view);
+    return true;
+  };
+  const mapWheel = (e, p) => {
+    const el = mapMode && mapEl(mapMode);
+    if (!el) return false;
+    const b = panelBox(el);
+    if (!inBox(b, p)) return false;
+    e.preventDefault();
+    const cam = camForBox(el.map.view, b, 1);
+    const k = Math.max(3, Math.min(60000, cam.k * Math.exp(-e.deltaY * 0.0015)));
+    const w = frameToWorld(p, cam, b);
+    setMapView(el, boxOfCam({ k, cx: w[0] - (p[0] - b.x - b.w / 2) / k, cy: w[1] + (p[1] - b.y - b.h / 2) / k }, b));
+    return true;
+  };
+  const onDoubleClick = (e) => {
+    if (video?.forecast && fx.editor.state.tool !== 'select') return;
+    const hit = hitTest(compEditor.view(), canvasPoint(e), { tol: 2 });
+    if (hit?.type === 'map') setMapMode(hit.id);
+  };
+  const mapApi = {
+    products: (el) => panelProducts(el),
+    references: REFERENCES,
+    mode: mapMode,
+    setMode: setMapMode,
+    setView: (el, view) => setMapView(el, view),
+    link: linkMaps,
+  };
   const onPointerDown = (e) => {
+    if (mapMode && mapDown(e, canvasPoint(e))) return undefined;
     if (video?.forecast && fx.doc) return forecastDown(e);
     if (camMode) return camDown(e);
     const p0 = canvasPoint(e);
@@ -807,6 +906,7 @@ export default function Studio() {
     canvas.current.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e) => {
+    if (mapGesture.current) return mapMove(canvasPoint(e));
     if (video?.forecast && fx.doc) {
       if (fx.pointers.has(e.pointerId)) fx.pointers.set(e.pointerId, canvasPoint(e));
       if (camGesture.current?.pts.has(e.pointerId)) return camMove(e);
@@ -825,6 +925,7 @@ export default function Studio() {
     drawAt(0);
   };
   const onPointerUp = (e) => {
+    if (mapUp()) return undefined;
     if (video?.forecast && fx.doc) {
       fx.pointers.delete(e.pointerId);
       if (camGesture.current?.pts.has(e.pointerId)) return camUp(e);
@@ -896,11 +997,70 @@ export default function Studio() {
     const ok = await Promise.all(ids.map((id) => fontsLoading.current.get(id) || true));
     return ids.filter((id, i) => ok[i] === false).map((id) => FONTS.find((f) => f.id === id)?.label || id);
   };
+  // Map panels' official products (mapData.js): shared, budgeted, with states.
+  const [, setMapTick] = useState(0);
+  const mapData = useRef(null);
+  mapData.current ||= createMapData({
+    load: (refId, { view }) => loadReference(refId, { view }),
+    keyOf: (refId, view) => (refId === 'radar' ? `radar|${radarSiteFor(view)?.id || ''}` : refId),
+    onChange: () => {
+      setMapTick((n) => n + 1);
+      requestAnimationFrame(() => redrawNow.current?.());
+    },
+  });
+  const dataIds = useRef(new WeakMap());
+  const dataSeq = useRef(0);
+  const idOfData = (d) => {
+    if (!dataIds.current.has(d)) dataIds.current.set(d, ++dataSeq.current);
+    return dataIds.current.get(d);
+  };
+  // A panel's products now: [{ ref (its settings), refId, label, status, data, error }].
+  const panelProducts = (el) => {
+    const list = (el.map.layers || []).filter((l) => l.ref);
+    const got = mapData.current.want(list.map((l) => ({ refId: l.ref, view: el.map.view })));
+    return list.map((l, i) => ({ ref: l, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
+  };
+  // What a panel draws: areas, radar, and a satellite picture as its background.
+  const panelData = (el) => {
+    const out = { layers: [], radar: null, backdrop: null };
+    for (const p of panelProducts(el)) {
+      if (p.status !== 'ready' || !p.data) continue;
+      const a = Math.max(0.05, Math.min(1, p.ref.opacity ?? 0.6));
+      if (p.data.items) out.layers.push({ id: `ref-${p.refId}`, key: `${p.refId}|${idOfData(p.data)}|${a}`, items: p.data.items, fill: (it) => it.fill, stroke: (it) => it.stroke || 'rgba(255,255,255,0.7)', lineWidth: 2, alpha: a });
+      if (p.data.radar && !out.radar) out.radar = { details: p.data.radar.details, alpha: a };
+      if (p.data.satellite && !out.backdrop) out.backdrop = satelliteBackdrop(p.data.satellite, a);
+    }
+    return out;
+  };
+  // The words of a bound element: a map's credit names exactly what that map draws.
+  const boundText = (el) => {
+    if (el.type !== 'credit' || !el.source?.map) return el.text ?? null;
+    const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+    if (!panel) return null;
+    const ready = panelProducts(panel).filter((p) => p.status === 'ready' && p.data?.credit);
+    const imagery = BACKDROPS[panel.map.basemap]?.credit;
+    const parts = [];
+    if (ready.length) parts.push(`Data: ${ready.map((p) => p.data.credit).join('; ')}.`);
+    if (imagery && !ready.some((p) => p.data.satellite)) parts.push(`Imagery: ${imagery}.`);
+    if (panel.map.roads) parts.push('Roads and places: US Census.');
+    return parts.join(' ') || null;
+  };
+  const behindProtected = useRef(new Map());
+  // Problems on the frame just drawn (call right after drawing it): required information covered, off the edge, too small or faint.
+  const frameIssues = (withContrast) =>
+    frameProblems({
+      doc: compRef.current,
+      size: [canvas.current.width, canvas.current.height],
+      elements: compEditor.view(compRef.current),
+      templateCredit: video?.forecast || thumbMode ? null : creditBox(),
+      hasWords: (el) => !!boundText(el),
+      background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
+    });
   const drawElements = (ctx, t, mode) => {
     const doc = compRef.current;
     if (!doc.elements.some((e) => e.type !== 'template')) return;
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
-    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world });
+    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el) => panelData(el) });
     const rc = createRenderContext({
       ctx,
       mode,
@@ -911,6 +1071,32 @@ export default function Studio() {
         videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
         maps: compMaps.current,
         fontFamily: fontFamilyOf,
+        text: boundText,
+        beforeProtected: (c, items) => {
+          // The average color behind each piece of required information (for the contrast check).
+          const out = new Map();
+          for (const { el, box: b } of items) {
+            const x = Math.max(0, Math.floor(b.x));
+            const y = Math.max(0, Math.floor(b.y));
+            const bw = Math.min(c.canvas.width - x, Math.ceil(b.w));
+            const bh = Math.min(c.canvas.height - y, Math.ceil(b.h));
+            if (bw < 1 || bh < 1) continue;
+            const d = c.getImageData(x, y, bw, bh).data;
+            const step = Math.max(1, Math.floor((bw * bh) / 4000)) * 4;
+            let r = 0;
+            let g = 0;
+            let bl = 0;
+            let n = 0;
+            for (let i = 0; i < d.length; i += step) {
+              r += d[i];
+              g += d[i + 1];
+              bl += d[i + 2];
+              n++;
+            }
+            if (n) out.set(el.id, [r / n, g / n, bl / n]);
+          }
+          behindProtected.current = out;
+        },
       },
     });
     ctx.save();
@@ -946,6 +1132,27 @@ export default function Studio() {
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
     if (!clean && video.forecast) fx.editor.drawOverlay(ctx);
     if (!clean) drawEditorOverlay(ctx, compEditor.overlay(), compPx());
+    if (!clean && mapMode && mapEl(mapMode)) {
+      // Moving a map: its edge in amber (preview only).
+      const b = panelBox(mapEl(mapMode));
+      const k = compPx();
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4 * k;
+      ctx.setLineDash([12 * k, 8 * k]);
+      ctx.strokeRect(b.x + 2 * k, b.y + 2 * k, b.w - 4 * k, b.h - 4 * k);
+      ctx.setLineDash([]);
+      ctx.font = `700 ${Math.round(15 * k)}px Inter, system-ui, sans-serif`;
+      const label = 'Moving the map: drag, scroll to zoom, Esc when done';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(251,191,36,0.95)';
+      ctx.fillRect(b.x + 10 * k, b.y + 10 * k, tw + 20 * k, 30 * k);
+      ctx.fillStyle = '#0b1220';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, b.x + 20 * k, b.y + 25 * k);
+      ctx.restore();
+    }
   };
   // Canvas pixels per screen pixel (the selection's lines and handles keep their size on screen).
   const compPx = () => {
@@ -1208,6 +1415,44 @@ export default function Studio() {
     setReady(null);
     setMessage(savedMessage(kind));
   };
+  // Reference layers set to be in the image that couldn't be loaded: before
+  // anything is saved, you choose to try again, leave them out, or cancel.
+  const fxNow = useRef(fx);
+  fxNow.current = fx;
+  const [refChoice, setRefChoice] = useState(null); // { labels, resolve }
+  // -> [label with the reason]: a forecast's reference layers and your map panels' products that failed.
+  const failedLabels = () => {
+    const f = fxNow.current;
+    const out = [];
+    if (isForecast && f.doc)
+      for (const r of (f.getDoc().refs || []).filter((x) => x.on && x.inExport !== false && !f.refData.some((d) => d.id === x.id) && f.refStatus[x.id] && f.refStatus[x.id] !== 'loading')) out.push(`${referenceOf(r.id)?.label || r.id}: ${f.refStatus[r.id]}`);
+    for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden))
+      for (const p of panelProducts(el).filter((x) => x.status === 'failed')) out.push(`${p.label} (${el.name || 'map'}): ${p.error}`);
+    return out;
+  };
+  const failedRefs = failedLabels;
+  // Your map panels' products still loading (a file never shows half the data).
+  const loadingProducts = () => compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden).flatMap((el) => panelProducts(el).filter((p) => p.status === 'loading').map((p) => p.label));
+  // -> 'go' (nothing failed, or you chose to leave them out) | 'cancel'.
+  const askAboutRefs = () =>
+    new Promise((resolve) => {
+      const failed = failedLabels();
+      if (!failed.length) return resolve('go');
+      setRefChoice({ labels: failed, resolve });
+    });
+  const retryRefs = async () => {
+    const pending = refChoice;
+    setRefChoice(null);
+    fxNow.current.refreshRefs();
+    mapData.current.refresh();
+    const t0 = Date.now();
+    await new Promise((r) => setTimeout(r, 400));
+    while (Date.now() - t0 < 50000 && Object.values(fxNow.current.refStatus).some((v) => v === 'loading')) await new Promise((r) => setTimeout(r, 300));
+    while (Date.now() - t0 < 50000 && loadingProducts().length) await new Promise((r) => setTimeout(r, 300));
+    const failed = failedLabels();
+    if (!failed.length) return pending.resolve('go');
+    setRefChoice({ ...pending, labels: failed });
+  };
   const makeImage = async () => {
     // An independent forecast is only saved finished: times, designation, honest wording.
     let missing = [];
@@ -1220,19 +1465,25 @@ export default function Studio() {
       if (loading) throw new Error(`${referenceOf(loading.id)?.label || 'A reference layer'} is still loading. Wait for it, or turn off "In the saved image" for it.`);
       missing = inImage.filter((r) => !fx.refData.some((x) => x.id === r.id)).map((r) => referenceOf(r.id)?.label || r.id);
     }
+    const busy = loadingProducts();
+    if (busy.length) throw new Error(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
+    await compMaps.current?.ready();
     drawAt(0, true);
     // Sharp map tiles and radar (a forecast's reference imagery can take longer).
     await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, video?.forecast ? 8000 : 2000))]);
     drawAt(0, true);
+    const issues = frameIssues(true);
+    if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
     const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
     return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`, missing };
   };
   const saveImage = async () => {
     setMessage(null);
     try {
+      if ((await askAboutRefs()) === 'cancel') return setMessage('Not saved.');
       const { blob, name, missing } = await makeImage();
       await deliver(blob, name, 'Image');
-      if (missing.length) setMessage((m) => `${m ? `${m} ` : ''}Not in the image: ${missing.join(', ')} (couldn't be loaded).`);
+      if (missing.length) setMessage((m) => `${m ? `${m} ` : ''}Left out of the image, as you chose: ${missing.join(', ')}.`);
       if (isForecast) setFcSaved(true);
     } catch (err) {
       setMessage(err.message);
@@ -1276,8 +1527,16 @@ export default function Studio() {
   const save = async () => {
     stop();
     setMessage(null);
+    const busy = loadingProducts();
+    if (busy.length) return setMessage(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
+    if ((await askAboutRefs()) === 'cancel') return setMessage('Not saved.');
     setRecording(0);
     try {
+      await compMaps.current?.ready();
+      drawAt(0, true);
+      const issues = frameIssues(true);
+      drawAt(time);
+      if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
       const { blob, name } = await makeVideo();
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
@@ -1520,6 +1779,13 @@ export default function Studio() {
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) return; // undo and redo are Studio's
+      if (e.key === 'Escape' && mapModeRef.current) {
+        setMapModeState(null);
+        requestAnimationFrame(() => redrawNow.current?.());
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (!compEditor.state.sel.length && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard.current)) return;
       markUser(e);
       if (compEditor.key(e)) {
@@ -1721,7 +1987,7 @@ export default function Studio() {
 
   // ---------- The data this piece shows (what to show, never how it looks).
   // The warning picker's data (only once it's this template's: another template's data can still be up while this one loads).
-  const radarPick = [template === 'bRadar' ? data.post : template === 'radarLoop' ? data : null].find((d) => d?.warn && Array.isArray(d.list)) || null;
+  const radarPick = [template === 'bRadar' ? data.post : template === 'radarLoop' ? data : null].find((d) => d && Array.isArray(d.list)) || null;
   const contentControls = (
     <>
       {thumbMode && (
@@ -1773,7 +2039,12 @@ export default function Studio() {
             />
           )}
           {radarPick?.list?.length > 0 && (
-            <select value={radarPick.warn.key} onChange={(e) => setRadarKey(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Warning">
+            <select value={radarPick.warn?.key ?? ''} onChange={(e) => setRadarKey(e.target.value)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Warning">
+              {!radarPick.warn && (
+                <option value="" disabled>
+                  Choose a warning
+                </option>
+              )}
               {radarPick.list.map((w) => (
                 <option key={w.key} value={w.key}>
                   {`${w.title}: ${w.area.slice(0, 2).join(', ') || 'area'}${w.area.length > 2 ? ' and more' : ''}, ${w.issued.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago', timeZoneName: 'short' })}`}
@@ -1781,9 +2052,9 @@ export default function Studio() {
               ))}
             </select>
           )}
-          {radarPick && radarKey && radarPick.warn.key !== radarKey && (
-            <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
-              The warning picked before {radarSrc === 'live' ? 'is no longer in effect' : 'is not in the record for this date'}, so the first one in the list is shown instead.
+          {radarPick && !radarPick.warn && (
+            <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200" role="status">
+              The warning saved with this project {radarSrc === 'live' ? 'is no longer in effect' : 'is not in the record for this date'}. Nothing has been put in its place: choose a warning above.
             </p>
           )}
           <div className="flex flex-wrap gap-1.5">
@@ -1960,6 +2231,7 @@ export default function Studio() {
               onChange={(e) => {
                 const m = Number(e.target.value);
                 setHistMo(m);
+                setHistKey(null); // an event belongs to its date
                 setHistDy((d) => Math.min(d, [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])); // no February 31
               }}
               className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
@@ -1971,7 +2243,7 @@ export default function Studio() {
                 </option>
               ))}
             </select>
-            <select value={histDy} onChange={(e) => setHistDy(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Day">
+            <select value={histDy} onChange={(e) => (setHistDy(Number(e.target.value)), setHistKey(null))} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm" aria-label="Day">
               {Array.from({ length: [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][histMo - 1] }, (_, i) => (
                 <option key={i} value={i + 1}>
                   {i + 1}
@@ -1981,11 +2253,16 @@ export default function Studio() {
           </div>
           {histList.length > 0 ? (
             <select
-              value={histKey && histList.some((x) => x.key === histKey) ? histKey : histList[0].key}
+              value={histKey ? (histList.some((x) => x.key === histKey) ? histKey : '') : histList[0].key}
               onChange={(e) => setHistKey(e.target.value)}
               className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
               aria-label="Event"
             >
+              {histKey && !histList.some((x) => x.key === histKey) && (
+                <option value="" disabled>
+                  Choose an event
+                </option>
+              )}
               {histList.map((x) => (
                 <option key={x.key} value={x.key}>
                   {`${x.year}: ${x.label}${x.deaths ? `, ${x.deaths} ${x.deaths === 1 ? 'death' : 'deaths'}` : ''}`}
@@ -2006,11 +2283,16 @@ export default function Studio() {
           {template === 'live' && <p className="mt-1.5 text-[11px] leading-snug text-slate-500">River flood and marine warnings are left out.</p>}
           {template === 'liveOne' && liveList.length > 0 && (
             <select
-              value={liveKey && liveList.some((w) => w.key === liveKey) ? liveKey : liveList[0].key}
+              value={liveKey ? (liveList.some((w) => w.key === liveKey) ? liveKey : '') : liveList[0].key}
               onChange={(e) => setLiveKey(e.target.value)}
               className="mt-2 w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm"
               aria-label="Warning"
             >
+              {liveKey && !liveList.some((w) => w.key === liveKey) && (
+                <option value="" disabled>
+                  Choose a warning
+                </option>
+              )}
               {liveList.map((w) => (
                 <option key={w.key} value={w.key}>
                   {`${w.type.short}: ${(w.area || '').split(';')[0]}${(w.area || '').includes(';') ? ' and more' : ''}, until ${warningTime(w)}`}
@@ -2677,6 +2959,7 @@ export default function Studio() {
   };
   const wheelRef = useRef(null);
   wheelRef.current = (e) => {
+    if (mapMode && mapWheel(e, canvasPoint(e))) return;
     if (video?.forecast && fx.doc) {
       // Forecasts: the wheel always zooms, around the place under the pointer.
       e.preventDefault();
@@ -3225,8 +3508,22 @@ export default function Studio() {
   const layerControls = (
     <div className="space-y-3">
       {addBar}
+      {userEls.length > 0 && video?.draw && !thumbMode && (() => {
+        const issues = frameIssues(false);
+        return issues.length ? (
+          <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
+            {issues.map((p) => (
+              <li key={p.id + p.message}>
+                <button type="button" className="text-left hover:underline" onClick={() => compEditor.actions.select([p.id])}>
+                  {p.message}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null;
+      })()}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
-      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} />
+      <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} />
       <p className="text-[11px] leading-snug text-slate-500">
         Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
       </p>
@@ -3357,7 +3654,8 @@ export default function Studio() {
       null,
       'Videos'
     );
-  const makeAllGraphicShapes = () =>
+  const makeAllGraphicShapes = async () =>
+    (await askAboutRefs()) === 'cancel' ? setMessage('Not saved.') :
     runBatch(
       ['4x5', '1x1', '9x16', '16x9'].map((f) => ({ label: FORMATS[f].label, same: (L) => L.gFormat === f, go: () => setGFormatState(f) })),
       'image',
@@ -3676,6 +3974,7 @@ export default function Studio() {
                 onPointerCancel={(e) => (compEditor.state.gesture ? compEditor.cancel() : onPointerUp(e))}
                 onPointerLeave={() => video?.forecast && fx.editor.leave()}
                 onContextMenu={onContextMenu}
+                onDoubleClick={onDoubleClick}
               />
               {showSafe && !isPost && vFormat === '9x16' && (
                 // Roughly what TikTok, Reels and Shorts cover. Preview only, not in the video.
@@ -3936,6 +4235,30 @@ export default function Studio() {
       )}
       {clipInput}
       {menu && <ContextMenu at={menu} items={menuItems()} onClose={() => setMenu(null)} />}
+      {refChoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div role="alertdialog" aria-modal="true" aria-label="A reference layer couldn't be loaded" className="w-full max-w-md space-y-3 rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
+            <h2 className="text-base font-semibold text-white">{refChoice.labels.length === 1 ? 'A reference layer' : 'Reference layers'} set to be in the image couldn&apos;t be loaded</h2>
+            <ul className="space-y-1 text-sm text-amber-200">
+              {refChoice.labels.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+            <p className="text-xs leading-snug text-slate-400">Nothing has been saved yet. The image never shows a layer it doesn&apos;t have, and its credit only names what&apos;s drawn.</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className={chip(false)} onClick={() => (refChoice.resolve('cancel'), setRefChoice(null))}>
+                Cancel
+              </button>
+              <button type="button" className={chip(false)} onClick={() => (refChoice.resolve('go'), setRefChoice(null))}>
+                Leave it out of this image
+              </button>
+              <button type="button" className={chip(true)} onClick={retryRefs}>
+                Try again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Phones: the canvas stays in view; the library and properties open as drawers from this bar. */}
       {sheet && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSheet(null)} aria-hidden="true" />}
       <nav className="fixed inset-x-0 bottom-0 z-40 grid h-14 grid-cols-3 border-t border-slate-800 bg-slate-950/95 backdrop-blur lg:hidden" aria-label="Workspace">

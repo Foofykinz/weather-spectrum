@@ -10,9 +10,13 @@ import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory
 import { migrateSnapshot } from '../src/studio/projects.js';
 import { createCompositionEditor } from '../src/studio/composition/editor.js';
 import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
+import { createMapData } from '../src/studio/composition/mapData.js';
+import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integrity.js';
 
 let passed = 0;
 const failures = [];
+const asyncTests = [];
+const atest = (name, fn) => asyncTests.push([name, fn]);
 function test(name, fn) {
   try {
     fn();
@@ -529,10 +533,25 @@ test('every preset gives valid, editable elements inside the canvas, in every sh
         const b = elementBounds(e);
         assert.ok(b.x >= -1 && b.y >= -1 && b.x + b.w <= w + 1 && b.y + b.h <= h + 1, `${p.id} ${f} ${e.type} outside: ${JSON.stringify(b)}`);
       }
+      if (p.group === 'Maps') {
+        // Each map with its own source credit (not grouped: the credit can be placed on its own).
+        const maps = els.filter((e) => e.type === 'map');
+        assert.ok(maps.length >= 1 && maps.every((m) => els.some((e) => e.type === 'credit' && e.source?.map === m.id)), `${p.id}: a credit for every map`);
+        continue;
+      }
       const g = els.find((e) => e.type === 'group');
       if (els.length > 1) assert.ok(g && els.filter((e) => e.parent === g.id).length === els.length - 1, `${p.id}: one group holding the rest`);
     }
   }
+});
+test("a map's credit can't be deleted on its own, and goes with its map", () => {
+  let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: presetElements('mapPair', { w: 1080, h: 1350 }) });
+  const [m1, m2] = d.elements.filter((e) => e.type === 'map');
+  const c1 = d.elements.find((e) => e.source?.map === m1.id);
+  assert.throws(() => applyCommand(d, { type: 'remove', ids: [c1.id] }), CommandRefused);
+  const r = applyCommand(d, { type: 'remove', ids: [m1.id] });
+  assert.ok(!r.elements.some((e) => e.id === m1.id || e.id === c1.id));
+  assert.ok(r.elements.some((e) => e.id === m2.id) && r.elements.some((e) => e.source?.map === m2.id));
 });
 test('presets use your accent color and make new ids each time', () => {
   const a = presetElements('lowerThird', { accent: '#ff8800' });
@@ -541,6 +560,154 @@ test('presets use your accent color and make new ids each time', () => {
   assert.ok(a.every((e) => !b.some((x) => x.id === e.id)));
 });
 
+// ---------- checks on the final frame
+const credited = (patch = {}, extra = []) => {
+  let d = newComposition({ format: '4x5' });
+  d = applyCommand(d, { type: 'add', elements: [newElement('credit', { id: 'cr', text: 'Data: NOAA', box: { x: 40, y: 1260, w: 1000, h: 60 }, style: { size: 24, color: '#ffffff' }, ...patch }), ...extra] });
+  return d;
+};
+const probs = (d, opts = {}) => frameProblems({ doc: d, size: [1080, 1350], elements: d.elements, background: () => [11, 18, 32], ...opts });
+test('frame checks: a readable credit on the canvas passes', () => {
+  assert.deepEqual(probs(credited()), []);
+});
+test('frame checks: a credit off the edge, too small, too faint or too low in contrast is refused, with the reason', () => {
+  assert.match(probs(credited({ box: { x: 40, y: 1320, w: 1000, h: 60 } }))[0].message, /off the edge/);
+  assert.match(probs(credited({ style: { size: 10, color: '#ffffff' } }))[0].message, /too small/);
+  assert.match(probs(credited({ opacity: 0.3 }))[0].message, /too faint/);
+  assert.match(probs(credited({ style: { size: 24, color: '#1e293b' } }))[0].message, /contrast/);
+  // A background of its own fixes the contrast.
+  assert.deepEqual(probs(credited({ style: { size: 24, color: '#1e293b', fill: '#ffffff' } })), []);
+});
+test('frame checks: sizes count in the shape being exported', () => {
+  const d = credited({ style: { size: 18, color: '#ffffff' } });
+  assert.deepEqual(probs(d), []); // 18 px at 1080 wide
+  const half = d.elements.map((e) => ({ ...e, box: { x: e.box.x / 2, y: e.box.y / 2, w: e.box.w / 2, h: e.box.h / 2 } })); // boxes in that shape
+  const small = frameProblems({ doc: d, size: [540, 675], elements: half, background: () => [0, 0, 0] });
+  assert.deepEqual(small, []); // half size, half the minimum: still fine
+});
+test("frame checks: nothing you add may cover a template's credit", () => {
+  const d = credited({}, [newElement('rect', { id: 'cover', name: 'Big box', box: { x: 0, y: 1100, w: 1080, h: 120 } })]);
+  const p = probs(d, { templateCredit: { x: 140, y: 1200, w: 800, h: 120 } });
+  assert.ok(p.some((x) => x.id === 'cover' && /covers the source credit/.test(x.message)));
+  const hidden = applyCommand(d, { type: 'update', id: 'cover', patch: { hidden: true } });
+  assert.ok(!probs(hidden, { templateCredit: { x: 140, y: 1200, w: 800, h: 120 } }).some((x) => x.id === 'cover'));
+});
+test('frame checks: a credit with nothing to say (a map with no products) is not checked', () => {
+  assert.deepEqual(probs(credited({ opacity: 0.6, box: { x: 40, y: 1400, w: 10, h: 10 } }), { hasWords: () => false }), []);
+});
+test('contrast ratios match WCAG (white on black 21:1)', () => {
+  assert.ok(Math.abs(contrast([255, 255, 255], [0, 0, 0]) - 21) < 0.01);
+  assert.deepEqual(rgbaOf('rgba(1,2,3,0.5)'), [1, 2, 3, 0.5]);
+});
+
+// ---------- map panel data (asynchronous)
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const fakeLoader = () => {
+  const calls = [];
+  const pending = [];
+  const load = (refId, { view }) =>
+    new Promise((resolve, reject) => {
+      calls.push(refId);
+      pending.push({ refId, resolve, reject });
+    });
+  return { calls, pending, load };
+};
+atest('map data: one load shared by every panel showing the product; ready with its data', async () => {
+  const f = fakeLoader();
+  let changes = 0;
+  const md = createMapData({ load: f.load, onChange: () => changes++ });
+  const a = md.want([{ refId: 'spc-cat-1' }, { refId: 'spc-cat-1' }]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(a[0].status, 'loading');
+  f.pending[0].resolve({ items: [{ rings: [[[0, 0], [1, 1]]] }] });
+  await tick();
+  const b = md.want([{ refId: 'spc-cat-1' }]);
+  assert.equal(b[0].status, 'ready');
+  assert.ok(b[0].data.items.length === 1);
+  assert.ok(changes >= 1);
+});
+atest('map data: a radar product is per radar site (never another site\'s scan)', async () => {
+  const f = fakeLoader();
+  const md = createMapData({ load: f.load, keyOf: (id, view) => (id === 'radar' ? `radar|${view.site}` : id) });
+  md.want([{ refId: 'radar', view: { site: 'KTLX' } }, { refId: 'radar', view: { site: 'KFWS' } }]);
+  assert.equal(f.calls.length, 2);
+  f.pending[0].resolve({ radar: { details: {} }, site: 'KTLX' });
+  await tick();
+  const [x, y] = md.want([{ refId: 'radar', view: { site: 'KTLX' } }, { refId: 'radar', view: { site: 'KFWS' } }]);
+  assert.equal(x.status, 'ready');
+  assert.equal(y.status, 'loading');
+  assert.equal(y.data, null);
+});
+atest('map data: a failure says why and is tried again on its own, a few times', async () => {
+  const f = fakeLoader();
+  const timers = [];
+  const md = createMapData({ load: f.load, schedule: (fn, ms) => timers.push({ fn, ms }) });
+  md.want([{ refId: 'wpc-qpf-9' }]);
+  f.pending[0].reject(new Error('NOAA map service returned 503'));
+  await tick();
+  const [e] = md.want([{ refId: 'wpc-qpf-9' }]);
+  assert.equal(e.status, 'failed');
+  assert.match(e.error, /503/);
+  assert.equal(timers[0].ms, 15000);
+  timers[0].fn();
+  assert.equal(f.calls.length, 2);
+  f.pending[1].reject(new Error('again'));
+  await tick();
+  assert.equal(timers[1].ms, 60000);
+  timers[1].fn();
+  f.pending[2].reject(new Error('again'));
+  await tick();
+  timers[2].fn();
+  f.pending[3].reject(new Error('again'));
+  await tick();
+  assert.equal(timers.length, 3); // then only on Refresh
+});
+atest('map data: Refresh sets aside what was loading; the newer load counts', async () => {
+  const f = fakeLoader();
+  const md = createMapData({ load: f.load });
+  md.want([{ refId: 'nws-warnings' }]);
+  md.refresh();
+  assert.equal(f.calls.length, 2);
+  f.pending[1].resolve({ items: [], tag: 'new' });
+  await tick();
+  f.pending[0].resolve({ items: [], tag: 'old' });
+  await tick();
+  assert.equal(md.want([{ refId: 'nws-warnings' }])[0].data.tag, 'new');
+});
+atest('map data: a load that never answers times out as failed', async () => {
+  const f = fakeLoader();
+  const md = createMapData({ load: f.load, timeoutMs: 20, schedule: () => {} });
+  md.want([{ refId: 'satellite' }]);
+  await tick(40);
+  const [e] = md.want([{ refId: 'satellite' }]);
+  assert.equal(e.status, 'failed');
+  assert.match(e.error, /in time/);
+});
+atest('map data: products not shown now are let go past the memory budget', async () => {
+  const f = fakeLoader();
+  const md = createMapData({ load: f.load, budget: 30000 });
+  const big = () => ({ items: [{ rings: [new Array(1000).fill([0, 0])] }] }); // about 16 KB
+  md.want([{ refId: 'a' }]);
+  f.pending[0].resolve(big());
+  await tick();
+  md.want([{ refId: 'b' }]);
+  f.pending[1].resolve(big());
+  await tick();
+  md.want([{ refId: 'c' }]);
+  f.pending[2].resolve(big());
+  await tick();
+  assert.ok(md.bytes() <= 30000 + 20000, String(md.bytes()));
+  assert.equal(md.want([{ refId: 'c' }])[0].status, 'ready');
+});
+
+for (const [name, fn] of asyncTests) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+  }
+}
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log(`FAIL ${f}`);
 process.exit(failures.length ? 1 : 0);

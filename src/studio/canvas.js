@@ -1228,6 +1228,17 @@ export function drawHeader(ctx, text, alpha = 1, y = 196, sub = null) {
 // The data credit plus the imagery's, when there is imagery.
 export const withImagery = (credit, backdrop) => (BACKDROPS[backdrop]?.credit ? `${credit.replace(/\.?$/, '.')} Imagery: ${BACKDROPS[backdrop].credit}.` : credit);
 
+// Where the current frame's source credit is drawn (frame pixels), so
+// nothing you add can cover it: the strip along the bottom of the map in
+// videos, the name and credit lines under the column in graphics.
+export function creditBox() {
+  if (FOOT_IN_MAP && !COL_WHOLE) return { x: MAP.x, y: MAP.y + MAP.h - 90, w: MAP.w, h: 90 };
+  const top = FOOT_Y - 60;
+  const bottom = FOOT_Y + 38 + 29 * 2 + 8; // the name, then up to three credit lines
+  const x0 = W / 2 - CREDIT_W / 2;
+  return { x: COL.x + x0 * COL.s, y: COL.y + top * COL.s, w: CREDIT_W * COL.s, h: (bottom - top) * COL.s };
+}
+
 // Footer: the logo (or name) and the data credit. opts: { logo, footer }.
 export function drawFooter(ctx, opts, credit0) {
   // Roads and town names come from the Census: credited when this piece shows them.

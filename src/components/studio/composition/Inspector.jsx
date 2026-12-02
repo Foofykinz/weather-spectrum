@@ -2,6 +2,7 @@ import React from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
 import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
+import { MAP_REGIONS } from '../../../studio/composition/presets';
 
 // The properties of what's selected on the canvas, and the list of elements.
 // Every control changes the document through the composition editor
@@ -13,7 +14,83 @@ export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text ||
 const pct = (v) => `${Math.round(v * 100)}%`;
 const sec = (v) => `${v.toFixed(1)} s`;
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false }) {
+// A map panel: its region, background, labels, the official products on it
+// (with their state: loading, shown, or why not) and moving its geography.
+function MapSection({ el, set, map }) {
+  const m = el.map;
+  const setMap = (patch) => set({ map: { ...m, ...patch } });
+  const products = map.products(el);
+  const region = MAP_REGIONS.find((r) => ['w', 'e', 's', 'n'].every((k) => Math.abs(r.box[k] - m.view[k]) < 1e-6));
+  const groups = [...new Set(map.references.map((r) => r.group))];
+  return (
+    <Group title="Map">
+      <label className="flex items-center gap-2 text-xs text-slate-300">
+        <span className="w-20 shrink-0 text-slate-400">Region</span>
+        <select value={region?.id || ''} onChange={(e) => e.target.value && map.setView(el, MAP_REGIONS.find((r) => r.id === e.target.value).box)} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label="Map region">
+          {!region && <option value="">Your framing</option>}
+          {MAP_REGIONS.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={chipCls(map.mode === el.id)} onClick={() => map.setMode(map.mode === el.id ? null : el.id)} aria-pressed={map.mode === el.id} title="Drag on the map to move it, scroll to zoom. Double-click a map to start; Escape to stop.">
+          {map.mode === el.id ? 'Done moving the map' : 'Move the map'}
+        </button>
+        {m.link && (
+          <button type="button" className={chipCls(false)} onClick={() => setMap({ link: null })} title="This map moves on its own again">
+            Unlink
+          </button>
+        )}
+      </div>
+      {m.link && <p className="text-[11px] text-sky-200">Linked: moving this map moves the maps linked with it.</p>}
+      <Segmented label="Background" value={m.basemap || 'plain'} options={[['plain', 'Plain'], ['terrain', 'Terrain'], ['night', 'Night']]} onChange={(v) => setMap({ basemap: v })} />
+      <Toggle label="Cities and state names" checked={m.labels !== false} onChange={(v) => setMap({ labels: v })} />
+      <Toggle label="Roads and small towns on close-ups" checked={!!m.roads} onChange={(v) => setMap({ roads: v })} />
+      <div className="space-y-1.5">
+        <span className="text-xs text-slate-400">Official products on this map</span>
+        {products.map((p, i) => (
+          <div key={p.refId + i} className="space-y-1 rounded-md border border-slate-800 p-1.5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-xs text-slate-200">{p.label}</span>
+              <button type="button" className="text-[11px] text-red-200 hover:underline" onClick={() => setMap({ layers: m.layers.filter((_, j) => j !== i) })}>
+                Remove
+              </button>
+            </div>
+            <p className={`text-[11px] ${p.status === 'failed' ? 'text-amber-200' : 'text-slate-500'}`} role="status">
+              {p.status === 'loading' ? 'Loading...' : p.status === 'failed' ? `Not shown: ${p.error}` : p.data?.credit || 'Shown'}
+            </p>
+            <Slider label="Opacity" value={p.ref.opacity ?? 0.6} min={0.1} max={1} step={0.05} onChange={(v) => setMap({ layers: m.layers.map((l, j) => (j === i ? { ...l, opacity: v } : l)) })} show={(v) => `${Math.round(v * 100)}%`} />
+          </div>
+        ))}
+        <select
+          value=""
+          onChange={(e) => e.target.value && setMap({ layers: [...(m.layers || []), { ref: e.target.value, opacity: e.target.value === 'radar' ? 0.85 : e.target.value === 'satellite' ? 1 : 0.6 }] })}
+          className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs"
+          aria-label="Add an official product"
+        >
+          <option value="">Add an official product...</option>
+          {groups.map((g) => (
+            <optgroup key={g} label={g}>
+              {map.references
+                .filter((r) => r.group === g)
+                .map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+        <p className="text-[11px] leading-snug text-slate-500">Products load from their source each time and stay read-only; the map&apos;s credit names each one with its issue time.</p>
+      </div>
+    </Group>
+  );
+}
+
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -46,6 +123,13 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
             </button>
           </div>
         </Group>
+        {map && sel.filter((e) => e.type === 'map').length >= 2 && (
+          <Group title="Maps">
+            <button type="button" className={chipCls(false)} onClick={() => map.link(sel.filter((e) => e.type === 'map'))} title="These maps show the same area and move together">
+              Link these maps
+            </button>
+          </Group>
+        )}
         <Actions editor={editor} sel={sel} />
       </div>
     );
@@ -88,6 +172,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           </div>
         </Group>
       )}
+      {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
       {(el.type === 'text' || isProtected) && (
         <Group title="Text">
           {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}

@@ -22,15 +22,36 @@ export const DEFAULT_FILL = { TSTM: '#C1E9C1', MRGL: '#66A366', SLGT: '#FFE066',
 const ISSUES = { 1: ['2000', '1630', '1300', '1200', '0600', '0100'], 2: ['1730', '0600'], 3: ['1930', '0730'] };
 
 const cache = new Map(); // url -> { at, promise }
+const unreachable = new Set(); // urls whose last request failed (network or server error)
 function getJson(url) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.promise;
+  // A failure isn't kept as an answer: the next request tries again. A file
+  // that doesn't exist (404, e.g. an archive time with no issuance) is an answer.
+  const fail = () => {
+    unreachable.add(url);
+    if (cache.get(url)?.promise === promise) cache.delete(url);
+    return null;
+  };
   const promise = fetch(url)
-    .then((r) => (r.ok ? r.json() : null))
-    .catch(() => null);
+    .then((r) => {
+      if (r.ok) {
+        unreachable.delete(url);
+        return r.json();
+      }
+      if (r.status === 404) {
+        unreachable.delete(url);
+        return null;
+      }
+      return fail();
+    })
+    .catch(fail);
   cache.set(url, { at: Date.now(), promise });
   return promise;
 }
+// Did the latest request for today's day-N outlook fail to reach SPC (as
+// opposed to SPC having no areas)? So "no areas" is never said when it isn't known.
+export const outlookUnreachable = (day) => unreachable.has(`${BASE}/day${day}otlk_cat.lyr.geojson`);
 
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;

@@ -49,6 +49,10 @@ export async function launch({ port = 9333, width = 1400, height = 1000, profile
   const api = {
     send,
     errors,
+    // Listen to protocol events (for example Fetch.requestPaused): fn(message).
+    on(fn) {
+      listeners.push(fn);
+    },
     async eval(expr) {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);

@@ -55,7 +55,10 @@ export function renderComposition(rc, doc) {
   // Protected information goes last, over everything else.
   const order = [...doc.elements.filter((e) => !PROTECTED_TYPES.has(e.type)), ...doc.elements.filter((e) => PROTECTED_TYPES.has(e.type))];
   const used = new Set();
-  for (const el of order) {
+  const firstProtected = order.findIndex((e) => PROTECTED_TYPES.has(e.type));
+  for (const [i, el] of order.entries()) {
+    // What's behind the required information, before it's drawn (the contrast checks look here).
+    if (i === firstProtected) rc.resources.beforeProtected?.(ctx, order.slice(i).map((e) => ({ el: e, box: boxOf(e) })));
     if (el.type === 'group' || hidden.has(el.id) || !visibleAt(el, rc.time)) continue;
     ctx.save();
     // Groups' rotation and opacity apply to their members.
@@ -439,9 +442,10 @@ function drawLegacyText(ctx, text, b, st, family, sk) {
 // ready(): what labels need (city names); wait for it before an export.
 export function createMapPanels({ states, data = () => null, accent = '#38bdf8', budget = 160e6 }) {
   const panels = new Map(); // element id -> { key, draw, bytes }
-  const keyOf = (el) => `${el.map.basemap}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}`;
-  function rendererFor(el, box) {
-    const key = keyOf(el);
+  // backdrop: the panel's basemap, or what its data puts under it (a satellite picture).
+  const keyOf = (el, backdrop) => `${backdrop}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}`;
+  function rendererFor(el, box, backdrop) {
+    const key = keyOf(el, backdrop);
     let p = panels.get(el.id);
     if (p && p.key !== key) {
       p.draw.dispose();
@@ -449,7 +453,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     }
     if (!p) {
       const area = { ...box };
-      const draw = createMapRenderer(states(), accent, el.map.basemap || 'plain', el.map.look || null, {
+      const draw = createMapRenderer(states(), accent, backdrop, el.map.look || null, {
         area: () => area,
         labels: el.map.labels !== false,
         stateLabels: el.map.stateLabels !== false,
@@ -467,9 +471,9 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
   return {
     ready: () => loadCities(),
     draw(ctx, el, box, rc) {
-      const p = rendererFor(el, box);
-      const cam = camForBox(el.map.view, box, 1);
       const d = data(el, rc) || {};
+      const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain');
+      const cam = camForBox(el.map.view, box, 1);
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);

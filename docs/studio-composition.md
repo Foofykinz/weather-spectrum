@@ -101,9 +101,22 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 - **Element menu**: right-click an element (or a selection) for duplicate, copy, paste, group, ungroup, order, center on the canvas, lock, delete.
 - **Phones**: the canvas stays in view; a bottom bar opens the library or the properties (and the export buttons) as drawers.
 
+## Maps and data in Studio (Milestone C)
+
+- **Map panels** (Elements > Maps: one map, two side by side, four, a region with a local inset): each is a `map` element with its own view (a lon/lat box from `forecast/model.js REGIONS`, or your framing), background (plain, terrain, night), labels, roads, and official products from `forecast/references.js` (SPC outlooks and probabilities, WPC rainfall, excessive rainfall, snow and ice, NWS warnings, NEXRAD radar at the nearest site, GOES satellite as the background), each with its opacity.
+- **Move the map**: double-click a map (or the button) to move its geography: drag pans, the wheel zooms around the pointer, Escape or a click outside ends it; an amber edge marks it (preview only). The panel's box and its drawn geometry never change; only its view does. **Linked maps** (select two or more, "Link these maps") share one view and move together; Unlink in the inspector.
+- **Data** (`composition/mapData.js`): one load per product shared by every panel (radar per radar site, so a panel never shows another site's scan); states loading, ready, failed (with the reason); a 45 s limit; automatic retries after 15 s, 60 s and 4 min, then only on Refresh; a refresh sets aside anything still loading; within a 96 MB budget, products not shown let go first.
+- **Credits**: every map gets its own protected `credit` element bound to it (`source: { map }`), whose words are built from what the map actually draws: each ready product's credit with its issue time, the background imagery's credit, and Census when roads show. It can be moved and restyled, not deleted on its own; deleting the map takes it along.
+- **Exports**: a product still loading blocks saving ("... is still loading on a map"); a failed product (or a forecast reference layer) gets a choice before anything is saved: try again, leave it out of this image, or cancel; the result says what was left out. Videos get the same checks.
+- **Final-frame checks** (`composition/integrity.js`): before any image or video is saved, required information (your compositions' credits, valid times and designation, and every template's own credit) must be fully on the canvas, at least 16 px at 1080 wide (scaled to the shape), at least 60% opaque, at least 3:1 contrast against what is actually drawn behind it (sampled just before the protected pass), and not covered by anything you added. Problems are listed live in the panel (click one to select the element) and block the export with the reason.
+- **Saved warnings and events**: a project's saved warning (Warning on radar, One warning) or history event that's no longer available is shown as unavailable with "Choose a warning" in the list; nothing is put in its place. Changing the date clears the picked event.
+- **Wording**: SPC being unreachable is reported as unreachable, not as "no areas", and a failed request is no longer cached as an answer (Try again really tries again).
+- **Forecast titles**: a title too long for one line goes to two lines sized to clear the designation badge; past two lines it's narrowed; no word is dropped.
+
 ## Tests
 
 - `node scripts/test-composition.mjs`: document, commands, geometry, migration, undo, the editor engine, presets.
 - `node scripts/e2e/composition-a.mjs <scratch>`: two and four map panels, geography by pixel, clipping, isolation from the shared layout, determinism, resizing, memory, protected pass, text overflow, rotation, preview and export parity.
 - `node scripts/e2e/composition-b.mjs <scratch>`: old layers identical as elements in all shapes; editing with the mouse; the workspace (zoom, menu, library, phone drawers); saving and reopening; old projects.
+- `node scripts/e2e/composition-c.mjs <scratch>`: unavailable saved warnings, the failed-reference choice, unreachable wording, long titles, map panels (products with credits, regions, linking, moving the geography, credit rules), template credit protection.
 - `node scripts/e2e/render-parity.mjs <scratch> compare <refDir>`: existing templates unchanged.
