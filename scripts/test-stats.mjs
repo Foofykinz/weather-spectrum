@@ -14,6 +14,9 @@ import { runQuery, normalizeQuery } from '../src/studio/stats/query.js';
 import { emptyAgg, addTornado, addHail, addWind, mergeAgg, encodeAgg, decodeAgg, isEF } from '../src/studio/stats/agg.js';
 import { formatValue } from '../src/studio/stats/catalog.js';
 import { createStatsStore } from '../src/studio/stats/store.js';
+import { niceTicks, naturalBreaks, quantileBreaks, roundBreaks, classOf, classLabels, RAMPS, contrastRatio, inkOn } from '../src/studio/stats/chartmath.js';
+import { mapScale, chartProblem } from '../src/studio/stats/draw.js';
+import { project, labelSpots } from '../src/studio/stats/geo.js';
 
 let passed = 0;
 const failures = [];
@@ -249,6 +252,64 @@ test('aggregates: encode and decode round trip; merging is order-free', () => {
   assert.equal(isEF(2007, 2), true);
   assert.equal(formatValue(87, 'speed', { speed: 'kmh' }), '161 km/h');
   assert.equal(normalizeQuery({ months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }).months, null);
+});
+
+test('axes start at zero with round steps', () => {
+  assert.deepEqual(niceTicks(536, 4).ticks, [0, 200, 400, 600]);
+  assert.deepEqual(niceTicks(7.02, 4).ticks, [0, 2, 4, 6, 8]);
+  assert.equal(niceTicks(0.4, 4).min, 0);
+});
+
+test('map classes: natural breaks, rounding, labels, a value on a break', () => {
+  const v = [1, 2, 2, 3, 10, 11, 12, 40, 41, 45];
+  assert.deepEqual(naturalBreaks(v, 3), [3, 12]);
+  assert.equal(classOf(3, [3, 12]), 0, 'a value equal to a break is in its class');
+  assert.equal(classOf(4, [3, 12]), 1);
+  assert.deepEqual(roundBreaks([3.2, 147, 1234]), [3, 150, 1200]);
+  assert.deepEqual(classLabels([3, 12], 1, 45), ['1–3', '4–12', '13+']);
+  assert.deepEqual(quantileBreaks([5, 5, 5, 5], 4), [], 'all equal: one class');
+});
+
+test('sequential ramps run one way (each step further from the page than the last)', () => {
+  for (const [id, r] of Object.entries(RAMPS)) {
+    const light = r.light.map((c) => contrastRatio(c, '#ffffff'));
+    const dark = r.dark.map((c) => contrastRatio(c, '#000000'));
+    for (let i = 1; i < light.length; i++) assert.ok(light[i] > light[i - 1], `${id} light step ${i}`);
+    for (let i = 1; i < dark.length; i++) assert.ok(dark[i] > dark[i - 1], `${id} dark step ${i}`);
+  }
+  assert.equal(inkOn('#fde725'), '#111111');
+  assert.equal(inkOn('#440154'), '#ffffff');
+});
+
+test('map scale: zero, unknown and values get different colors; ratings get one class each', async () => {
+  const res = await runQuery({ hazard: 'tornado', measure: 'max', group: 'state', from: '2006-01-01', to: '2006-12-31' }, fx);
+  const el = { smap: {}, style: { mode: 'dark', ramp: 'ember', zero: '#111111', unknown: '#222222' } };
+  const sc = mapScale(el, res);
+  assert.deepEqual(sc.classes.map((c) => c.label), ['F3']);
+  assert.deepEqual(sc.statuses.map((x) => x.status), ['zero', 'unknown']);
+  assert.equal(sc.colorOf(rowOf(res, 'TX')), '#111111');
+  assert.equal(sc.colorOf(rowOf(res, 'KS')), '#222222');
+  assert.notEqual(sc.colorOf(rowOf(res, 'OK')), '#111111');
+});
+
+test('charts refuse misleading forms', async () => {
+  const byState = await runQuery({ hazard: 'tornado', group: 'state', from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.match(chartProblem('pie', byState), /more than the whole/);
+  const strongest = await runQuery({ hazard: 'hail', measure: 'max', group: 'state', from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.match(chartProblem('donut', strongest), /parts of a whole/);
+  assert.match(chartProblem('line', byState), /through time/);
+  const classes = await runQuery({ hazard: 'tornado', group: 'class', from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(chartProblem('donut', classes), null);
+});
+
+test('projection: the lower 48 about 1000 wide; small states labeled in a column', () => {
+  const [wx] = project(-124.7, 48.4, 'WA');
+  const [ex] = project(-67, 44.9, 'ME');
+  assert.ok(ex - wx > 900 && ex - wx < 1010, String(ex - wx));
+  const s = labelSpots(true);
+  assert.equal(s.RI.side, true);
+  assert.equal(s.TX.side, false);
+  assert.ok(s.DC.y > s.VT.y);
 });
 
 // ---- the built records against SPC's own files

@@ -103,7 +103,7 @@ export function formatValue(v, what, units = DEFAULT_UNITS, opts = {}) {
     const u = UNITS.width[units.width || 'yd'];
     return `${num(Math.round(u.from(v)))} ${u.label}`;
   }
-  if (what === 'avg') return num(v, v >= 100 ? 0 : 1);
+  if (what === 'avg') return num(v, v >= 1000 ? 0 : 1);
   return num(v, opts.digits ?? 0);
 }
 // The plain number in the chosen unit (axes, sorting).

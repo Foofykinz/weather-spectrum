@@ -50,6 +50,7 @@ export function normalizeQuery(q = {}) {
     estimated: q.estimated !== false,
     windType: q.windType === 'any' ? 'any' : 'measured',
     compare: q.compare?.kind === 'prev' || q.compare?.kind === 'avg' ? { ...q.compare } : null,
+    split: q.split === 'class' ? 'class' : null,
     sort: q.sort === 'key' ? 'key' : 'value',
     order: q.order === 'asc' ? 'asc' : 'desc',
     limit: Number.isFinite(q.limit) && q.limit > 0 ? Math.floor(q.limit) : null,
@@ -361,6 +362,18 @@ export async function runQuery(q0, src, opts = {}) {
       return row;
     });
   }
+  // Each group split by intensity or size class (stacked bars): the same classes, in order, for every row.
+  if (q.split === 'class' && q.group !== 'class' && q.group !== 'none') {
+    // The classes in use anywhere (in a fixed order: by scale, weakest or smallest first, unknown last).
+    let all = emptyAgg(q.hazard);
+    for (const a of groups.values()) all = mergeAgg(all, a);
+    const order = classRows(all, q).filter((c) => c.value);
+    order.sort((a, b) => (a.unknown ? 1 : 0) - (b.unknown ? 1 : 0));
+    for (const r of rows) {
+      const mine = new Map(classRows(groups.get(r.key) || null, { ...q, scale: 'both' }).concat(q.hazard === 'tornado' ? classRows(groups.get(r.key) || null, { ...q, scale: 'F' }) : []).map((c) => [c.key, c.value || 0]));
+      r.parts = q.measure === 'count' ? order.map((c) => ({ key: c.key, label: c.label, value: mine.get(c.key) || 0, unknown: !!c.unknown })) : undefined;
+    }
+  }
   // Comparison with the period before, or with an average of earlier years.
   if (q.compare) await compareRows(q, src, per, rows, opts);
   sortRows(rows, q);
@@ -371,13 +384,21 @@ export async function runQuery(q0, src, opts = {}) {
     rows: shown,
     allRows: rows,
     total,
-    measure: { id: q.measure, label: MEASURES[q.measure].label, about: MEASURES[q.measure].about(q.hazard), what, unit: what === 'rating' ? '' : unitLabel(what, q.units) },
+    measure: { id: q.measure, label: MEASURES[q.measure].label, about: aboutOf(q, per), what, unit: what === 'rating' ? '' : unitLabel(what, q.units) },
     group: q.group,
     tier,
     records,
     coverage: { first: cov.first, last: cov.last },
     provenance: provenanceOf(q, per, src, tier, per.notes),
   };
+}
+
+// The measure in words; a tornado rating says which scale the period used (F, EF, or both as (E)F).
+function aboutOf(q, per) {
+  const about = MEASURES[q.measure].about(q.hazard);
+  if (q.hazard !== 'tornado' || q.measure !== 'max') return about;
+  const scale = q.scale !== 'both' ? q.scale : isEF(per.from.y, per.from.mo) ? 'EF' : !isEF(per.to.y, per.to.mo) ? 'F' : '(E)F';
+  return about.replace('(E)F', scale);
 }
 
 function sortRows(rows, q) {
