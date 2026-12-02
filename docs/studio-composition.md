@@ -154,6 +154,39 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 - **Batches** ("This graphic in every shape", every forecast, every shape of a video): Studio is locked while they're made (a dialog with progress), so nothing can change between files; Cancel stops it and nothing is saved; the summary says how many of how many were made and what was skipped and why. **Saving a video** can be cancelled too (`record.js` stops encoding and keeps nothing).
 - Not done: high-resolution and custom-size exports, and making a batch's files off screen (the editor shows each shape as it's made, locked). The map renderer draws labels, lines and cached layers at the frame's own pixel size; a sharp larger map needs a pixel ratio in `createMapRenderer`, and making files off screen needs each template built and drawn outside the editor's shared drawing state. Both are written down in docs/studio-platform-progress.md.
 
+## Resource management (all limits in one place)
+
+- Map panels (`render.js createMapPanels`): 160 MB of panel canvases per composition being drawn; panels not drawn this frame are let go least recently used first; panels removed from the document go at once. Radar views: 24 per map renderer.
+- Official products on maps (`mapData.js`): 96 MB, shared by every panel; products on screen are always kept.
+- Undo (`undoHistory.js`): 48 MB and 100 steps (at least 5 kept), elements stored once per change; 160 MB hard ceiling.
+- Decoded sound: 96 MB (two songs typical). Clip players and picture files are let go when nothing uses them.
+- Files in this browser: unsaved files are deleted an hour after they were added, unless a saved project, a design or an open Studio tab uses them; kept product versions a day after, on the same rules.
+
+## Browser support
+
+- Needs: Canvas 2D with `roundRect`, IndexedDB, ES modules (current Chrome, Edge, Safari 16+, Firefox 112+). Without IndexedDB (some private windows) Studio still makes pieces but can't save projects, and says so.
+- Videos: MP4 made frame by frame where the browser has WebCodecs H.264 (`VideoEncoder`: Chrome and Edge; recent Safari); otherwise recorded in real time with MediaRecorder (WebM or MP4, whichever the browser offers).
+- "Keep my work in this browser" uses `navigator.storage.persist` where it exists (Chrome asks nothing; Firefox asks; Safari decides itself).
+- What was actually tested: headless Chrome on Windows 11 (every browser test in this repository), phone layouts by Chrome's device emulation. Safari, Firefox and real phones were not tested in this overhaul.
+
+## Known limitations
+
+- No high-resolution or custom-size export: the map renderer draws labels, lines and cached layers at the frame's own pixel size, so a larger file would need a pixel ratio in `canvas.js createMapRenderer` to stay sharp and correctly sized.
+- Batches of files are made one after another in the editor (locked, cancellable), not off screen: templates draw through shared drawing state (`canvas.js` frame, style, camera), so drawing one outside the editor needs that state passed in per draw.
+- A video scene can't be made from a custom forecast (its map, legend and times need that forecast's data in the video); a saved image of it can go in a scene.
+- Scene list changes (adding, reordering, removing your scenes) aren't part of undo; the elements in them are.
+- A converted callout keeps the same spot on its map in every shape (the template picks a free corner per shape), so in a few shapes it can sit near a city label until moved.
+- Transparent PNGs keep required-information checks against the drawn frame (the checks can't know what the image will be placed on).
+
+## Future accounts (Clerk) and cloud projects: where they plug in
+
+- Identity: Clerk on the site; Studio reads the signed-in user for an `owner` on every record (projects, designs, brand kits, files, kept versions). Nothing in the document model needs to change: compositions refer to files and kept versions by id.
+- Repositories: `projects.js` (list from the index, get, put, delete), `designStore.js`, `brandKits.js`, `audio.js` (files), `snapshots.js` are the only places that touch storage. A cloud version implements the same functions against a server, with the browser store as a cache: the index apart from bodies maps directly onto a "list my projects" endpoint and a "get project" endpoint.
+- Files and kept versions: upload once by content hash to object storage; the ids already in compositions become the keys. The in-use lists across tabs become server-side references (a file is deleted only when no project of the account uses it).
+- Conflicts across devices: projects carry `updated`; a server version would add a revision number and refuse an older write (the same read-then-write rule this repository's tools use), offering "keep both".
+- Backups: the backup file format (`backup.js`) doubles as import and export between the browser and an account (moving browser-only work into the cloud on first sign-in).
+- Paid features (branding behind a paywall): checked on the server when a project with that branding is exported or synced; the browser-only checks today are for honesty of content, not entitlement.
+
 ## Tests
 
 - `node scripts/test-composition.mjs`: document, commands, geometry, migration, undo, the editor engine, presets.
