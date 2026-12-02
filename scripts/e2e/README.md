@@ -22,10 +22,13 @@ dev server or in a build made with `VITE_E2E=1`. The site's real build
 | `forecast-m5.mjs` | GeoJSON export and import (through the file picker), your own templates, "Start the next forecast" |
 | `forecast-m6.mjs <scratch> sweep\|video\|perf` | Every existing Studio template still loads, a graphic still saves, a video still saves (MP4); performance with 300 areas and 90,000 points |
 | `forecast-seo.mjs` | The two landing pages on a computer and a phone, and their links into the Studio |
+| `studio-audit.mjs` | What the December 2026 audit corrected: incremental undo, radar choices in saved projects, clip players and decoded sound let go, reference layers never saved half-loaded, lazily loaded parts (docs/studio-audit.md) |
+| `audit-bench.mjs <scratch> [history\|render\|media\|all] [--json file]` | Performance and memory numbers (prints numbers, not pass/fail) |
 | `make-forecast-examples.mjs <scratch> <public/examples/studio>` | Makes the landing pages' sample images (marked "Sample drawing, not a forecast") |
 
 For performance numbers that match the live site, test a production build:
 `VITE_E2E=1 npx vite build --outDir dist-e2e`, then `npx vite preview --outDir dist-e2e --port 5200` and `BASE=http://127.0.0.1:5200 node scripts/e2e/forecast-m6.mjs <scratch> perf`.
 
 The geometry, time, category, integrity and GeoJSON rules have their own
-Node tests: `node scripts/test-forecast.mjs`.
+Node tests: `node scripts/test-forecast.mjs`. The undo history and memory
+budgets: `node scripts/test-studio.mjs`.

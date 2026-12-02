@@ -1,0 +1,151 @@
+// Tests for Studio modules that don't need a browser: the incremental undo
+// history and saved-project state (undoHistory.js) and the memory budgets
+// (budget.js). Run: node scripts/test-studio.mjs
+import assert from 'node:assert/strict';
+import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
+import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
+import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
+
+let passed = 0;
+const failures = [];
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+  }
+}
+
+const ring = (cx, cy, n = 200) => {
+  const r = [];
+  for (let j = 0; j < n; j++) r.push([+(cx + Math.cos((j / n) * 2 * Math.PI) * 0.5).toFixed(6), +(cy + Math.sin((j / n) * 2 * Math.PI) * 0.4).toFixed(6)]);
+  r.push(r[0].slice());
+  return r;
+};
+const forecast = (n) => {
+  const d = newForecast('fSnow');
+  d.features = Array.from({ length: n }, (_, i) => newFeature('zone', { type: 'Polygon', coordinates: [ring(-110 + i * 0.3, 35)] }, { category: d.categories[i % d.categories.length].id }));
+  return d;
+};
+const snapOf = (fc, extra = {}) => ({
+  v: 2,
+  template: 'fSnow',
+  thumbMode: false,
+  data: { hazard: 'tornado', radarSrc: 'past', radarDate: '2024-05-06' },
+  words: { hook: '', callouts: { base: 'x', list: [{ text: 'Label', at: [-97, 35], box: { x: 1, y: 2 } }] } },
+  media: null,
+  view: null,
+  layers: [{ id: 'L1', type: 'text', text: 'Hi', x: 0.1, y: 0.2 }],
+  forecast: fc,
+  design: { format: '9x16', gFormat: '4x5' },
+  ...extra,
+});
+
+// ---------- undo history
+test('encode then decode gives back exactly the same snapshot, key order included', () => {
+  const s = snapOf(forecast(30));
+  assert.equal(JSON.stringify(decodeSnapshot(encodeSnapshot(s))), JSON.stringify(s));
+});
+test('a snapshot without a forecast, and with no layers, round-trips', () => {
+  const s = snapOf(null, { layers: [] });
+  assert.equal(JSON.stringify(decodeSnapshot(encodeSnapshot(s))), JSON.stringify(s));
+});
+test('decode makes a fresh copy (editing it never changes the history)', () => {
+  const s = snapOf(forecast(3));
+  const e = encodeSnapshot(s);
+  const a = decodeSnapshot(e);
+  a.forecast.features[0].properties.category = 'changed';
+  a.layers[0].text = 'changed';
+  const b = decodeSnapshot(e);
+  assert.notEqual(b.forecast.features[0].properties.category, 'changed');
+  assert.equal(b.layers[0].text, 'Hi');
+});
+test('the same content is the same snapshot; any change is a change', () => {
+  const fc = forecast(10);
+  const a = encodeSnapshot(snapOf(fc));
+  assert.ok(sameSnapshot(a, encodeSnapshot(snapOf(fc))));
+  assert.ok(sameSnapshot(a, encodeSnapshot(JSON.parse(JSON.stringify(snapOf(fc)))))); // equal content in new objects
+  const moved = { ...fc, features: fc.features.map((f, i) => (i === 4 ? { ...f, geometry: { ...f.geometry, coordinates: [ring(-90, 30)] } } : f)) };
+  assert.ok(!sameSnapshot(a, encodeSnapshot(snapOf(moved))));
+  assert.ok(!sameSnapshot(a, encodeSnapshot(snapOf(fc, { words: { hook: 'new' } }))));
+  assert.ok(!sameSnapshot(a, encodeSnapshot(snapOf({ ...fc, features: fc.features.slice(1) }))));
+  assert.ok(!sameSnapshot(a, encodeSnapshot(snapOf(fc, { layers: [] }))));
+  assert.ok(!sameSnapshot(a, null));
+});
+test('steps share unchanged shapes: 40 edits of one shape each cost about one shape', () => {
+  let fc = forecast(300);
+  const steps = [encodeSnapshot(snapOf(fc))];
+  const one = JSON.stringify(fc.features[0]).length;
+  for (let i = 0; i < 40; i++) {
+    fc = { ...fc, features: fc.features.map((f, k) => (k === i ? { ...f, geometry: { ...f.geometry, coordinates: [ring(-120 + i, 40)] } } : f)) };
+    steps.push(encodeSnapshot(snapOf(fc)));
+  }
+  const total = historyBytes(steps);
+  const full = historyBytes([steps[0]]);
+  assert.ok(total - full < 41 * (one + 2000), `${total - full} bytes for 40 steps (one shape is ${one})`);
+  assert.ok(total < full * 1.5, `${total} vs one full snapshot ${full}`);
+});
+test('a shape restored by undo keeps sharing (no second copy made)', () => {
+  const e = encodeSnapshot(snapOf(forecast(5)));
+  const back = decodeSnapshot(e);
+  const again = encodeSnapshot(back);
+  e.f.forEach((s, i) => assert.equal(again.f[i], s));
+  // ...also through migrateForecast, which Studio runs on every restored forecast.
+  const m = migrateForecast(back.forecast);
+  const viaMigrate = encodeSnapshot({ ...back, forecast: m });
+  assert.ok(sameSnapshot(viaMigrate, e));
+  assert.equal(m.features[0], back.forecast.features[0]);
+});
+test('migrateForecast still gives shapes without an id a new one', () => {
+  const d = forecast(2);
+  delete d.features[0].id;
+  const m = migrateForecast(d);
+  assert.ok(m.features[0].id && typeof m.features[0].id === 'string');
+  assert.equal(m.features[1], d.features[1]);
+});
+test('history trimming: at most 100 steps', () => {
+  const h = { past: [], future: [], last: encodeSnapshot(snapOf(null)) };
+  for (let i = 0; i < 130; i++) h.past.push(encodeSnapshot(snapOf(null, { words: { hook: `h${i}` } })));
+  trimHistory(h);
+  assert.equal(h.past.length, 100);
+  assert.ok(sameSnapshot(h.past[99], encodeSnapshot(snapOf(null, { words: { hook: 'h129' } })))); // the newest kept
+});
+test('history trimming: oldest let go over the memory limit, newest 5 always kept', () => {
+  const h = { past: [], future: [], last: null };
+  for (let i = 0; i < 20; i++) h.past.push(encodeSnapshot(snapOf(forecast(20 + i))));
+  h.last = h.past[19];
+  const each = historyBytes([h.past[0]]);
+  trimHistory(h, { maxBytes: each * 3 });
+  assert.equal(h.past.length, 5);
+  assert.ok(sameSnapshot(h.past[4], h.last));
+  const h2 = { past: h.past.slice(), future: [], last: h.last };
+  trimHistory(h2, { maxBytes: 1e12 });
+  assert.equal(h2.past.length, 5);
+});
+
+// ---------- budgets
+test('overBudget keeps what is in use and drops the least recently used first', () => {
+  const entries = [
+    ['a', 40],
+    ['b', 40],
+    ['c', 40],
+    ['d', 40],
+  ];
+  assert.deepEqual(overBudget(entries, { keep: new Set(['a']), budget: 100, sizeOf: (v) => v }), ['b', 'c']);
+  assert.deepEqual(overBudget(entries, { budget: 1000, sizeOf: (v) => v }), []);
+  assert.deepEqual(overBudget(entries, { keep: new Set(['a', 'b', 'c', 'd']), budget: 10, sizeOf: (v) => v }), []); // in use: never dropped
+});
+test('sizes: decoded audio, pictures and reference layers', () => {
+  assert.equal(audioBytes({ length: 44100 * 60, numberOfChannels: 2 }), 44100 * 60 * 2 * 4);
+  assert.equal(imageBytes({ naturalWidth: 100, naturalHeight: 50 }), 20000);
+  assert.equal(audioBytes(null), 0);
+  const radar = referenceBytes({ radar: { details: { canvas: { width: 1024, height: 1024 }, radial: { data: new Uint8Array(500000), starts: new Float32Array(720) } } } });
+  assert.ok(radar > 1024 * 1024 * 4 + 500000 && radar < 1024 * 1024 * 4 + 520000, String(radar));
+  const areas = referenceBytes({ items: [{ rings: [new Array(100).fill([0, 0])] }] });
+  assert.ok(areas > 1600 && areas < 4000, String(areas));
+});
+
+console.log(`${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log(`FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);

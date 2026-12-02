@@ -7,6 +7,24 @@ import { newForecast, migrateForecast, isForecastTemplate, forecastTemplate, new
 import { publishProblems } from '../../../studio/forecast/integrity.js';
 import { loadReference, radarSiteFor } from '../../../studio/forecast/references.js';
 import { remembered, remember } from '../../../studio/remember';
+import { overBudget, referenceBytes, REFERENCE_BUDGET } from '../../../studio/budget';
+
+// A reference layer that hasn't loaded in this long is given up on (and can be tried again).
+const REF_TIMEOUT_MS = 45000;
+const withTimeout = (p, ms) =>
+  new Promise((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error("It didn't load in time. Try Refresh.")), ms);
+    p.then(
+      (v) => {
+        clearTimeout(id);
+        resolve(v);
+      },
+      (err) => {
+        clearTimeout(id);
+        reject(err);
+      }
+    );
+  });
 
 // The custom forecast workspace's state for Studio: the forecast document
 // (kept in Studio's snapshot, so undo, redo and saved projects include it),
@@ -163,36 +181,58 @@ export default function useForecast({ active, template, canvasRef, redraw, brand
     editor.setTool('select');
   };
 
-  // Official reference layers: loaded when turned on, kept for the session, never needed to draw a forecast.
-  const refCache = useRef(new Map()); // key -> data
+  // Official reference layers: loaded when turned on, never needed to draw a
+  // forecast. Kept for the session within a memory budget (each radar scan is
+  // several MB, one per radar the map has been near): the layers on now are
+  // always kept, others let go oldest first.
+  const refCache = useRef(new Map()); // key -> data (least recently used first)
+  const refGenNow = useRef(0); // Refresh: what was loading before it is set aside
   const [refTick, setRefTick] = useState(0);
   const [refStatus, setRefStatus] = useState({}); // id -> 'loading' | error text
   const [refGen, setRefGen] = useState(0); // Refresh
   const refKey = (r, d) => (r.id === 'radar' ? `radar|${radarSiteFor(d.view)?.id || ''}` : r.id);
+  const stillWanted = (r, key) => {
+    const d = docRef.current;
+    return !!d && d.refs.some((x) => x.id === r.id && x.on) && refKey(r, d) === key;
+  };
   const wantKey = active && doc ? doc.refs.filter((r) => r.on).map((r) => refKey(r, doc)).join(',') : '';
   useEffect(() => {
     if (!wantKey) return;
     const d = docRef.current;
+    const gen = refGenNow.current;
+    const cache = refCache.current;
+    const want = new Set(wantKey.split(','));
     for (const r of d.refs.filter((x) => x.on)) {
       const key = refKey(r, d);
-      if (refCache.current.has(key)) continue;
-      refCache.current.set(key, null); // asked
+      if (cache.has(key)) {
+        const v = cache.get(key);
+        cache.delete(key); // most recently used: to the end
+        cache.set(key, v);
+        if (v) setRefStatus((st) => (st[r.id] ? { ...st, [r.id]: null } : st)); // (the radar back to one already loaded)
+        continue;
+      }
+      cache.set(key, null); // asked
       setRefStatus((st) => ({ ...st, [r.id]: 'loading' }));
-      loadReference(r.id, { view: d.view })
+      withTimeout(loadReference(r.id, { view: d.view }), REF_TIMEOUT_MS)
         .then((data) => {
-          refCache.current.set(key, data);
-          setRefStatus((st) => ({ ...st, [r.id]: null }));
+          if (gen !== refGenNow.current) return; // refreshed meanwhile: the newer load counts
+          cache.set(key, data);
+          for (const k of overBudget([...cache].filter(([, v]) => v), { keep: want, budget: REFERENCE_BUDGET, sizeOf: referenceBytes })) cache.delete(k);
+          if (stillWanted(r, key)) setRefStatus((st) => ({ ...st, [r.id]: null }));
           setRefTick((n) => n + 1);
         })
         .catch((err) => {
-          refCache.current.delete(key);
-          setRefStatus((st) => ({ ...st, [r.id]: err.message || "It couldn't be loaded." }));
+          if (gen !== refGenNow.current) return;
+          cache.delete(key);
+          // (Not for a radar the map has moved away from: its own status is the one shown.)
+          if (stillWanted(r, key)) setRefStatus((st) => ({ ...st, [r.id]: err.message || "It couldn't be loaded." }));
         });
     }
   }, [wantKey, refGen]); // eslint-disable-line react-hooks/exhaustive-deps
   const refData = useMemo(() => (wantKey ? wantKey.split(',').map((k) => refCache.current.get(k)).filter(Boolean) : []), [wantKey, refTick]);
   // Newer versions of the layers that are on (live products change through the day).
   const refreshRefs = () => {
+    refGenNow.current += 1;
     refCache.current.clear();
     setRefStatus({});
     setRefTick((n) => n + 1);

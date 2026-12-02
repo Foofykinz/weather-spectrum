@@ -1,0 +1,92 @@
+// Studio's undo history and saved-project state, kept incrementally.
+//
+// The editor snapshot (Studio.jsx) used to be turned into one JSON string on
+// every update, and every undo step kept a whole copy. With a big custom
+// forecast (thousands of points) that cost milliseconds per update and
+// megabytes per step. Now the snapshot is an "entry": the small parts as one
+// string (the skeleton), and the big lists (forecast shapes, your layers) one
+// string per item. An item's string is made once per item object and shared
+// by every step that still has that item, so a step holds only what changed.
+//
+// This relies on Studio's rule that shapes and layers are never changed in
+// place (an edit makes a new object), the same rule the map renderer's caches
+// rely on (forecast/render.js).
+//
+// entry: { skel, f: string[] | null (forecast shapes), l: string[] (layers) }.
+
+const itemJson = new WeakMap(); // shape or layer object -> its JSON
+
+function jsonOf(o) {
+  if (!o || typeof o !== 'object') return JSON.stringify(o ?? null);
+  let s = itemJson.get(o);
+  if (s === undefined) {
+    s = JSON.stringify(o);
+    itemJson.set(o, s);
+  }
+  return s;
+}
+
+// The lists are left in the skeleton as their length, so they come back in
+// the same place (key order is part of what a saved project restores).
+export function encodeSnapshot(snap) {
+  const fc = snap.forecast;
+  const feats = fc && Array.isArray(fc.features) ? fc.features : null;
+  const layers = Array.isArray(snap.layers) ? snap.layers : [];
+  const skel = JSON.stringify({ ...snap, forecast: feats ? { ...fc, features: feats.length } : fc, layers: layers.length });
+  return { skel, f: feats ? feats.map(jsonOf) : null, l: layers.map(jsonOf) };
+}
+
+// A fresh copy of the snapshot (nothing shared with the editor's own objects).
+// The new shapes and layers are remembered with their strings, so the first
+// update after an undo doesn't have to make them again.
+export function decodeSnapshot(e) {
+  const s = JSON.parse(e.skel);
+  const parse = (str) => {
+    const o = JSON.parse(str);
+    if (o && typeof o === 'object') itemJson.set(o, str);
+    return o;
+  };
+  if (s.forecast && e.f) s.forecast.features = e.f.map(parse);
+  s.layers = e.l.map(parse);
+  return s;
+}
+
+const sameList = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; // the same string object is the quick case
+  return true;
+};
+export const sameSnapshot = (a, b) => !!a && !!b && a.skel === b.skel && sameList(a.f, b.f) && sameList(a.l, b.l);
+
+// Bytes held by these entries together (each shared string counted once).
+export function historyBytes(entries) {
+  const seen = new Set();
+  let n = 0;
+  for (const e of entries) {
+    if (!e) continue;
+    for (const s of [e.skel, ...(e.f || []), ...e.l])
+      if (!seen.has(s)) {
+        seen.add(s);
+        n += s.length;
+      }
+  }
+  return n;
+}
+
+// Undo keeps up to MAX_STEPS steps, and lets the oldest go while the history
+// holds more than MAX_BYTES (but always keeps MIN_STEPS).
+export const MAX_STEPS = 100;
+export const MAX_BYTES = 48 * 1024 * 1024;
+export const MIN_STEPS = 5;
+
+// h: { past, future, last } (Studio's history). Drops the oldest steps over the limits.
+export function trimHistory(h, { maxSteps = MAX_STEPS, maxBytes = MAX_BYTES, minSteps = MIN_STEPS } = {}) {
+  while (h.past.length > maxSteps) h.past.shift();
+  if (h.past.length <= minSteps) return;
+  let bytes = historyBytes([...h.past, ...h.future, h.last]);
+  while (bytes > maxBytes && h.past.length > minSteps) {
+    h.past.shift();
+    bytes = historyBytes([...h.past, ...h.future, h.last]);
+  }
+}

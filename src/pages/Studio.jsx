@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
@@ -30,9 +30,10 @@ import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
 import SUMMARY from '../seo/climatology-summary.json';
-import { recordAnimation, renderMp4 } from '../studio/record';
+// Loaded when first needed: the video encoder (with mp4-muxer) when a video is saved, the brand kit editor when it opens.
+const loadRecorder = () => import('../studio/record');
+const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
-import BrandKitEditor from '../components/studio/BrandKitEditor';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
 import { saveFile, savedMessage, isPhone, saveAll } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
@@ -41,12 +42,15 @@ import Section from '../components/studio/Section';
 import Timeline from '../components/studio/Timeline';
 import ProjectsPanel from '../components/studio/ProjectsPanel';
 import { putProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
+import { encodeSnapshot, decodeSnapshot, sameSnapshot, trimHistory } from '../studio/undoHistory';
+import { overBudget, audioBytes, imageBytes, AUDIO_BUDGET, IMAGE_BUDGET } from '../studio/budget';
 import useForecast from '../components/studio/forecast/useForecast';
 import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
 import { buildForecastGraphic } from '../studio/forecast/render';
 import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
+import { referenceOf } from '../studio/forecast/references';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
 // voiceover script. Not linked anywhere and kept out of search engines
@@ -509,12 +513,26 @@ export default function Studio() {
     v.addEventListener('seeked', () => setClipTick((n) => n + 1));
     getMedia(id)
       .then((m) => {
-        if (m) v.src = URL.createObjectURL(m.blob);
+        if (m && clipEls.current.get(id) === v) v.src = URL.createObjectURL(m.blob); // (not if it was let go meanwhile)
       })
       .catch(() => {});
     return v;
   };
+  // A clip player lets go of its file (the file stays saved in this browser).
+  const releaseClip = (v) => {
+    v.pause();
+    if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src);
+    v.removeAttribute('src');
+    v.load();
+  };
   const clipSource = useMemo(() => ({ get: (id) => ensureClip(id) }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      for (const v of clipEls.current.values()) releaseClip(v);
+      clipEls.current.clear();
+    },
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   // Your own layers (layers.js) on top of the piece, and the one selected.
   const [userLayers, setUserLayers] = useState([]);
   const [selLayer, setSelLayer] = useState(null);
@@ -836,6 +854,13 @@ export default function Studio() {
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, userLayers, selLayer, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
   if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video }; // the end-to-end tests
+  // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
+  useEffect(() => {
+    if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
+    const p = (window.__studioPerf ||= { renders: [] });
+    p.renders.push(performance.now() - renderAt);
+    if (p.renders.length > 2000) p.renders.splice(0, 1000);
+  });
 
   const clipsAt = (t) => {
     const out = [];
@@ -964,8 +989,13 @@ export default function Studio() {
       .then((m) => {
         if (!m || !alive) return;
         const img = new Image();
-        img.onload = () => alive && setThumbPhoto(img);
-        img.src = URL.createObjectURL(m.blob);
+        const url = URL.createObjectURL(m.blob);
+        img.onload = () => {
+          URL.revokeObjectURL(url); // the picture stays decoded in img
+          if (alive) setThumbPhoto(img);
+        };
+        img.onerror = () => URL.revokeObjectURL(url);
+        img.src = url;
       })
       .catch(() => {});
     return () => {
@@ -1050,22 +1080,29 @@ export default function Studio() {
   };
   const makeImage = async () => {
     // An independent forecast is only saved finished: times, designation, honest wording.
+    let missing = [];
     if (video?.forecast) {
       const first = fx.problems.errors[0];
       if (first) throw new Error(first);
+      // Reference layers set to be in the image: never saved half-loaded.
+      const inImage = (fx.getDoc().refs || []).filter((r) => r.on && r.inExport !== false);
+      const loading = inImage.find((r) => fx.refStatus[r.id] === 'loading');
+      if (loading) throw new Error(`${referenceOf(loading.id)?.label || 'A reference layer'} is still loading. Wait for it, or turn off "In the saved image" for it.`);
+      missing = inImage.filter((r) => !fx.refData.some((x) => x.id === r.id)).map((r) => referenceOf(r.id)?.label || r.id);
     }
     drawAt(0, true);
     // Sharp map tiles and radar (a forecast's reference imagery can take longer).
     await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, video?.forecast ? 8000 : 2000))]);
     drawAt(0, true);
     const blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), 'image/png'));
-    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png` };
+    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}.png`, missing };
   };
   const saveImage = async () => {
     setMessage(null);
     try {
-      const { blob, name } = await makeImage();
+      const { blob, name, missing } = await makeImage();
       await deliver(blob, name, 'Image');
+      if (missing.length) setMessage((m) => `${m ? `${m} ` : ''}Not in the image: ${missing.join(', ')} (couldn't be loaded).`);
       if (isForecast) setFcSaved(true);
     } catch (err) {
       setMessage(err.message);
@@ -1099,6 +1136,7 @@ export default function Studio() {
       }
       const tr = mixTracks();
       const mix = tr.music || tr.voice || tr.clips.length ? await renderMix(tr, duration) : null;
+      const { renderMp4, recordAnimation } = await loadRecorder();
       const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix }));
       return { blob: made.blob, name: fileName(made.ext) };
     } finally {
@@ -1185,7 +1223,7 @@ export default function Studio() {
     v: SNAPSHOT_VERSION,
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -1201,13 +1239,19 @@ export default function Studio() {
     forecast: isForecast ? fx.doc : null,
     design: { style, backdrop, headerStyle: brief.headerStyle, captions, captionStyle: capStyle, kitId, format, gFormat, roads },
   };
-  const snapJson = JSON.stringify(snapshot);
+  // Kept incrementally (undoHistory.js): only what changed is made again, and
+  // undo steps share everything that didn't change. snapVer counts changes.
+  const snapEntry = encodeSnapshot(snapshot);
+  const snapRef = useRef({ entry: null, ver: 0 });
+  if (!sameSnapshot(snapEntry, snapRef.current.entry)) snapRef.current = { entry: snapEntry, ver: snapRef.current.ver + 1 };
+  const snapNow = snapRef.current.entry;
+  const snapVer = snapRef.current.ver;
   const applySnapshot = (st, notify = false) => {
     setTemplateState(st.template);
     remember('ws.studio.template', st.template);
     setThumbMode(!!st.thumbMode);
     const d = st.data || {};
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
     const w = st.words || {};
     setHook(w.hook || '');
@@ -1277,10 +1321,10 @@ export default function Studio() {
     const h = hist.current;
     clearTimeout(h.timer);
     h.timer = 0;
-    if (h.base != null && h.base !== h.last) {
+    if (h.base != null && !sameSnapshot(h.base, h.last)) {
       h.past.push(h.base);
-      if (h.past.length > 100) h.past.shift();
       h.future = [];
+      trimHistory(h); // at most 100 steps, and a memory limit
       setHistTick((n) => n + 1);
     }
     h.base = null;
@@ -1290,7 +1334,7 @@ export default function Studio() {
   const byUser = renderAt - hist.current.lastUserAt < 1500;
   useEffect(() => {
     const h = hist.current;
-    if (h.last !== null && snapJson !== h.last && byUser) {
+    if (h.last !== null && !sameSnapshot(snapNow, h.last) && byUser) {
       if (h.base != null && h.baseGesture !== h.gesture) commit(); // a new click: a new step
       if (h.base == null) {
         h.base = h.last;
@@ -1300,8 +1344,8 @@ export default function Studio() {
       h.timer = setTimeout(commit, 600);
       setHistTick((n) => n + 1);
     }
-    h.last = snapJson;
-  }, [snapJson]); // eslint-disable-line react-hooks/exhaustive-deps
+    h.last = snapNow;
+  }, [snapVer]); // eslint-disable-line react-hooks/exhaustive-deps
   const step = (from, to) => {
     commit();
     const h = hist.current;
@@ -1309,11 +1353,13 @@ export default function Studio() {
     const st = h[from].pop();
     h[to].push(h.last);
     h.last = st;
-    applySnapshot(JSON.parse(st));
+    applySnapshot(decodeSnapshot(st));
     setHistTick((n) => n + 1);
   };
   const undo = () => step('past', 'future');
   const redo = () => step('future', 'past');
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined')
+    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, bufs: () => bufs, clipEls: () => clipEls.current, layerImgs: () => layerImgs, setUserLayers, markUser };
   const canUndo = hist.current.past.length > 0 || hist.current.base != null;
   const canRedo = hist.current.future.length > 0;
   const keys = useRef(null);
@@ -1347,7 +1393,7 @@ export default function Studio() {
       updated: Date.now(),
       template,
       label: labelNow,
-      state: JSON.parse(snapJson),
+      state: decodeSnapshot(snapNow),
       preview: projectPreview(),
     });
   // The project's picture: the thumbnail, the graphic, or a video frame from
@@ -1386,7 +1432,7 @@ export default function Studio() {
       1200
     );
     return () => clearTimeout(id);
-  }, [snapJson, project, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [snapVer, project, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
   const resetHistory = () => {
     clearTimeout(hist.current.timer);
     hist.current = freshHistory();
@@ -1584,6 +1630,11 @@ export default function Studio() {
                 </option>
               ))}
             </select>
+          )}
+          {radarPick && radarKey && radarPick.warn.key !== radarKey && (
+            <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+              The warning picked before {radarSrc === 'live' ? 'is no longer in effect' : 'is not in the record for this date'}, so the first one in the list is shown instead.
+            </p>
           )}
           <div className="flex flex-wrap gap-1.5">
             {(template === 'radarLoop'
@@ -2829,12 +2880,46 @@ export default function Studio() {
           .then((m) => {
             if (!m) return;
             const img = new Image();
-            img.onload = () => setLayerImgs((all) => ({ ...all, [l.mediaId]: img }));
-            img.src = URL.createObjectURL(m.blob);
+            const url = URL.createObjectURL(m.blob);
+            img.onload = () => {
+              URL.revokeObjectURL(url); // the picture stays decoded in img
+              setLayerImgs((all) => ({ ...all, [l.mediaId]: img }));
+            };
+            img.onerror = () => URL.revokeObjectURL(url);
+            img.src = url;
           })
           .catch(() => {});
       });
   }, [userLayers]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What your media holds in memory, within budgets (budget.js): clip players
+  // whose clip is gone let go of their file, and decoded sound and pictures
+  // nothing uses now go once their budget is full (they load again from this
+  // browser's storage if an undo brings them back).
+  useEffect(() => {
+    const clipIds = new Set([...(sceneItems || []), ...userLayers].filter((x) => x.type === 'clip').map((x) => x.mediaId));
+    for (const [id, v] of clipEls.current)
+      if (!clipIds.has(id)) {
+        releaseClip(v);
+        clipEls.current.delete(id);
+      }
+    for (const id of clipIds) ensureClip(id); // ready before the preview reaches it (an undo can bring one back)
+    const soundIds = new Set([audio?.music?.mediaId, audio?.voice?.mediaId, ...(sceneItems || []).filter((it) => it.type === 'clip' && it.sound > 0).map((it) => it.mediaId)].filter(Boolean));
+    const dropSound = overBudget(Object.entries(bufs).filter(([, v]) => v?.buffer), { keep: soundIds, budget: AUDIO_BUDGET, sizeOf: (v) => audioBytes(v.buffer) });
+    if (dropSound.length)
+      setBufs((b) => {
+        const next = { ...b };
+        for (const id of dropSound) delete next[id];
+        return next;
+      });
+    const imageIds = new Set(userLayers.filter((l) => l.type === 'image').map((l) => l.mediaId));
+    const dropImages = overBudget(Object.entries(layerImgs).filter(([, img]) => img), { keep: imageIds, budget: IMAGE_BUDGET, sizeOf: imageBytes });
+    if (dropImages.length)
+      setLayerImgs((m) => {
+        const next = { ...m };
+        for (const id of dropImages) delete next[id];
+        return next;
+      });
+  }, [sceneItems, userLayers, audio, bufs, layerImgs]); // eslint-disable-line react-hooks/exhaustive-deps
   const addLayer = (type) => {
     const l0 = { ...newLayer(type, style.accent || T.accentSolid), anchor: 'frame' };
     // Square-ish shapes stay square in any frame.
@@ -2857,6 +2942,7 @@ export default function Studio() {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = async () => {
+      URL.revokeObjectURL(url); // the picture stays decoded in img
       try {
         const id = await putMedia(file, file.name);
         setLayerImgs((m) => ({ ...m, [id]: img }));
@@ -2874,7 +2960,10 @@ export default function Studio() {
         setMessage(err.message);
       }
     };
-    img.onerror = () => setMessage("That image couldn't be read.");
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setMessage("That image couldn't be read.");
+    };
     img.src = url;
   };
   const sel = userLayers.find((l) => l.id === selLayer) || null;
@@ -3681,14 +3770,16 @@ export default function Studio() {
         </aside>
       </div>
       {kitEditor && (
-        <BrandKitEditor
-          kit={kitEditor.kit}
-          isNew={kitEditor.isNew}
-          onSave={(k) => saveKit(k)}
-          onDelete={removeKit}
-          onDuplicate={(k) => saveKit({ ...k, id: newKit().id, created: Date.now(), kitName: `${k.kitName} (copy)` })}
-          onClose={() => setKitEditor(null)}
-        />
+        <Suspense fallback={null}>
+          <BrandKitEditor
+            kit={kitEditor.kit}
+            isNew={kitEditor.isNew}
+            onSave={(k) => saveKit(k)}
+            onDelete={removeKit}
+            onDuplicate={(k) => saveKit({ ...k, id: newKit().id, created: Date.now(), kitName: `${k.kitName} (copy)` })}
+            onClose={() => setKitEditor(null)}
+          />
+        </Suspense>
       )}
       {clipInput}
       {showProjects && <ProjectsPanel currentId={project?.id} onOpen={openProject} onDuplicate={duplicateProject} onNew={newProject} onClose={() => setShowProjects(false)} />}

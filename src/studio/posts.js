@@ -21,8 +21,12 @@ const MS = 'https://mapservices.weather.noaa.gov/vector/rest/services';
 const CT = 'America/Chicago';
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 
+// Coordinates come back to 5 decimal places (about 1 m), not the service's
+// default 15 or so: far finer than the forecast grids these areas are drawn
+// from (2.5 km and up), and less than half the download (WPC rainfall, days
+// 1-5: 8.1 MB down to 3.5 MB).
 async function queryLayer(service, id) {
-  const url = `${MS}/${service}/MapServer/${id}/query?where=1%3D1&outFields=*&outSR=4326&f=geojson`;
+  const url = `${MS}/${service}/MapServer/${id}/query?where=1%3D1&outFields=*&outSR=4326&geometryPrecision=5&f=geojson`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`NOAA map service returned ${res.status}`);
   const j = await res.json();

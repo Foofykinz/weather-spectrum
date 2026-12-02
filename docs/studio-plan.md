@@ -126,3 +126,4 @@ Each milestone is built, tested in headless Chrome against every template, previ
   - caption files.
 - Layout checks at desktop (1400 px) and phone (390 px) widths.
 - Each milestone gets a full build and a preview before it is pushed.
+- Technical audit (December 2026): memory, speed, cleanup, saved projects, reference layers and exports, with before-and-after numbers and the tests that guard them: docs/studio-audit.md.

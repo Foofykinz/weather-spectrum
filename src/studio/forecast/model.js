@@ -123,7 +123,8 @@ export function migrateForecast(doc) {
   d.schema = FORECAST_SCHEMA;
   if (!Array.isArray(d.categories)) d.categories = [];
   if (!Array.isArray(d.features)) d.features = [];
-  d.features = d.features.filter((f) => f && f.type === 'Feature' && f.geometry && f.properties?.role).map((f) => ({ ...f, id: f.id || newFeatureId() }));
+  // Shapes are never changed in place, so a shape that already has its id is kept as it is (Studio's undo shares it between steps).
+  d.features = d.features.filter((f) => f && f.type === 'Feature' && f.geometry && f.properties?.role).map((f) => (f.id ? f : { ...f, id: newFeatureId() }));
   d.legend = { ...DEFAULT_LEGEND, ...(d.legend || {}) };
   d.map = { ...DEFAULT_MAP, ...(d.map || {}) };
   d.times = { issued: '', validFrom: '', validTo: '', tz: localZone(), ...(d.times || {}) };
