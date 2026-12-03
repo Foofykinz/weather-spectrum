@@ -19,7 +19,7 @@ export default function OverlayPanel({ open, onClose, warnings, storms, lightnin
       on: mds,
       icon: MessageSquare,
       name: 'Mesoscale discussions',
-      desc: mds && mdError ? `Couldn't load them: ${mdError}` : `SPC's mesoscale discussions in effect (dashed blue): where storms are expected to organize or a watch may be coming. Tap an area for the summary.${mds ? ` In effect now: ${mdCount}.` : ''}`,
+      desc: mds && mdError ? `Couldn't load them: ${mdError}` : `SPC's mesoscale discussions in effect (dashed red): where storms are expected to organize or a watch may be coming. Tap an area for the summary.${mds ? ` In effect now: ${mdCount}.` : ''}`,
       set: (v) => ({ md: v ? '1' : null }),
       live: true,
     },

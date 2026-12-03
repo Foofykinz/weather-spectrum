@@ -21,7 +21,7 @@ import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
 } from '../studio/posts';
 import {
-  buildTracksBriefing, loadAlerts, alertShapes, buildAlertsBriefing, loadThreat, buildThreatBriefing, THREATS, threatDays, loadSatellite, buildSatelliteBriefing, SAT_REGIONS, hitCallout, lonLatAt,
+  buildTracksBriefing, loadAlerts, alertShapes, buildAlertsBriefing, defaultAlertColor, loadThreat, buildThreatBriefing, THREATS, threatDays, loadSatellite, buildSatelliteBriefing, SAT_REGIONS, hitCallout, lonLatAt,
 } from '../studio/briefing';
 import { buildTopThree } from '../studio/topThree';
 import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
@@ -69,7 +69,7 @@ import { postTextOf } from '../studio/postText';
 import { snapshotOf, putSnapshot, loadSnapshot, sweepSnapshots } from '../studio/snapshots';
 import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
-import { saveFile, savedMessage, isPhone, saveAll } from '../utils/saveFile';
+import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../utils/saveFile';
 import { TEMPLATES, THUMB_ITEM, CATEGORIES, POST_DAYS, SIZES } from '../studio/registry';
 import { remembered, remember } from '../studio/remember';
 import Section from '../components/studio/Section';
@@ -169,6 +169,37 @@ function PostText({ text, onCopied }) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+// Your color for one alert type (the NWS's until you pick one), with a way back to it.
+function AlertColorPick({ event, fallback, colors, onColors }) {
+  const own = colors[event];
+  return (
+    <div className="mt-1.5 flex items-center gap-2 text-xs">
+      <input
+        type="color"
+        value={(own || fallback || '#38bdf8').toLowerCase()}
+        onChange={(e) => onColors((c) => ({ ...c, [event]: e.target.value }))}
+        aria-label={`${event} color`}
+        className="h-7 w-9 shrink-0 cursor-pointer rounded border border-slate-700 bg-transparent p-0"
+      />
+      <span className="flex-1 text-slate-300">{own ? 'Your color' : 'Color (NWS)'}</span>
+      {own && (
+        <button
+          type="button"
+          className="text-sky-300 hover:text-sky-200"
+          onClick={() =>
+            onColors((c) => {
+              const { [event]: _, ...rest } = c;
+              return rest;
+            })
+          }
+        >
+          Use NWS color
+        </button>
+      )}
     </div>
   );
 }
@@ -323,6 +354,13 @@ export default function Studio() {
   // Briefing posts: which alert, threat and region; title and second line (this
   // post only, never saved); header style (a design setting, remembered).
   const [alertEvent, setAlertEvent] = useState(null);
+  // Your own color for each alert type ({ 'Tornado Watch': '#00ffff' }): the Warnings & advisories
+  // and Warning on radar posts. Remembered in this browser and kept with a project.
+  const [alertColors, setAlertColors] = useState(() => {
+    const v = remembered('ws.studio.alertColors', {});
+    return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, c]) => /^#[0-9a-f]{6}$/i.test(c))) : {};
+  });
+  useEffect(() => remember('ws.studio.alertColors', alertColors), [alertColors]);
   const [threatKind, setThreatKind] = useState('torn');
   const [threatDay, setThreatDay] = useState(1);
   const [satRegion, setSatRegion] = useState('us');
@@ -608,9 +646,10 @@ export default function Studio() {
         const po = { ...o, states: data.states, brief: () => typingBrief() }; // (read at each draw: typing over a title draws it blank)
         if (template === 'bRadar') {
           if (!data.post.warn) throw new Error(MISSING_WARNING);
-          return buildRadarWarning(data.post.warn, data.post.radar, po);
+          const own = alertColors[data.post.warn.title];
+          return buildRadarWarning(own ? { ...data.post.warn, color: own } : data.post.warn, data.post.radar, po);
         }
-        if (template === 'bAlerts') return buildAlertsBriefing(data.post, po, alertsWide);
+        if (template === 'bAlerts') return buildAlertsBriefing(data.post, { ...po, alertColor: alertColors[data.post.event] }, alertsWide);
         if (template === 'bThreat') return buildThreatBriefing(data.post, po);
         if (template === 'bSat') return buildSatelliteBriefing(data.post, po);
         if (template === 'bTracks') return buildTracksBriefing(data.post, po, tracksBusiest);
@@ -650,7 +689,7 @@ export default function Studio() {
       return { error: err.message };
     }
   };
-  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
+  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -2238,7 +2277,7 @@ export default function Studio() {
   // Everything else: a download.
   const deliver = async (blob, name, kind) => {
     const file = new File([blob], name, { type: blob.type });
-    if (isPhone() && navigator.canShare?.({ files: [file] })) {
+    if (shareToSave() && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file] });
         setReady(null);
@@ -2417,7 +2456,7 @@ export default function Studio() {
       const { blob, name } = await makeVideo();
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
-      if (isPhone()) {
+      if (shareToSave()) {
         setReady({ blob, name, kind: 'Video' });
         setMessage('Your video is ready. Tap "Save to phone".');
       } else {
@@ -2489,7 +2528,7 @@ export default function Studio() {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -2517,7 +2556,7 @@ export default function Studio() {
     remember('ws.studio.template', st.template);
     setThumbMode(!!st.thumbMode);
     const d = st.data || {};
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
     const w = st.words || {};
     setHook(w.hook || '');
@@ -3040,6 +3079,7 @@ export default function Studio() {
               : `The radar nearest the warning, its newest scan ${radarSrc === 'live' ? 'now' : 'at the moment the warning was issued'} (NOAA Level III files, from April 2020 on), drawn bin by bin in the official colors.`}{' '}
             Past warnings: tornado warnings by day in Central time.
           </p>
+          {data.post?.warn && <AlertColorPick event={data.post.warn.title} fallback={data.post.warn.color} colors={alertColors} onColors={setAlertColors} />}
         </div>
       )}
       {template === 'bAlerts' && data.post?.events && (
@@ -3052,6 +3092,7 @@ export default function Studio() {
               </option>
             ))}
           </select>
+          {data.post.event && <AlertColorPick event={data.post.event} fallback={defaultAlertColor(data.post.event)} colors={alertColors} onColors={setAlertColors} />}
           <div className="mt-1.5 flex gap-1.5">
             <button type="button" className={chip(!alertsWide)} onClick={() => setAlertsWide(false)}>
               Busiest area
@@ -4999,13 +5040,13 @@ export default function Studio() {
   // -> what to tell you.
   const handOver = async (files, zipName, kind) => {
     if (!files.length) return `No ${kind.toLowerCase()} could be made.`;
-    if (isPhone()) {
+    if (shareToSave()) {
       setReady({ files, zipName, kind });
       return `${files.length} ${kind.toLowerCase()} ready. Tap "Save to phone".`;
     }
-    if (zipName) return saveAll(files, zipName);
+    if (zipName && !isPhone()) return saveAll(files, zipName);
     files.forEach((f, i) => setTimeout(() => saveFile(f.blob, f.name), i * 600));
-    return `${files.length} ${kind.toLowerCase()} saved to your downloads folder.`;
+    return isPhone() ? savedMessage(`${files.length} ${kind.toLowerCase()}`) : `${files.length} ${kind.toLowerCase()} saved to your downloads folder.`;
   };
   // Several files in turn. The editor is locked while they're made (nothing can
   // change between them) and the batch can be cancelled; at the end, what was

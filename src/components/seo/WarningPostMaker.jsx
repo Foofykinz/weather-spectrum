@@ -7,7 +7,7 @@ import { boundsFor, periodToParams } from '../../warnings/history';
 import TornadoWarningMap from './TornadoWarningMap';
 import BrandPanel from '../BrandPanel';
 import { useBrand } from '../../brand/brand';
-import { saveFile, savedMessage, isPhone, saveAll } from '../../utils/saveFile';
+import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../utils/saveFile';
 import SaveImageSheet from '../SaveImageSheet';
 import { makeView, drawMarks, loadLabelFont } from '../../posts/marks';
 import HeaderEditor from '../radar/HeaderEditor';
@@ -263,7 +263,7 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
   const download = async () => {
     try {
       const blob = await toBlob();
-      if (isPhone()) {
+      if (shareToSave()) {
         setSaveSheet({ blob, name: fileName() });
         return;
       }

@@ -427,10 +427,13 @@ export async function alertShapes(alerts, event) {
   return out;
 }
 
+export const defaultAlertColor = alertColor;
+
 // wide: the whole lower 48; otherwise the busiest area (the zone with the most others near it).
+// opts.alertColor: your own color for the alert (areas, header, callout, key); NWS's otherwise.
 export function buildAlertsBriefing({ shapes: all, event, asOf }, opts, wide = false) {
   if (!all.length) throw new Error(`No ${event} areas could be drawn.`);
-  const color = alertColor(event);
+  const color = opts.alertColor || alertColor(event);
   const mid = (s) => {
     const b = boxOf(ringsOf(s.geometry), 0, 0, [0, 0]);
     return [(b.w + b.e) / 2, (b.s + b.n) / 2];

@@ -34,7 +34,8 @@ export const WATCH_TYPES = [
   { event: 'Tornado Watch', phen: 'TO', short: 'Tornado watch', color: '#FFFF00' },
   { event: 'Severe Thunderstorm Watch', phen: 'SV', short: 'Severe t-storm watch', color: '#DB7093' },
 ];
-const rankOf = (list) => new Map(list.map((t, i) => [t.event, { ...t, rank: i }]));
+// The type objects themselves (not copies): the viewer's alert colors (radar/alertStyle) are set on them.
+const rankOf = (list) => new Map(list.map((t, i) => [t.event, Object.assign(t, { rank: i })]));
 const WARN_BY_EVENT = rankOf(WARNING_TYPES);
 const WATCH_BY_EVENT = rankOf(WATCH_TYPES);
 const WARN_BY_PHEN = new Map([...WARN_BY_EVENT.values()].map((t) => [t.phen, t]));

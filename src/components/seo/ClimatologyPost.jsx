@@ -4,7 +4,7 @@ import { SIZES, VERTICAL, FONTS, loadFont } from '../../radar/post';
 import { STYLES, mapArea, framePadding, renderClimMap, drawPost, buildCaptions, defaultHeadline, defaultSubline } from '../../climatology/post';
 import BrandPanel from '../BrandPanel';
 import { useBrand } from '../../brand/brand';
-import { saveFile, savedMessage, isPhone, saveAll } from '../../utils/saveFile';
+import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../utils/saveFile';
 import SaveImageSheet from '../SaveImageSheet';
 import { makeView, drawMarks, loadLabelFont } from '../../posts/marks';
 import HeaderEditor from '../radar/HeaderEditor';
@@ -228,7 +228,7 @@ export default function ClimatologyPost({ info, onClose }) {
   const download = async () => {
     try {
       const blob = await toBlob();
-      if (isPhone()) return setSaveSheet({ blob, name: fileName() });
+      if (shareToSave()) return setSaveSheet({ blob, name: fileName() });
       saveFile(blob, fileName());
       setMessage(savedMessage('Image'));
     } catch {

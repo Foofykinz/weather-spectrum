@@ -30,7 +30,7 @@ import { useMarkEditor } from '../MarkEditor';
 import { videoType, recordVideo } from '../../radar/video';
 import BrandPanel from '../BrandPanel';
 import { useBrand } from '../../brand/brand';
-import { saveFile, savedMessage, isPhone, saveAll } from '../../utils/saveFile';
+import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../utils/saveFile';
 import SaveImageSheet from '../SaveImageSheet';
 
 // Make a Facebook-ready radar image of the current map view, with caption
@@ -232,7 +232,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const saveVideo = async () => {
     setMessage(null);
     const file = videoFile();
-    if (isPhone() && navigator.canShare?.({ files: [file] })) {
+    if (shareToSave() && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file] });
         return;
@@ -287,7 +287,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const download = async () => {
     try {
       const blob = await toBlob();
-      if (isPhone()) {
+      if (shareToSave()) {
         setSaveSheet({ blob, name: fileName() });
         return;
       }

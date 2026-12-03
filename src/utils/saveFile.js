@@ -22,7 +22,7 @@ export function saveFile(blobOrUrl, name) {
 // files: [{ name, blob }]. Must be called from a tap/click. Returns a message.
 export async function saveAll(files, zipName) {
   const list = files.map((f) => new File([f.blob], f.name, { type: f.blob.type }));
-  if (isPhone() && navigator.canShare?.({ files: list })) {
+  if (shareToSave() && navigator.canShare?.({ files: list })) {
     try {
       await navigator.share({ files: list });
       return null;
@@ -47,5 +47,10 @@ export const savedMessage = (kind = 'Image') => {
 export const isApple = () =>
   typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
-// Phones and tablets: save through SaveImageSheet (press and hold) instead of a download.
+// Phones and tablets (labels say "Save to phone").
 export const isPhone = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || isApple());
+
+// Where saving goes through the share sheet (or SaveImageSheet): iPhone / iPad,
+// whose share sheet has Save Image / Save Video (to Photos). Android's share
+// sheet has no save option, so there (and on computers) saving is a plain download.
+export const shareToSave = () => isApple();
