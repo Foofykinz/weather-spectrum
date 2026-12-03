@@ -5,7 +5,7 @@ import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, 
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
-import { fetchOutlook, outlookUnreachable } from '../broadcast/spc';
+import { fetchOutlook, outlookUnreachable, DEFAULT_FILL as SPC_FILL } from '../broadcast/spc';
 import { buildOutlook } from '../studio/outlook';
 import { buildReports, loadStormReports, stormDay } from '../studio/reports';
 import { buildOnThisDay } from '../studio/history';
@@ -1810,7 +1810,10 @@ export default function Studio() {
               drawBriefingFacts(c, tp.legend, tp.factLines, b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
               return true;
             }
-            const items = tp?.legendItems;
+            let items = tp?.legendItems;
+            // An official SPC outlook added on a map shows general thunderstorms the template's legend leaves out: name it.
+            const tstm = compRef.current.elements.some((m) => m.type === 'map' && panelProducts(m).some((p) => p.status === 'ready' && /^spc-cat-/.test(p.refId) && p.data?.categories?.includes('TSTM')));
+            if (tstm && items && !items.some((i) => i.tstm)) items = [{ color: SPC_FILL.TSTM, label: 'General thunderstorms', tstm: true }, ...items];
             if (!items?.length) return true;
             drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
             return true;

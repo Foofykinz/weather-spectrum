@@ -69,6 +69,7 @@ export async function loadReference(id, { view } = {}) {
       id,
       label: ref.label,
       short: `SPC day ${day} outlook`,
+      categories: [...new Set(feats.map((f) => f.properties.LABEL).filter(Boolean))], // which risk levels are drawn (for legends)
       items: items(feats, (f) => f.properties.fill || DEFAULT_FILL[f.properties.LABEL] || '#888888', (f) => f.properties.stroke || '#000000'),
       credit: official(`NOAA/NWS Storm Prediction Center day ${day} convective outlook, issued ${at(o.issued)}`),
       cite: `NWS Storm Prediction Center day ${day} convective outlook issued ${at(o.issued)}`,
