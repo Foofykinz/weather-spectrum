@@ -376,7 +376,8 @@ console.log(results.join('\n'));
     await g.sleep(600);
     const id = await g.eval(`(async () => { const { putMedia } = await import('/src/studio/audio.js'); const c = document.createElement('canvas'); c.width = 400; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#f97316'; x.fillRect(0, 0, 400, 200); const blob = await new Promise(r => c.toBlob(r, 'image/png')); return putMedia(blob, 'storm-photo.png'); })()`);
     await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Media').click()`);
-    await g.waitFor(`!!document.querySelector('[aria-label="Your files"] li')`, 5000).catch(() => {});
+    // The preview picture loads after the list item: wait for it, not just the item.
+    await g.waitFor(`[...document.querySelectorAll('[aria-label="Your files"] li')].some(l => l.querySelector('input')?.value === 'storm-photo.png' && l.querySelector('img'))`, 15000).catch(() => {});
     ok2('the Media tab lists your files with a preview', await g.eval(`!![...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'storm-photo.png' && l.querySelector('img'))`));
     await g.eval(`(() => { const i = [...document.querySelectorAll('[aria-label="Your files"] input')].find(x => x.value === 'storm-photo.png'); i.focus(); i.select(); })()`);
     await g.send('Input.insertText', { text: 'Moore storm' });
@@ -394,6 +395,18 @@ console.log(results.join('\n'));
     await g.eval(`[...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === 'Moore storm').querySelector('[aria-label^="Delete "]').click()`);
     await g.sleep(800);
     ok2('once nothing uses it, it can be deleted', !(await g.eval(`import('/src/studio/audio.js').then(m => m.getMedia('${id}'))`)));
+    // A file only this piece's thumbnail uses (unsaved): also "this piece" (Delete used to miss thumbnails and clip scenes).
+    const tname = `thumb-${Date.now()}.png`;
+    const tid = await g.eval(`(async () => { const { putMedia } = await import('/src/studio/audio.js'); const c = document.createElement('canvas'); c.width = 8; c.height = 8; const blob = await new Promise(r => c.toBlob(r, 'image/png')); return putMedia(blob, '${tname}'); })()`);
+    await g.eval(`__studio.setThumb((t) => ({ ...(t || {}), photoId: '${tid}' }))`);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`); // the list reloads when Media opens
+    await g.sleep(300);
+    await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Media').click()`);
+    await g.waitFor(`[...document.querySelectorAll('[aria-label="Your files"] input')].some(i => i.value === '${tname}')`, 5000).catch(() => {});
+    await g.eval(`[...document.querySelectorAll('[aria-label="Your files"] li')].find(l => l.querySelector('input').value === '${tname}').querySelector('[aria-label^="Delete "]').click()`);
+    await g.sleep(800);
+    ok2("a file only this piece's thumbnail uses can't be deleted", !!(await g.eval(`import('/src/studio/audio.js').then(m => m.getMedia('${tid}'))`)) && (await g.eval(`/used by this piece/.test(document.body.innerText)`)), tname);
+    await g.eval(`__studio.setThumb((t) => ({ ...(t || {}), photoId: null }))`);
     // Brand: a kit's colors as swatches, and "Apply my brand".
     await g.eval(`import('/src/studio/brandKits.js').then(m => m.putKit({ ...m.newKit({ kitName: 'Plains', brandName: 'Plains Wx' }), colors: { primary: '#123456', accent: '#ff6600' }, style: { title: '#fde047', text: '#ffffff', accent: '#ff6600', bg: '#0b1220' } }))`);
     await g.goto(`${BASE}/studio`);

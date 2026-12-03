@@ -115,6 +115,16 @@ try {
   ok('backups are saved in format 2 (binary)', r1b.head === 'WS-STUDIO-BACKUP', r1b.head);
   ok('a format 1 backup made before still restores, files included', r1b.v1.projects === 1 && r1b.v1.media === 1 && r1b.v1media === 3, JSON.stringify(r1b));
   ok('a restore that fails half way adds nothing', !!r1b.err && r1b.before === r1b.after, JSON.stringify(r1b));
+  const revs = await b.eval(`(async () => {
+    const P = await import('/src/studio/projects.js');
+    const p = await P.getProject('old-b');
+    const a = await P.putProject({ ...p, name: 'Rev test' });
+    const c = await P.putProject({ ...p, name: 'Rev test 2' }); // a caller that never saw a's rev (as the autosave)
+    const stored = await P.getProject('old-b');
+    const listed = (await P.listProjects()).find((x) => x.id === 'old-b');
+    return { a: [a.rev, a.baseRev], c: [c.rev, c.baseRev], stored: stored.rev, listed: listed.rev };
+  })()`);
+  ok('every save records a new revision and the one it replaced (read from storage, not from the caller)', !!revs.a[0] && revs.c[1] === revs.a[0] && revs.c[0] !== revs.a[0] && revs.stored === revs.c[0] && revs.listed === revs.c[0], JSON.stringify(revs));
 
   // ---------- Files open in another tab.
   const r2 = await b.eval(`(async () => {

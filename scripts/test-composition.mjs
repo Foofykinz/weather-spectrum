@@ -17,6 +17,7 @@ import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
 import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
+import { revise } from '../src/studio/projects.js';
 import { checkBackup, packBackup, readBackup, crc32, BACKUP_FORMAT, BACKUP_VERSION } from '../src/studio/backup.js';
 import { projectIndexOf } from '../src/studio/db.js';
 import { windowAt, poseAt, posedBox, poseFor, keyed, mixView, withKey } from '../src/studio/composition/animate.js';
@@ -936,7 +937,7 @@ test('motion: the editor shows elements where they are now and records a key whe
 // ---------- Storage (Milestone F): the project index, backups checked before anything is restored.
 test('storage: the project list entry holds no body', () => {
   const e = projectIndexOf({ id: 'p', name: 'N', label: 'L', template: 't', created: 1, updated: 2, preview: 'data:', state: { forecast: { x: 1 }, big: 'x'.repeat(1000) } });
-  assert.deepEqual(e, { id: 'p', name: 'N', label: 'L', template: 't', created: 1, updated: 2, preview: 'data:', forecast: true });
+  assert.deepEqual(e, { id: 'p', name: 'N', label: 'L', template: 't', created: 1, updated: 2, preview: 'data:', forecast: true, rev: null });
 });
 test('backups: only a Studio backup of a known version is used; damaged parts are left out and named', () => {
   assert.match(checkBackup({ format: 'other' }).problems[0], /isn't a Weather Spectrum Studio backup/);
@@ -1022,6 +1023,15 @@ atest('backups v2: making one references the files instead of copying them into 
   const grew = process.memoryUsage().heapUsed - before;
   assert.ok(file.size < big.size + 2000, `${file.size} bytes: no base64 (would be ${Math.round(big.size * 1.34)})`);
   assert.ok(grew < 2_000_000, `heap grew ${grew} bytes`);
+});
+
+atest('projects: every save gets a new revision and records the one it replaced', async () => {
+  const first = revise(undefined, { id: 'p', name: 'A' }, 'r1');
+  assert.deepEqual([first.rev, first.baseRev], ['r1', null]);
+  const second = revise(first, { id: 'p', name: 'A2' }, 'r2');
+  assert.deepEqual([second.rev, second.baseRev, second.name], ['r2', 'r1', 'A2']);
+  assert.notEqual(revise(second, second).rev, 'r2', 'a new id by default');
+  assert.equal(projectIndexOf(second).rev, 'r2');
 });
 
 for (const [name, fn] of asyncTests) {

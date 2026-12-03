@@ -3,6 +3,7 @@
 // (budget.js). Run: node scripts/test-studio.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mediaRefsOf, designMediaRefs } from '../src/studio/mediaRefs.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
@@ -151,6 +152,22 @@ test("the site's headers let Studio record a voiceover (microphone for this site
   const pp = readFileSync('public/_headers', 'utf8').match(/Permissions-Policy:\s*(.+)/)[1];
   assert.match(pp, /microphone=\(self\)/, 'Studio records voiceovers (src/studio/audio.js startMic)');
   for (const off of ['camera=()', 'payment=()', 'usb=()']) assert.ok(pp.includes(off), off);
+});
+
+test('one list of the files a piece uses: every kind of reference, never a brand kit picture', () => {
+  const st = {
+    media: { music: { mediaId: 'song' }, voice: { mediaId: 'voice' } },
+    layers: [{ mediaId: 'old-layer' }, {}],
+    composition: { elements: [{ asset: 'pic' }, { asset: 'brand:logo' }, { asset: null }], assets: [{ id: 'listed' }] },
+    words: { thumb: { photoId: 'thumb' }, edits: { scenes: [{ type: 'clip', mediaId: 'clip' }, { type: 'map' }] } },
+  };
+  assert.deepEqual([...mediaRefsOf(st)].sort(), ['clip', 'listed', 'old-layer', 'pic', 'song', 'thumb', 'voice']);
+  assert.deepEqual([...mediaRefsOf(null)], []);
+  assert.deepEqual([...designMediaRefs({ assets: ['a', 3] })], ['a']);
+  // The three places that ask use it (before, each kept its own list; Delete missed clip scenes and thumbnails of the open piece).
+  const audio = readFileSync('src/studio/audio.js', 'utf8');
+  assert.ok(audio.includes('mediaRefsOf(st).has(id)') && audio.includes('mediaRefsOf(p.state)'));
+  assert.match(readFileSync('src/pages/Studio.jsx', 'utf8'), /deleteMediaSafely\(m\.id, openMedia\.has\(m\.id\)\)/);
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

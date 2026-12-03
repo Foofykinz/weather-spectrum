@@ -19,6 +19,7 @@ export const projectIndexOf = (p) => ({
   updated: p.updated || 0,
   preview: p.preview || null,
   forecast: !!p.state?.forecast,
+  rev: p.rev || null, // the saved revision (projects.js), for syncing without reading bodies
 });
 
 function open() {

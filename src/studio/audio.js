@@ -3,6 +3,7 @@
 // Your files stay in this browser (IndexedDB, see media below).
 import { run, newId } from './db';
 import { inUseElsewhere } from './inUse.js';
+import { mediaRefsOf, designMediaRefs } from './mediaRefs.js';
 
 // ---------- Media files (this browser only).
 export const MAX_AUDIO_BYTES = 60e6;
@@ -25,13 +26,8 @@ export async function renameMedia(id, name) {
 // Where a file is used: saved projects and designs by name (and "this piece" when given).
 export async function mediaUsers(id) {
   const [projects, designs] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('designs', 'readonly', (s) => s.getAll()).catch(() => [])]);
-  const uses = (st) =>
-    Object.values(st?.media || {}).some((t) => t?.mediaId === id) ||
-    (st?.layers || []).some((l) => l?.mediaId === id) ||
-    st?.words?.thumb?.photoId === id ||
-    (st?.words?.edits?.scenes || []).some((it) => it?.mediaId === id) ||
-    (st?.composition?.elements || []).some((e) => e?.asset === id);
-  return [...(projects || []).filter((p) => uses(p.state)).map((p) => `project "${p.name}"`), ...(designs || []).filter((d) => (d.assets || []).includes(id)).map((d) => `design "${d.name}"`)];
+  const uses = (st) => mediaRefsOf(st).has(id);
+  return [...(projects || []).filter((p) => uses(p.state)).map((p) => `project "${p.name}"`), ...(designs || []).filter((d) => designMediaRefs(d).has(id)).map((d) => `design "${d.name}"`)];
 }
 // Deletes a file only when nothing saved uses it. -> null, or why not.
 export async function deleteMediaSafely(id, inUseNow = false) {
@@ -48,13 +44,8 @@ export async function deleteMediaSafely(id, inUseNow = false) {
 export async function sweepMedia(keep = []) {
   const [projects, media, designs] = await Promise.all([run('projects', 'readonly', (s) => s.getAll()), run('media', 'readonly', (s) => s.getAll()), run('designs', 'readonly', (s) => s.getAll()).catch(() => [])]);
   const used = new Set([...keep.filter(Boolean), ...inUseElsewhere()]);
-  for (const p of projects || []) for (const t of Object.values(p.state?.media || {})) if (t?.mediaId) used.add(t.mediaId);
-  for (const p of projects || []) for (const l of p.state?.layers || []) if (l?.mediaId) used.add(l.mediaId); // layer images
-  for (const p of projects || []) for (const el of p.state?.composition?.elements || []) if (el?.asset) used.add(el.asset); // elements' pictures and clips
-  for (const p of projects || []) for (const a of p.state?.composition?.assets || []) if (a?.id) used.add(a.id); // the composition's asset list
-  for (const p of projects || []) if (p.state?.words?.thumb?.photoId) used.add(p.state.words.thumb.photoId); // thumbnail photos
-  for (const p of projects || []) for (const it of p.state?.words?.edits?.scenes || []) if (it?.mediaId) used.add(it.mediaId); // clip scenes
-  for (const d of designs || []) for (const a of d.assets || []) used.add(a); // your saved designs' pictures
+  for (const p of projects || []) for (const id of mediaRefsOf(p.state)) used.add(id);
+  for (const d of designs || []) for (const id of designMediaRefs(d)) used.add(id); // your saved designs' pictures
   const old = (media || []).filter((m) => !used.has(m.id) && Date.now() - m.created > 3600e3);
   for (const m of old) await run('media', 'readwrite', (s) => s.delete(m.id));
   return old.length;

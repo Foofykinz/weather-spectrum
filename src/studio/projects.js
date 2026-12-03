@@ -50,11 +50,20 @@ export async function listProjects() {
 }
 export const getProject = (id) => run('readonly', (s) => s.get(id));
 // The body and its index entry together (both or neither).
-export const putProject = (p) =>
-  runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
-    st.projects.put(p);
-    st.projectIndex.put(projectIndexOf(p));
-  }).then(() => p);
+// Revisions (for syncing later, docs/accounts-and-cloud.md): every save gets a new
+// opaque rev and records the rev it replaced (baseRev), read in the same
+// transaction, so a save can tell whether another tab or device saved in between.
+export const revise = (stored, next, rev = newId()) => ({ ...next, rev, baseRev: stored?.rev ?? null });
+export const putProject = (p) => {
+  let saved = p;
+  return runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
+    st.projects.get(p.id).onsuccess = (e) => {
+      saved = revise(e.target.result, p);
+      st.projects.put(saved);
+      st.projectIndex.put(projectIndexOf(saved));
+    };
+  }).then(() => saved);
+};
 export const deleteProject = (id) =>
   runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
     st.projects.delete(id);

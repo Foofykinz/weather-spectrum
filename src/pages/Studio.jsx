@@ -63,6 +63,7 @@ const TOUR_KEY = 'ws.studio.tour.v1'; // (StudioTour.jsx) seen: not shown again 
 import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
 import { publishInUse, startInUse } from '../studio/inUse';
+import { mediaRefsOf } from '../studio/mediaRefs';
 import { snapshotOf, putSnapshot, loadSnapshot, sweepSnapshots } from '../studio/snapshots';
 import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
@@ -2520,7 +2521,7 @@ export default function Studio() {
   const undo = () => step('past', 'future');
   const redo = () => step('future', 'past');
   if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined')
-    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, bufs: () => bufs, clipEls: () => clipEls.current, layerImgs: () => layerImgs, setUserLayers, markUser };
+    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, setThumb, bufs: () => bufs, clipEls: () => clipEls.current, layerImgs: () => layerImgs, setUserLayers, markUser };
   const canUndo = hist.current.past.length > 0 || hist.current.base != null;
   const canRedo = hist.current.future.length > 0;
   const keys = useRef(null);
@@ -4566,7 +4567,7 @@ export default function Studio() {
   };
   const renameFile = (m, name) => renameMedia(m.id, name).then(loadMedia).catch((err) => setMessage(err.message));
   const deleteFile = async (m) => {
-    const why = await deleteMediaSafely(m.id, userEls.some((e) => e.asset === m.id) || [audio?.music?.mediaId, audio?.voice?.mediaId].includes(m.id));
+    const why = await deleteMediaSafely(m.id, openMedia.has(m.id));
     await loadMedia();
     return why;
   };
@@ -4576,17 +4577,11 @@ export default function Studio() {
   useEffect(() => {
     sweepSnapshots(new Set(compRef.current.elements.flatMap((e) => (e.map?.layers || []).map((l) => l.pin)).filter(Boolean))).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The files the open piece uses (mediaRefs.js: the same list as a saved project's).
+  const openMedia = useMemo(() => mediaRefsOf({ composition: cdoc, media: audio, words: { thumb, edits: { scenes: sceneItems } } }), [cdoc, audio, sceneItems, thumb]);
   useEffect(() => {
-    publishInUse([
-      ...cdoc.elements.map((e) => e.asset).filter((a) => a && !String(a).startsWith('brand:')),
-      ...cdoc.elements.flatMap((e) => (e.map?.layers || []).map((l) => l.pin)), // kept product versions
-      ...(cdoc.assets || []).map((a) => a?.id),
-      audio?.music?.mediaId,
-      audio?.voice?.mediaId,
-      ...(sceneItems || []).filter((it) => it.type === 'clip').map((it) => it.mediaId),
-      thumb?.photoId,
-    ]);
-  }, [cdoc, audio, sceneItems, thumb?.photoId]);
+    publishInUse([...openMedia, ...cdoc.elements.flatMap((e) => (e.map?.layers || []).map((l) => l.pin))]); // and kept product versions
+  }, [openMedia, cdoc]);
   // ---------- Your brand on what's selected: its font, text color and accent.
   const brandPalette = kit ? [...new Set([kit.colors?.primary, kit.colors?.accent, kit.style?.accent, kit.style?.title, kit.style?.text, kit.style?.bg].filter((c) => /^#[0-9a-f]{6}$/i.test(c || '')).map((c) => c.toLowerCase()))] : [];
   const applyBrand = (sel) => {
