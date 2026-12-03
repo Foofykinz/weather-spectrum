@@ -34,6 +34,10 @@ I checked all eleven findings against the code at 62229e0, and all eleven were c
 | Radar workers and upstream requests (8) | A crashed or silent decoder left "Checking for the latest scan" on screen forever. Requests to NOAA, IEM, NWS and SPC had no deadline. | Every worker request ends with an answer, an error or a timeout, and a broken worker is replaced. Every upstream request has a deadline that covers reading the body. Storm-report lists that hit the service's limit are refused instead of counted short. |
 | Files a piece uses (found under 9) | Delete in the media library could remove a clip or thumbnail photo that the open, unsaved piece still used. Three separate lists disagreed. | One list (mediaRefs.js), used by all three places |
 | Backups (11) | A 100 MB clip peaked at about 220 MB of memory while making the backup. A failed restore left part of the backup restored. | Format 2: a binary file with each file checked. It uses about 0 MB of extra memory, and a restore saves all of it or none. Old backups still restore. |
+| Post text (owner report) | The Severe risk graphic (and every forecast post graphic) gave no text to post with it | "Text for your post" under Title: title and second line, facts, source, your site; editable, Copy post text |
+| Outlook rings' opacity (owner report) | After Customize layout the template's rings had no opacity setting; an added official product's opacity disappeared once anything else was selected | "Template's weather areas" opacity; every map's settings also in the Map section, so they never disappear |
+| Night map (owner report) | After Customize layout, Map > Night changed nothing | The Map section sets every map panel |
+| Legend (found with the owner) | The official SPC outlook's general thunderstorm area wasn't in the legend | "General thunderstorms" added when it's on the map |
 | Microphone (found) | The site's security header from November 28 turned the microphone off, which the voiceover recording added November 29 needs. Invisible in development. | The microphone is now allowed for the site itself |
 
 ## 3. Findings disproved or already resolved
@@ -172,6 +176,8 @@ All pass.
 
 The one composition-d failure was a timing wait for a preview picture under load. The test now waits for the picture, and that section passed 9 of 9 twice; the full suite was not rerun after that fix.
 
+**After the owner's Studio fixes (December 3, final run):** composition-a 20, -b 31, -c 39, -d 96, -e 24, -f 29, forecast-m6 38, inline-text 18, stats-studio 35, studio-audit 15, studio-tour 27: all passed; unit suites 7/7.
+
 **Not run in this work:** composition-a, -b, -c and -e; forecast-m1 to m5; forecast-seo; inline-text; studio-tour. None of them covers code changed after Milestone 1. The full suite of all browser tests takes 40-50 minutes; run it before a deploy (`npm test -- --e2e --base <url>`).
 
 ## 13. Performance and memory
@@ -263,8 +269,12 @@ All of them are in the progress file. The main ones:
 | `d379e6c` | Microphone header, worker tooling |
 | `dfacfa8` | One list of files a piece uses; project revisions |
 | `8487f5f` | Milestone 3-6 designs, entitlement module, test runner |
+| `90f58f0` | This report |
+| `338ff95` | Post text; outlook rings' opacity; Night map in customized layouts |
+| `cc463d2` | A map's settings stay in the Map section |
+| `99638bf` | Legend names general thunderstorms |
 
-This report and the final progress update are in the commit that follows these.
+These were pushed to `main` on December 3, 2026, with the owner's approval, after the browser suites below passed. The notification Worker is not deployed (section 21).
 
 ## 21. Production deployment prerequisites
 
