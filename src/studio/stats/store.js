@@ -22,12 +22,17 @@
 
 import { runQuery, normalizeQuery } from './query.js';
 import { AGG_FORMAT } from './agg.js';
+import { loadPrelimTornadoes, PRELIM_SOURCE } from './prelim.js';
+
+// Preliminary tornado years are read again after this long (the surveys keep coming in).
+const PRELIM_TTL = 30 * 60e3;
 
 const MISMATCH = 'VERSION_MISMATCH';
 export const UPDATING =
   'The statistics records are being updated (files of two versions were found). Try again in a few minutes.';
 
-export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fetch(u, o), budget = 48e6, onLoad = null } = {}) {
+// prelim: read the years after the final records from the NWS damage surveys (tornadoes; prelim.js).
+export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fetch(u, o), budget = 48e6, onLoad = null, prelim = true, now = () => Date.now() } = {}) {
   let indexP = null;
   let cubes = new Map();
   let years = new Map(); // `${h}|${y}` -> { p, bytes }
@@ -91,8 +96,45 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
       total -= v.bytes;
     }
   }
+  // The preliminary years: after the final tornado records, through this year.
+  const prelimYears = (ix) => {
+    const last = ix?.coverage?.tornado?.last;
+    const thisYear = new Date(now()).getUTCFullYear();
+    return prelim && last && thisYear > last ? { first: last + 1, last: thisYear } : null;
+  };
+  const prelimAsOf = new Map(); // year -> ISO time its surveys were read
+  const prelimYear = (y) => {
+    const k = `tornado|${y}`;
+    const hit = years.get(k);
+    if (hit && now() - hit.at < PRELIM_TTL) return hit.p;
+    const e = { bytes: 0, p: null, at: now() };
+    e.p = (async () => {
+      inflight++;
+      try {
+        const geo = await outlines('states');
+        const got = await loadPrelimTornadoes(y, geo, (u) => fetchFn(u)).catch((err) => {
+          throw new Error(err?.message?.startsWith('The NWS') ? err.message : "The NWS damage surveys couldn't be reached. Check the connection, then try again.");
+        });
+        prelimAsOf.set(y, got.asOf);
+        e.bytes = JSON.stringify(got.rows).length * 2.5;
+        results = new Map(); // statistics from the earlier read are out of date
+        trim();
+        return got.rows;
+      } finally {
+        inflight--;
+        onLoad?.();
+      }
+    })().catch((err) => {
+      if (years.get(k) === e) years.delete(k);
+      throw err;
+    });
+    years.set(k, e);
+    return e.p;
+  };
   const year = (h, y) => {
     const k = `${h}|${y}`;
+    const pre = h === 'tornado' ? prelimYears(indexNow) : null;
+    if (pre && y >= pre.first && y <= pre.last) return prelimYear(y);
     const hit = years.get(k);
     if (hit) {
       years.delete(k); // most recently used last
@@ -115,7 +157,13 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
   };
   const outlines = (kind) => retryable(geo, kind, () => getJSON(`${base}/geo-${kind}.json`).then((x) => x.json));
   const countyNames = () => outlines('counties').then((g) => g.names);
-  const source = async () => ({ index: await index(), cube, year, countyNames });
+  let indexNow = null;
+  const source = async () => {
+    const ix = await index();
+    indexNow = ix;
+    const pre = prelimYears(ix);
+    return { index: ix, cube, year, countyNames, ...(pre ? { prelim: { tornado: { ...pre, source: PRELIM_SOURCE, asOf: (y) => prelimAsOf.get(y) || null } } } : {}) };
+  };
   const keyOf = (q) => JSON.stringify(normalizeQuery(q));
   // After a version mismatch: read the index again (past every cache). True when it changed, so a new try can work.
   let recheck = null;

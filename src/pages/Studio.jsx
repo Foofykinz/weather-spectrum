@@ -50,7 +50,7 @@ import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, record
 import { chartProblem } from '../studio/stats/draw';
 import { STAT_FONTS, MORE_FONTS } from '../studio/stats/fonts';
 import { THEMES, THEME_IDS } from '../studio/stats/themes';
-import { statsDocument, isStatTemplate, STAT_TEMPLATES, DEFAULT_EVENT, DEFAULT_STATE } from '../studio/stats/templates';
+import { statsDocument, isStatTemplate, STAT_TEMPLATES, PRELIM_TEMPLATES, DEFAULT_EVENT, DEFAULT_STATE } from '../studio/stats/templates';
 import { STATE_NAMES } from '../studio/stats/catalog';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
@@ -1653,7 +1653,10 @@ export default function Studio() {
     const hadOwn = any && !compRef.current.statsTemplate;
     compEditor.state.sel = [];
     if (any) markUser(); // (a first layout on an empty piece isn't a change to undo)
-    setComp(statsDocument(id, statsParams(over), gFormat));
+    const params = statsParams(over);
+    // A preliminary year only where the template can show one (tornadoes, nothing compared): else the newest final year.
+    if (params.year > statsApi.finalYear() && !PRELIM_TEMPLATES.includes(id)) params.year = statsApi.finalYear();
+    setComp(statsDocument(id, params, gFormat));
     if (hadOwn) setMessage("This template's layout took the place of your elements. Undo (Ctrl+Z) puts them back.");
   };
   // The words of a bound element: a map's credit names exactly what that map draws.
@@ -2842,6 +2845,12 @@ export default function Studio() {
         <div>
           <span className={label}>Year</span>
           <select value={statsP.year || finalYear} onChange={(e) => startStatsTemplate(template, { year: Number(e.target.value) })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Year">
+            {/* Years after the final records (tornado templates): preliminary, from the NWS damage surveys so far. */}
+            {(PRELIM_TEMPLATES.includes(template) ? Array.from({ length: Math.max(0, new Date().getUTCFullYear() - finalYear) }, (_, i) => new Date().getUTCFullYear() - i) : []).map((y) => (
+              <option key={y} value={y}>
+                {y} so far (preliminary)
+              </option>
+            ))}
             {Array.from({ length: finalYear - 1950 + 1 }, (_, i) => finalYear - i).map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -2875,7 +2884,7 @@ export default function Studio() {
         </div>
       )}
       <p className="text-[11px] leading-snug text-slate-500">
-        From the Storm Prediction Center's records (final through {finalYear}). Changing the {statsNeeds.length ? `${statsNeeds.map((n) => (n === 'dates' ? 'dates' : n)).join(' or ')} ` : ''}lays the template out again; Undo puts your changes back. Select any chart, map or card to change what it shows.
+        From the Storm Prediction Center's records (final through {finalYear}){PRELIM_TEMPLATES.includes(template) ? `; ${finalYear + 1} on is preliminary, from the NWS damage surveys entered so far` : ''}. Changing the {statsNeeds.length ? `${statsNeeds.map((n) => (n === 'dates' ? 'dates' : n)).join(' or ')} ` : ''}lays the template out again; Undo puts your changes back. Select any chart, map or card to change what it shows.
       </p>
       <button type="button" className={chip(false)} onClick={() => startStatsTemplate(template)}>
         Start this template over

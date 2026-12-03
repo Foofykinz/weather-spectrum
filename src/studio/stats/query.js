@@ -220,7 +220,7 @@ function periodOf(q, cov) {
     }
     if (b.y > cov.last) {
       b = parseDate(`${cov.last}-12-31`);
-      notes.push(`The final records end with ${cov.last}; later dates are left out.`);
+      notes.push(cov.prelim ? `The preliminary surveys run through ${cov.last}; later dates are left out.` : cov.prelimNext ? `The final records end with ${cov.last}; later dates are left out (${cov.prelimNext} is preliminary: choose it on its own).` : `The final records end with ${cov.last}; later dates are left out.`);
     }
     if (a.key > b.key) return { error: `No ${HAZARDS[q.hazard].many} on record for these dates: the records cover ${cov.first} to ${cov.last}.` };
     windows = [[a, b, a.y]];
@@ -272,6 +272,7 @@ async function collect(q, src, per, opts = {}) {
   const typed = h === 'wind' && !allTypes(q);
   const typedOk = !typed || (q.max == null && q.group !== 'class' && !q.split && ((['count', 'perYear'].includes(q.measure) && q.min == null) || q.measure === 'max'));
   const needRecords =
+    per.prelim ||
     opts.forceRecords ||
     !typedOk ||
     q.group === 'county' || q.counties || !per.whole || q.max != null || !aligned(h, q.min) || (h === 'tornado' && (!q.estimated || (multi && q.group !== 'state'))) ||
@@ -453,6 +454,31 @@ function provenanceOf(q, per, src, tier, notes) {
   if (q.measure === 'perYear' && !q._windows && per.years > 1 && (per.from.mo !== 1 || per.from.d !== 1 || per.to.mo !== 12 || per.to.d !== 31))
     lim.push('The period starts or ends part way through a year; each year it touches counts as a whole year in the average.');
   lim.push('Records are what was reported and surveyed, not every event that happened; reporting has grown over the decades.');
+  if (per.prelim) {
+    const p = src.prelim.tornado;
+    const asOf = p.asOf?.(per.from.y);
+    const when = asOf ? new Date(asOf).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'today';
+    const yrs = per.from.y === per.to.y ? per.from.y : `${per.from.y}-${per.to.y}`;
+    return {
+      source: p.source.name,
+      url: p.source.url,
+      version: `prelim-${asOf || ''}`,
+      updated: when,
+      status: 'preliminary',
+      what: d.what,
+      when: d.when,
+      where: d.where,
+      filter: d.filter,
+      method: 'Computed from the NWS damage surveys entered so far',
+      limitations: [
+        'Preliminary: the NWS damage surveys entered so far. Not every tornado has been surveyed or entered yet, and ratings can change; the final record (SPC) comes the following year.',
+        'The states a tornado touched are worked out from its surveyed path; its rating in each is its overall rating.',
+        'A tornado surveyed by two NWS offices is joined into one when one track ends where and when the other starts.',
+        ...lim.filter((x) => !/^Records are what/.test(x)),
+      ],
+      credit: `Data: ${p.source.name}, ${yrs} (preliminary, as of ${when}; incomplete).`,
+    };
+  }
   return {
     source: ix.source.name,
     url: ix.source.url,
@@ -470,14 +496,27 @@ function provenanceOf(q, per, src, tier, notes) {
 }
 
 export async function runQuery(q0, src, opts = {}) {
-  const q = normalizeQuery(q0);
-  const cov = src.index.coverage[q.hazard];
-  if (!cov) return { error: `No ${q.hazard} records.` };
+  let q = normalizeQuery(q0);
+  const final = src.index.coverage[q.hazard];
+  if (!final) return { error: `No ${q.hazard} records.` };
+  // The year(s) after the final records, preliminary (tornadoes only: NWS damage surveys, prelim.js).
+  // A period starting in them reads them alone; final and preliminary are never mixed or compared.
+  const pre = q.hazard === 'tornado' ? src.prelim?.tornado : null;
+  const startYear = q._windows ? null : Number(String(q.from || '').slice(0, 4)) || null;
+  const usePre = !!(pre && startYear && startYear > final.last && startYear <= pre.last);
+  const cov = usePre ? { ...final, first: pre.first, last: pre.last, prelim: true } : pre ? { ...final, prelimNext: pre.first } : final;
+  const preNotes = [];
+  if (usePre && q.compare) {
+    preNotes.push('Comparisons use the final records only: preliminary surveys are incomplete, so the comparison is left out.');
+    q = { ...q, compare: null };
+  }
   if (q.group === 'county' && q.hazard === 'tornado' && !['count', 'perYear', 'max'].includes(q.measure)) return { error: `${MEASURES[q.measure].label} isn't recorded by county (only by state segment).` };
   if (q.measure === 'perYear' && q.group === 'year') return { error: 'A yearly average by year is just the yearly total: choose Total.' };
   if (q.measure === 'max' && q.hazard === 'tornado' && q.group === 'class') return { error: 'Choose Total to count tornadoes by rating.' };
   const per = periodOf(q, cov);
   if (per.error) return { error: per.error };
+  per.prelim = usePre;
+  per.notes.push(...preNotes);
   const { groups, tier, records } = await collect(q, src, per, opts);
   const what = whatOf(q);
   let rows;

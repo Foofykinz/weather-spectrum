@@ -28,6 +28,8 @@ export const STAT_TEMPLATES = [
   { id: 'sBlank', label: 'Blank statistics graphic', blurb: 'Your own charts, maps and cards from the records', needs: [] },
 ];
 export const isStatTemplate = (id) => STAT_TEMPLATES.some((t) => t.id === id);
+// The templates that can show a preliminary year (tornadoes only, nothing compared with final years).
+export const PRELIM_TEMPLATES = ['sStrongest', 'sMonths', 'sStates', 'sIntensity'];
 // An event to start from: the April 2011 outbreak (its records are final).
 export const DEFAULT_EVENT = { from: '2011-04-25', to: '2011-04-28', name: 'The April 2011 outbreak' };
 export const DEFAULT_STATE = 'OK';
@@ -63,6 +65,8 @@ export function statsComposition(id, { w = 1080, h = 1350, theme = 'broadcast', 
   };
   const live = (q, qy = null) => ({ q, qy, mode: 'live', pinned: null });
   const Y = { from: `${year}-01-01`, to: `${year}-12-31` };
+  // A year after the final records: preliminary (NWS damage surveys so far), and said so at the top.
+  const yr = year > FINAL_YEAR ? `${year} so far (preliminary)` : `${year}`;
 
   // ---- the header: kicker, title, second line
   const header = (kicker, title, sub) => {
@@ -116,7 +120,7 @@ export function statsComposition(id, { w = 1080, h = 1350, theme = 'broadcast', 
     case 'sStrongest':
     case 'sHail': {
       const hail = id === 'sHail';
-      const top = header(`${year} · By state`, hail ? 'Largest hail in every state' : 'Strongest tornado in every state', hail ? 'The biggest hailstone reported in each state' : 'The highest rating of any tornado that touched each state');
+      const top = header(`${hail ? year : yr} · By state`, hail ? 'Largest hail in every state' : 'Strongest tornado in every state', hail ? 'The biggest hailstone reported in each state' : 'The highest rating of any tornado that touched each state');
       const a = area(top);
       // The same pieces in every shape: two cards beside the map (wide) or under it.
       const cardsH = landscape ? 0 : (h >= w * 1.2 ? 190 : 160) * u;
@@ -136,7 +140,7 @@ export function statsComposition(id, { w = 1080, h = 1350, theme = 'broadcast', 
       break;
     }
     case 'sMonths': {
-      const top = header(`${year} · United States`, 'Tornadoes by month', 'Each month, by rating');
+      const top = header(`${yr} · United States`, 'Tornadoes by month', 'Each month, by rating');
       S('chart', { name: 'Tornadoes by month', box: area(top), chart: { kind: 'stacked' }, data: live({ hazard: 'tornado', group: 'month', split: 'class', ...Y }), style: { padding: 28 * u } });
       break;
     }
@@ -150,7 +154,7 @@ export function statsComposition(id, { w = 1080, h = 1350, theme = 'broadcast', 
       break;
     }
     case 'sStates': {
-      const top = header(`${year} · United States`, 'Most tornado-active states', 'Tornadoes in each state (a tornado counts in every state it touched)');
+      const top = header(`${yr} · United States`, 'Most tornado-active states', 'Tornadoes in each state (a tornado counts in every state it touched)');
       S('chart', { name: 'Top 10 states', box: area(top), chart: { kind: 'bar' }, data: live({ hazard: 'tornado', group: 'state', ...Y, limit: 10 }), style: { padding: 28 * u } });
       break;
     }
@@ -173,7 +177,7 @@ export function statsComposition(id, { w = 1080, h = 1350, theme = 'broadcast', 
       break;
     }
     case 'sIntensity': {
-      const top = header(`${year} · United States`, `How strong were ${year}'s tornadoes?`, 'Share of tornadoes by Enhanced Fujita rating');
+      const top = header(`${yr} · United States`, `How strong were ${year}'s tornadoes?`, 'Share of tornadoes by Enhanced Fujita rating');
       const a = area(top);
       const cardH = landscape ? 0 : 190 * u;
       const sideW = landscape ? Math.min(520 * u, a.w * 0.3) : 0;

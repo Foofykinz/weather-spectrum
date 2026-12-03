@@ -162,7 +162,7 @@ export function statCredit(items) {
     if (state?.status !== 'ready') continue;
     const p = state.result.provenance;
     const pin = el.data?.mode === 'pinned' && el.data.pinned;
-    const line = `${p.source} (${p.status}, updated ${p.updated}${pin ? `; values kept ${new Date(pin.at).toISOString().slice(0, 10)}, data version ${pin.version}` : ''})`;
+    const line = `${p.source} (${p.status === 'preliminary' ? `preliminary and incomplete, as of ${p.updated}` : `${p.status}, updated ${p.updated}`}${pin ? `; values kept ${new Date(pin.at).toISOString().slice(0, 10)}, data version ${pin.version}` : ''})`;
     if (!seen.has(line)) {
       seen.add(line);
       out.push(line);

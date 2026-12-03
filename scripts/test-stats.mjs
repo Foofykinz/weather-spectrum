@@ -24,6 +24,7 @@ import { poseAt } from '../src/studio/composition/animate.js';
 import { STAT_TEMPLATES, statsDocument, STAT_SHAPES } from '../src/studio/stats/templates.js';
 import { boxIn, sizeIn } from '../src/studio/composition/document.js';
 import { loadEvents, eventProblem, eventWords, eventDefaults } from '../src/studio/stats/events.js';
+import { tornadoesOf, rowsOf, statesAlong } from '../src/studio/stats/prelim.js';
 
 let passed = 0;
 const failures = [];
@@ -887,6 +888,58 @@ test('store: a year of records is let go past the budget', async () => {
   for (const y of [2019, 2020, 2021, 2022, 2023, 2024]) await small.year('hail', y);
   assert.ok(small.bytes() <= 3e6, `held ${small.bytes()}`);
   assert.ok(small.yearsHeld() < 6);
+});
+
+// ---- preliminary year (NWS damage surveys, prelim.js): never mixed or compared with final years
+// Two square "states": A from -100 to -99, B from -99 to -98 (lat 35 to 36).
+const sq = (st, x0) => ({ st, rings: [[[x0, 35], [x0 + 1, 35], [x0 + 1, 36], [x0, 36], [x0, 35]]], box: [x0, 35, x0 + 1, 36] });
+const SHAPES = [sq('AA', -100), sq('BB', -99)];
+const survey = (ef, t, path, extra = {}) => ({ attributes: { efscale: ef, starttime: t, endtime: t + 10 * 60e3, length: extra.len ?? 10, width: 100, injuries: extra.inj || 0, fatalities: 0, startlon: path[0][0], startlat: path[0][1], endlon: path.at(-1)[0], endlat: path.at(-1)[1] }, geometry: { paths: [path] } });
+const t0 = Date.UTC(2026, 4, 20, 22); // May 20, 2026, 4 pm CST
+test('prelim: wind damage and N/A surveys are left out; EFU is an unknown rating', () => {
+  const t = tornadoesOf([survey('EF2', t0, [[-99.8, 35.5], [-99.6, 35.5]]), survey('TSTM/Wind', t0, [[-99.5, 35.5], [-99.4, 35.5]]), survey('N/A', t0, [[-99.5, 35.6], [-99.4, 35.6]]), survey('EFU', t0 + 3600e3, [[-99.9, 35.2], [-99.85, 35.2]])]);
+  assert.deepEqual(t.map((x) => x.mag), [2, -9]);
+});
+test('prelim: one tornado surveyed by two offices is joined (ends where and when the next starts)', () => {
+  const a = survey('EF1', t0, [[-99.5, 35.5], [-99.1, 35.5]], { len: 22 });
+  const b = survey('EF3', t0 + 12 * 60e3, [[-99.1, 35.5], [-98.7, 35.5]], { len: 23, inj: 2 });
+  const far = survey('EF0', t0 + 12 * 60e3, [[-98.2, 35.9], [-98.1, 35.9]]);
+  const t = tornadoesOf([a, b, far]);
+  assert.equal(t.length, 2);
+  assert.equal(t[0].mag, 3);
+  assert.equal(t[0].len, 45);
+  assert.equal(t[0].inj, 2);
+});
+test('prelim: states come from the path, with each state\'s share of the length', () => {
+  const s = statesAlong(SHAPES, [[-99.5, 35.5], [-98.5, 35.5]]);
+  assert.deepEqual(s.map((x) => x[0]), ['AA', 'BB']);
+  assert.ok(Math.abs(s[0][1] - 0.5) < 0.05 && Math.abs(s[1][1] - 0.5) < 0.05);
+  const rows = rowsOf(tornadoesOf([survey('EF2', t0, [[-99.5, 35.5], [-98.5, 35.5]], { len: 56 })]), SHAPES, 2026);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(0, 5), [5, 20, 16 * 60, 3, 2]);
+  assert.deepEqual(rows[0][14].map((g) => [g[0], g[1]]), [['AA', 2], ['BB', 2]]);
+});
+test('prelim: a year after the final records reads the surveys, says so, and compares with nothing', async () => {
+  const rows = rowsOf(tornadoesOf([survey('EF2', t0, [[-99.5, 35.5], [-98.5, 35.5]]), survey('EF4', t0 + 86400e3, [[-99.8, 35.2], [-99.7, 35.3]])]), SHAPES, 2026);
+  const asked = [];
+  const src = { ...fx, year: async (h, y) => (asked.push(y), y === 2026 ? rows : fx.year(h, y)), prelim: { tornado: { first: 2026, last: 2026, source: { name: 'Survey fixture', url: 'about:blank' }, asOf: () => '2026-12-03T12:00:00Z' } } };
+  const r = await runQuery({ hazard: 'tornado', measure: 'max', group: 'state', from: '2026-01-01', to: '2026-12-31', compare: { kind: 'prev' } }, src);
+  assert.ok(!r.error, r.error);
+  assert.equal(r.provenance.status, 'preliminary');
+  assert.match(r.provenance.credit, /Survey fixture, 2026 \(preliminary, as of .*incomplete\)/);
+  assert.equal(r.rows.find((x) => x.key === 'AA').value, 4);
+  assert.equal(r.rows.find((x) => x.key === 'BB').value, 2);
+  assert.ok(r.rows.every((x) => !x.compare), 'no comparison with final years');
+  assert.ok(r.provenance.limitations.some((x) => /Comparisons use the final records only/.test(x)));
+  assert.deepEqual([...new Set(asked)], [2026]);
+  // A period that starts in the final years stops at them (and says the next year is preliminary).
+  const mixed = await runQuery({ hazard: 'tornado', from: '2007-01-01', to: '2026-12-31' }, src);
+  assert.ok(!mixed.error, mixed.error);
+  assert.equal(mixed.provenance.status, 'final');
+  assert.ok(mixed.provenance.limitations.some((x) => /2026 is preliminary/.test(x)));
+  // Hail has no preliminary year.
+  const hail = await runQuery({ hazard: 'hail', from: '2026-01-01', to: '2026-12-31' }, src);
+  assert.ok(hail.error);
 });
 
 for (const [name, fn] of tests) {
