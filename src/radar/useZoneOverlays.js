@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import { subscribeZoneAlerts, zoneLayer } from '../broadcast/zoneAlerts';
 import { obsInBounds, tempLayer, windLayer } from '../broadcast/temps';
 import { subscribeAlertStyle, alertFill } from './alertStyle';
+import L from 'leaflet';
+import { subscribeDiscussions, MD_COLOR, MD_ATTRIBUTION } from './mesoscale';
 
 // Calls fn(map) once the map exists (it can mount a moment after the page).
 function whenMap(mapRef, fn) {
@@ -111,4 +113,44 @@ export function useStationObsLayer(mapRef, mode) {
     };
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   return { tooFar };
+}
+
+// SPC mesoscale discussions in effect (radar/mesoscale.js): dashed outlines with their numbers,
+// over the radar and under warnings; tapping one lists it in the map's tap popup. Live only.
+// Returns { count, error }.
+export function useMesoscaleLayer(mapRef, on) {
+  const [state, setState] = useState(null);
+  useEffect(() => (on ? subscribeDiscussions(setState) : setState(null)), [on]);
+  const list = on ? state?.list || [] : [];
+  const key = list.map((d) => `${d.id}:${d.until}:${d.rings.length}`).join(',');
+  useEffect(() => {
+    let group = null;
+    let map = null;
+    const stop = whenMap(mapRef, (m) => {
+      map = m;
+      map._wsMDs = list; // read by the tap popup
+      if (!list.length) return;
+      pane(map, 'mds', 436, false);
+      const renderer = L.svg({ pane: 'mds', padding: 0.5 });
+      group = L.layerGroup().addTo(map);
+      for (const d of list) {
+        const latlngs = d.rings.map((r) => r.map(([lon, lat]) => [lat, lon]));
+        L.polygon(latlngs, { renderer, pane: 'mds', interactive: false, color: MD_COLOR, weight: 2.5, dashArray: '8 6', fillColor: MD_COLOR, fillOpacity: 0.06 }).addTo(group);
+        // The number, at the area's northernmost point.
+        const top = d.rings.flat().reduce((a, b) => (b[1] > a[1] ? b : a));
+        const n = d.name.replace(/^MD\s*/i, '');
+        L.marker([top[1], top[0]], { pane: 'mds', interactive: false, keyboard: false, icon: L.divIcon({ className: 'ws-md-label', html: `<span style="display:inline-block;transform:translate(-50%,-115%);white-space:nowrap;background:rgba(8,15,30,0.85);color:${MD_COLOR};border:1px solid ${MD_COLOR};border-radius:4px;padding:1px 5px;font:600 11px system-ui,sans-serif">MD ${n.replace(/[^0-9]/g, '')}</span>`, iconSize: [0, 0] }) }).addTo(group);
+      }
+      map.attributionControl?.addAttribution(MD_ATTRIBUTION);
+    });
+    return () => {
+      stop();
+      if (group) group.remove();
+      if (map) {
+        map._wsMDs = [];
+        map.attributionControl?.removeAttribution(MD_ATTRIBUTION);
+      }
+    };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { count: list.length, error: on ? state?.error || null : null };
 }

@@ -10,6 +10,7 @@ import GlmLayer from './GlmLayer';
 import WarningsLayer from './WarningsLayer';
 import { warningsAt, watchesAtPoint } from '../../radar/providers/warnings';
 import { zoneAlertsAt, alertTime } from '../../broadcast/zoneAlerts';
+import { discussionsAt, MD_COLOR } from '../../radar/mesoscale';
 import { renderLevel3View } from '../../radar/providers/level3';
 
 // Map layer stacking (bottom to top):
@@ -492,6 +493,17 @@ function zoneAlertHtml(a) {
     + '</div>';
 }
 
+// SPC mesoscale discussion, quoted from SPC's text, with a link to the whole discussion.
+function discussionHtml(d) {
+  const line = (label, text) => (text ? `<br><span style="color:#cbd5e1"><b>${label}:</b> ${esc(text)}</span>` : '');
+  const until = d.until ? ` until ${esc(d.until.slice(0, 2))}:${esc(d.until.slice(2))} UTC` : '';
+  return `<div style="border-left:3px dashed ${MD_COLOR};padding-left:6px;margin-bottom:6px">`
+    + `<b>SPC Mesoscale Discussion ${esc(d.name.replace(/^MD\s*/i, ''))}</b>${until}`
+    + line('Areas', d.areas) + line('Concerning', d.concerning) + (d.watchChance ? line('Chance of a watch', `${d.watchChance}%`) : '') + line('Summary', d.summary)
+    + `<br><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc">Read the full discussion at SPC</a>`
+    + '</div>';
+}
+
 function ValueProbe({ product, details }) {
   const map = useMap();
   useMapEvents({
@@ -500,11 +512,12 @@ function ValueProbe({ product, details }) {
       const warns = warningsAt(ws.warnings || [], e.latlng.lat, e.latlng.lng);
       const watches = watchesAtPoint(ws.watches || [], ws.shapes, e.latlng.lat, e.latlng.lng);
       const zones = zoneAlertsAt(map._wsZoneAlerts || [], e.latlng.lat, e.latlng.lng);
+      const mds = discussionsAt(map._wsMDs || [], e.latlng.lat, e.latlng.lng);
       const r = product.probe && details ? product.probe(details, e.latlng.lat, e.latlng.lng) : null;
-      if (!r && !warns.length && !watches.length && !zones.length) return;
+      if (!r && !warns.length && !watches.length && !zones.length && !mds.length) return;
       const n = warns.length + watches.length + zones.length;
       let html = (n > 1 ? `<div style="color:#94a3b8;font-size:11px;margin-bottom:4px">${n} alerts at this spot, most urgent first</div>` : '')
-        + warns.map(warningHtml).join('') + watches.map(watchHtml).join('') + zones.map(zoneAlertHtml).join('');
+        + warns.map(warningHtml).join('') + watches.map(watchHtml).join('') + zones.map(zoneAlertHtml).join('') + mds.map(discussionHtml).join('');
       if (r) {
         const kft = (km) => (km * 3.28084).toFixed(1);
         const where = `${r.groundKm.toFixed(1)} km at ${r.azimuth.toFixed(0)}° from radar`;

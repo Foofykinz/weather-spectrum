@@ -3,6 +3,7 @@
 // workers are replaced. Run: node scripts/test-radar.mjs
 import assert from 'node:assert/strict';
 import { workerClient } from '../src/radar/workerClient.js';
+import { parseDiscussion, textsByNumber, fetchDiscussions, discussionsAt } from '../src/radar/mesoscale.js';
 
 let passed = 0;
 const failures = [];
@@ -161,6 +162,38 @@ test('the radar modules use the client (no bare worker requests left)', async ()
     assert.ok(s.includes('workerClient('), `${f} uses workerClient`);
     assert.ok(!/\.onmessage\s*=/.test(s), `${f} has no hand-made onmessage`);
   }
+});
+
+// SPC mesoscale discussions: the text product -> its facts; areas + texts joined by number.
+const MD_TEXT = (n, area) => `\u0001\n371 \nACUS11 KWNS 031832\nSWOMCD\n\nMesoscale Discussion ${n}\nNWS Storm Prediction Center Norman OK\n\nAreas affected...${area}\n\nConcerning...Severe potential...Watch possible \n\nValid 031832Z - 032100Z\n\nProbability of Watch Issuance...60 percent\n\nSUMMARY...Storms may increase in intensity\nthis afternoon.\n\nDISCUSSION...Text.\n`;
+test('mesoscale: a discussion text gives its facts', () => {
+  const d = parseDiscussion(MD_TEXT(2482, 'eastern Texas into\nwestern Louisiana'));
+  assert.equal(d.areas, 'eastern Texas into western Louisiana');
+  assert.equal(d.concerning, 'Severe potential...Watch possible');
+  assert.equal(d.watchChance, '60');
+  assert.equal(d.summary, 'Storms may increase in intensity this afternoon.');
+  assert.deepEqual(d.valid, { from: '1832Z', to: '2100Z' });
+});
+test('mesoscale: texts split by product, newest of a number kept', () => {
+  const m = textsByNumber(MD_TEXT(2482, 'new') + MD_TEXT(2481, 'other') + MD_TEXT(2482, 'old'));
+  assert.equal(m.size, 2);
+  assert.equal(parseDiscussion(m.get(2482)).areas, 'new');
+});
+test('mesoscale: areas joined to their text; a failed text fetch keeps the areas', async () => {
+  const areas = { features: [{ properties: { name: 'MD 2482', folderpath: 'MD 2482 Active Till 2100 UTC', popupinfo: 'http://www.spc.noaa.gov/products/md/md2482.html' }, geometry: { type: 'Polygon', coordinates: [[[-96, 30], [-92, 30], [-92, 33], [-96, 33], [-96, 30]]] } }] };
+  const ok = (body) => ({ ok: true, json: async () => body, text: async () => body });
+  const good = await fetchDiscussions(async (u) => (u.includes('mapservices') ? ok(areas) : ok(MD_TEXT(2482, 'east Texas'))));
+  assert.equal(good[0].areas, 'east Texas');
+  assert.equal(good[0].until, '2100');
+  assert.equal(good[0].url, 'https://www.spc.noaa.gov/products/md/md2482.html');
+  const bare = await fetchDiscussions(async (u) => {
+    if (u.includes('mapservices')) return ok(areas);
+    throw new Error('offline');
+  });
+  assert.equal(bare.length, 1);
+  assert.equal(bare[0].areas, undefined);
+  assert.equal(discussionsAt(bare, 31.5, -94).length, 1);
+  assert.equal(discussionsAt(bare, 35, -94).length, 0);
 });
 
 for (const [name, fn] of tests) {

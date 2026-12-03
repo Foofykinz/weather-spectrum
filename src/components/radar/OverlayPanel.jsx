@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Zap, AlertTriangle, Target, Snowflake, Thermometer, Palette, Map as MapIcon } from 'lucide-react';
+import { X, Zap, AlertTriangle, Target, Snowflake, Thermometer, Palette, Map as MapIcon, MessageSquare } from 'lucide-react';
 import { STYLE_GROUPS, defaultColor, defaultFill } from '../../radar/alertStyle';
 
 // Everything drawn on top of the radar, in one place: warnings, storm markers,
@@ -8,12 +8,21 @@ import { STYLE_GROUPS, defaultColor, defaultFill } from '../../radar/alertStyle'
 // onChange(changes): URL parameter changes, as RadarPage's updateParams takes them.
 // alertStyle / onAlertStyle: the viewer's alert colors and fill level (radar/alertStyle).
 // basemap / onBasemap: the background map, 'dark' or 'terrain'.
-export default function OverlayPanel({ open, onClose, warnings, storms, lightning, zones, obs, onChange, alertStyle, onAlertStyle, basemap, onBasemap, pastMode = false }) {
+export default function OverlayPanel({ open, onClose, warnings, storms, lightning, zones, mds = false, mdCount = 0, mdError = null, obs, onChange, alertStyle, onAlertStyle, basemap, onBasemap, pastMode = false }) {
   if (!open) return null;
   const rows = [
     { key: 'warnings', on: warnings, icon: AlertTriangle, name: 'Warnings', desc: 'Tornado, severe thunderstorm, flash flood and other NWS warning polygons, plus tornado and severe thunderstorm watches.', set: (v) => ({ warn: v ? null : '0' }), opacity: 'warnFill' },
     { key: 'storms', on: storms, icon: Target, name: 'Storm markers', desc: 'Rotation, tornado vortex signatures, large hail and storm motion (NWS radar algorithms).', set: (v) => ({ storms: v ? null : '0' }) },
     { key: 'lightning', on: lightning, icon: Zap, name: 'Lightning', desc: 'Lightning flashes seen by the GOES satellites.', set: (v) => ({ ltg: v ? '1' : null }), live: true },
+    {
+      key: 'mds',
+      on: mds,
+      icon: MessageSquare,
+      name: 'Mesoscale discussions',
+      desc: mds && mdError ? `Couldn't load them: ${mdError}` : `SPC's mesoscale discussions in effect (dashed blue): where storms are expected to organize or a watch may be coming. Tap an area for the summary.${mds ? ` In effect now: ${mdCount}.` : ''}`,
+      set: (v) => ({ md: v ? '1' : null }),
+      live: true,
+    },
     { key: 'zones', on: zones, icon: Snowflake, name: 'Wind and winter alerts', desc: 'High wind, winter storm, blizzard, ice storm and lake effect snow warnings, watches and advisories (NWS). Tap an area for details.', set: (v) => ({ zones: v ? null : '0' }), live: true, opacity: 'zoneFill' },
   ];
   return (

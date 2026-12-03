@@ -20,7 +20,7 @@ import { getProduct, DEFAULT_PRODUCT_ID, LEVEL3_TILTS, archiveProductId } from '
 import { getStation, nearestStation } from '../radar/stations';
 import { useRadarFrame, useNow } from '../radar/useRadarFrame';
 import { useWarningsHistory } from '../radar/useWarningsHistory';
-import { useZoneAlertsLayer, useStationObsLayer } from '../radar/useZoneOverlays';
+import { useZoneAlertsLayer, useStationObsLayer, useMesoscaleLayer } from '../radar/useZoneOverlays';
 import { activateAlertStyle, getAlertStyle, setAlertStyle, subscribeAlertStyle } from '../radar/alertStyle';
 
 // Per-viewer conveniences only (last map view & opacity). Safe if storage is blocked.
@@ -115,6 +115,8 @@ function SingleRadar() {
   const [warningsStatus, setWarningsStatus] = useState(null);
   // Wind and winter alerts (on unless &zones=0) and station readings (&obs=temps|wind).
   const zonesOn = params.get('zones') !== '0';
+  // SPC mesoscale discussions (&md=1), live only.
+  const mdOn = params.get('md') === '1';
   const obsMode = ['temps', 'wind'].includes(params.get('obs')) ? params.get('obs') : null;
 
   // Past radar (&time=2024-05-06T20:00Z): real archived scans up to that time.
@@ -142,6 +144,7 @@ function SingleRadar() {
   const mapRef = useRef(null);
   const zones = useZoneAlertsLayer(mapRef, zonesOn && !past);
   const obs = useStationObsLayer(mapRef, past ? null : obsMode);
+  const mds = useMesoscaleLayer(mapRef, mdOn && !past);
   const [post, setPost] = useState(null); // null | { busy: true } | { snap, base } | { error }
 
   // ---- Radar loop (products with a `frames` list: IEM and NWS imagery).
@@ -472,7 +475,7 @@ function SingleRadar() {
           >
             <SlidersHorizontal className="w-4 h-4" />
             <span>Overlays</span>
-            <span className="rounded bg-slate-700/80 px-1.5 text-[11px] text-slate-200">{[lightningOn && !past, warningsOn, stormsOn, zonesOn && !past, !!obsMode && !past].filter(Boolean).length}</span>
+            <span className="rounded bg-slate-700/80 px-1.5 text-[11px] text-slate-200">{[lightningOn && !past, warningsOn, stormsOn, zonesOn && !past, mdOn && !past, !!obsMode && !past].filter(Boolean).length}</span>
           </button>
           <button
             type="button"
@@ -541,6 +544,9 @@ function SingleRadar() {
           storms={stormsOn}
           lightning={lightningOn}
           zones={zonesOn}
+          mds={mdOn}
+          mdCount={mds.count}
+          mdError={mds.error}
           obs={obsMode}
           onChange={updateParams}
           alertStyle={alertStyle}
