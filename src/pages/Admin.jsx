@@ -1,42 +1,70 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, Eye, EyeOff } from 'lucide-react';
 import AdminNotificationPanel from '../components/AdminNotificationPanel';
+import { storedSession, signIn, checkSession, forgetSession } from '../utils/adminSession';
 
+// The admin page. The server (the notification worker) checks the password and
+// every action; this page shows the panel only once the server has accepted the
+// password, and keeps the server's session, never the password (src/utils/adminSession.js).
 export default function Admin() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [auth, setAuth] = useState(null); // { token, expires } | { password, legacy: true }
+  const [checking, setChecking] = useState(true);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const isAuthenticated = !!auth;
 
-  // Check if already authenticated (stored in sessionStorage)
+  // A session from earlier in this tab: asked about on the server before it's used.
   useEffect(() => {
-    const storedAuth = sessionStorage.getItem('adminAuth');
-    if (storedAuth) {
-      setIsAuthenticated(true);
+    let live = true;
+    const s = storedSession();
+    if (!s) {
+      setChecking(false);
+      return undefined;
     }
+    checkSession(s).then((ok) => {
+      if (!live) return;
+      if (ok) setAuth(s);
+      else {
+        forgetSession();
+        if (ok === null) setError("The server couldn't be reached to check your session. Sign in again.");
+      }
+      setChecking(false);
+    });
+    return () => {
+      live = false;
+    };
   }, []);
+
+  // Signed out when the session ends.
+  useEffect(() => {
+    if (!auth?.expires) return undefined;
+    const t = setTimeout(() => handleLogout('Your session ended. Sign in again.'), Math.max(0, auth.expires - Date.now()));
+    return () => clearTimeout(t);
+  }, [auth]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-
-    // Store password in sessionStorage for this session
-    sessionStorage.setItem('adminAuth', password);
-    
-    // Simple delay for UX
-    setTimeout(() => {
-      setIsAuthenticated(true);
-      setLoading(false);
-    }, 500);
+    const r = await signIn(password);
+    setLoading(false);
+    if (r.session) {
+      setAuth(r.session);
+      setPassword('');
+    } else if (r.legacy) setAuth({ password, legacy: true });
+    else setError(r.error);
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('adminAuth');
-    setIsAuthenticated(false);
+  const handleLogout = (why = '') => {
+    forgetSession();
+    setAuth(null);
     setPassword('');
+    setError(why);
   };
+
+  if (checking) return <div className="min-h-screen" aria-busy="true" />;
 
   if (!isAuthenticated) {
     return (
@@ -122,8 +150,13 @@ export default function Admin() {
     <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white py-12">
       {/* Logout Button */}
       <div className="max-w-4xl mx-auto px-6 mb-4">
+        {auth.legacy && (
+          <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+            The notification server hasn't been updated to sign-in sessions yet, so your password hasn't been checked: it will be when you send.
+          </p>
+        )}
         <button
-          onClick={handleLogout}
+          onClick={() => handleLogout()}
           className="text-gray-600 hover:text-gray-900 font-medium text-sm flex items-center gap-2"
         >
           <Lock className="w-4 h-4" />
@@ -131,7 +164,7 @@ export default function Admin() {
         </button>
       </div>
       
-      <AdminNotificationPanel />
+      <AdminNotificationPanel auth={auth} onSignedOut={() => handleLogout('Signed out: sign in again.')} />
     </div>
   );
 }

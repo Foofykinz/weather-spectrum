@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import { Send, AlertTriangle, Tornado, Cloud, Zap, CheckCircle, XCircle } from 'lucide-react';
+import { NOTIFY_URL, authHeader } from '../utils/adminSession';
 
-export default function AdminNotificationPanel() {
+// auth: the server's session (or, from a worker not yet updated, the password); the server checks it on every send.
+export default function AdminNotificationPanel({ auth, onSignedOut }) {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
 
-  const WORKER_URL = 'https://weather-spectrum-notifications.alysonwalters22.workers.dev';
 
   // Starting points only: every [bracketed] blank must be filled in before sending.
   const quickTemplates = [
@@ -52,10 +53,8 @@ export default function AdminNotificationPanel() {
       return;
     }
 
-    // Get password from sessionStorage
-    const adminPassword = sessionStorage.getItem('adminAuth');
-    if (!adminPassword) {
-      setResult({ success: false, message: 'Not authenticated' });
+    if (!auth) {
+      setResult({ success: false, message: 'Not signed in' });
       return;
     }
 
@@ -63,11 +62,11 @@ export default function AdminNotificationPanel() {
     setResult(null);
 
     try {
-      const response = await fetch(`${WORKER_URL}/send-notification`, {
+      const response = await fetch(`${NOTIFY_URL}/send-notification`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${adminPassword}`,
+          'Authorization': authHeader(auth),
         },
         body: JSON.stringify({
           title,
@@ -76,7 +75,7 @@ export default function AdminNotificationPanel() {
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
         setResult({ 
@@ -92,11 +91,8 @@ export default function AdminNotificationPanel() {
         }, 3000);
       } else {
         if (response.status === 401) {
-          setResult({ success: false, message: 'Invalid password. Please log in again.' });
-          setTimeout(() => {
-            sessionStorage.removeItem('adminAuth');
-            window.location.reload();
-          }, 2000);
+          setResult({ success: false, message: auth.legacy ? 'Wrong password. Sign in again.' : 'Your session has ended. Sign in again.' });
+          setTimeout(() => onSignedOut?.(), 2000);
         } else {
           setResult({ success: false, message: data.error || 'Failed to send notification' });
         }

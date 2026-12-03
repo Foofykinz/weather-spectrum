@@ -1,9 +1,9 @@
 {
   "name": "cloudflare-worker",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "src/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node test/admin.test.mjs"
   },
   "keywords": [],
   "author": "",
@@ -11,5 +11,6 @@
   "description": "",
   "devDependencies": {
     "wrangler": "^4.59.2"
-  }
+  },
+  "type": "module"
 }
