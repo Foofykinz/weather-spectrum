@@ -14,11 +14,11 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 | Milestone | State |
 |---|---|
 | 1. Statistical correctness | Done December 3, 2026 |
-| 2. Reliability and security | Not started |
-| 3. Shared Spectrum data | Not started |
-| 4. Accounts and cloud projects | Not started |
-| 5. Subscriptions and entitlements | Not started |
-| 6. Release engineering | Not started |
+| 2. Reliability and security | Done December 3, 2026 (memory measurement of the statistics store: see finding 10) |
+| 3. Shared Spectrum data | Design done (docs/spectrum-data-integration.md); the API needs a Hail Spectrum change: not made |
+| 4. Accounts and cloud projects | Design done (docs/accounts-and-cloud.md); local revisions built |
+| 5. Subscriptions and entitlements | Module built and tested, wired to nothing (docs/entitlements.md) |
+| 6. Release engineering | Runner, CI proposal (not enabled), checklists (docs/release-checklist.md) |
 
 ## Findings
 
@@ -30,6 +30,12 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 | 4 | Summary maxima below the requested minimum | **Confirmed.** A 2010 map of hail "4 inches or larger" by state showed a value below 4 inches for 35 states (Iowa 3.5 in., ...); an EF-only EF4+ map by state showed a weaker rating for 35 states (counted with the code at 62229e0). | A maximum under a minimum it doesn't meet is "none" (status zero); map legend says "None this large/strong/fast" under a limit | "review 4" + SPC check (every state, 2010) |
 | 5 | Map and statistics apply a state's rating limit differently | **Confirmed**, and wider: maps used the whole-track rating, statistics the segment. Also found: national totals under a rating limit used state segments, so a two-state EF3 counted as "EF2 or weaker" and path length/deaths took only qualifying segments (2011: 1,624 vs 1,620 "EF2 or weaker"); unrated tornadoes and unsized reports were let through upper limits. | One rule by place (overall rating nationally; segment in a state; highest within an area), in the engine and the event layers, stated in Source and method and the layer's credit | "review 5" + SPC check (2011) |
 | 6 | Files not checked against the dataset version | **Confirmed.** Files carried `v` but nothing read it; files were fetched at fixed addresses. | Versioned addresses, `v` checked on every file, index re-read and one recompute after a mid-session update, "being updated" error otherwise; summary format in the file name and index | "review 6" (store with mixed versions) |
+| 7 | Admin sign-in marks the user signed in before the server checks | **Confirmed.** The page compared nothing: any password opened the panel, and the password was kept in sessionStorage and sent with every notification. | Server-checked sign-in (`POST /admin/session`, constant-time compare, HMAC-signed 4-hour sessions, failures limited to 5 per 10 min per hashed IP in KV, JSON audit lines); the page checks the session before showing the panel; no password kept; notification text checked on the server; legacy password accepted only until `ALLOW_LEGACY_ADMIN_PASSWORD=false` (deploy order in docs/release-checklist.md) | worker test 10/10; admin-auth 11/11 (every request answered by the test: nothing sent) |
+| 8 | Radar worker requests have no error handling, timeout or cleanup | **Confirmed.** A crashed or silent decoder left the radar "Checking for the latest scan" forever; network requests to NOAA, IEM, NWS and SPC had no deadline (a stalled body hung too). | workerClient.js (timeouts, crash and silence replace the worker, cancellation, answers checked); fetchTimeout.js deadlines covering the body on every upstream request, including inside the Level II worker; storm reports at the service's 10,000 cap refused instead of counted; the unused WeatherAlerts component (silent on failure) removed | test-radar 12/12; radar-smoke 3/3 (live, and with the Level II source cut off); forecast-m6 34/34; studio-audit 15/15 |
+| 9 | Studio.jsx about 5,700 lines | **Confirmed** (5,672). Not rewritten. One extraction where it fixed a defect: the three separate lists of "files a piece uses" (Delete, hourly cleanup, other tabs) disagreed; Delete missed the open piece's clip scenes and thumbnail photo, so a file the unsaved piece used could be deleted. | src/studio/mediaRefs.js, one list used by all three | test-studio (mediaRefs); composition-d (fails on the old code: the photo was deleted) |
+| 10 | Statistics store memory budget is an estimate | **Confirmed, and documented as such** (store.js says it bounds the cache, not the page). Measured below. | Kept; measurement recorded | see "Memory" |
+| 11 | Backups one JSON string with base64 media | **Confirmed.** Making a backup with a 100 MB clip peaked at about 220 MB of JS heap; restoring read the whole file as text; a failure half way left a partial restore. | Format 2 (binary container, CRC-32 per file and for the contents list, streaming-friendly, files referenced not copied: about 0 MB of heap for the same clip); restore in one transaction; format 1 still restores | test-composition 82/82; composition-f |
+| — | Found: the site's Permissions-Policy (Nov 28) blocked the microphone that voiceover recording (Nov 29) needs | **Confirmed** in Chrome (`allowsFeature('microphone')` false under the old header). Never visible in development (Vite doesn't apply `_headers`). | `microphone=(self)` | test-studio guards the header |
 | — | Existing SPC test "highest measured gust (MG and MS)" encoded the same wrong assumption as the code | Confirmed (a shared-logic test) | Rewritten from the csv with MG only | — |
 
 ### Missing data audit (Milestone 1)
@@ -46,6 +52,22 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 - Browser: stats-studio 35/35, stats-events 17/17.
 - Render parity against 62229e0 (reference captured this session from a worktree of that commit): 48 frames, largest difference 0.000%.
 
+### Milestone 2: dependencies and security review
+
+- `npm audit --omit=dev` (what ships): **0 vulnerabilities**. Dev tooling: Vite 4.5.14 has dev-server advisories (files outside the root readable through the dev server when it is exposed; esbuild's dev server answering any site). The site's dev script binds to localhost only; the fix is Vite 8, a major upgrade: **not done**, listed as a separate change.
+- Worker tooling: `npm audit fix` within wrangler 4 (4.170.0). Left: `ws` inside miniflare (wrangler's local simulator), whose only offered fix is downgrading to wrangler 3. The deployed Worker has no dependencies.
+- Reviewed: HTML injection sinks (two `innerHTML` uses, both constant text or a local blob URL), external links (constants or https-checked), uploads (images, audio, clips, fonts, GeoJSON, backups: parsed, size-limited, never executed), storage (no secrets kept in the browser; the admin session in sessionStorage only), headers (frame-ancestors, HSTS, nosniff, referrer policy, permissions; no full CSP: listed as a gap).
+- Found and fixed: the microphone blocked by Permissions-Policy (above).
+
+### Memory (Milestone 2)
+
+- Backups: 100 MB clip, JS heap peak while making the backup: about 220 MB (format 1, the old way) vs about 0 MB (format 2); restoring format 2: about 0 MB (Chrome, `Runtime.getHeapUsage` sampled every 20 ms; Blob storage is outside the JS heap and not counted).
+
+### Milestone 2 tests
+
+- Unit (`npm test`, scripts/test-all.mjs): test-stats 58 (with SPC files), test-composition 82, test-studio 13, test-forecast 37, test-radar 12, test-entitlements 9, worker 10.
+- Browser: admin-auth 11/11, radar-smoke 3/3, forecast-m6 34/34, studio-audit 15/15, composition-f 29/29 (backups, revisions, other tabs), composition-d (media library).
+
 ## Decisions made without the owner
 
 - Old saved queries with "measured" wind maxima now return measured gusts only (what they were labeled); kept values unchanged. One known value changes (New York 2017).
@@ -53,6 +75,13 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 - Rating limits by place (overall nationally, segment in a state, highest within an area).
 - Versioning by checked versions and versioned addresses, one version deployed at a time (no side-by-side copies of the 42 MB of records).
 
+- Admin sessions last 4 hours; 5 failed sign-ins per 10 minutes per (hashed) address; the legacy password path stays on until the owner sets `ALLOW_LEGACY_ADMIN_PASSWORD=false` after deploying, so the live admin page keeps working during the switch.
+- Census lookup returns no population instead of a made-up number when Census has none.
+- Request deadlines: 20 s for most NOAA/NWS/IEM/SPC requests, 45 s for Level II range requests, 120 s for a whole Level II file, 90 s for a Level II decode; Level III decode 30 s, view 20 s.
+- Backups are made in format 2 only (a `.wsbackup` file); an older Studio can't read them (one version of the site is deployed at a time).
+- Revisions on projects are recorded from now on (`rev`, `baseRev`); nothing uses them yet.
+- Entitlement plans in code are an example, gating nothing.
+
 ## Next step
 
-Milestone 2: admin sign-in, radar worker resilience, upstream timeouts, backups, dependency audit, Studio.jsx extractions, memory.
+The final report (docs/commercial-readiness-report.md). What is left needs the owner: see its "Decisions needing approval".

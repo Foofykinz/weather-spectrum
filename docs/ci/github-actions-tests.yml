@@ -1,0 +1,46 @@
+# PROPOSAL ONLY: not enabled. To enable, the owner copies this file to
+# .github/workflows/tests.yml. GitHub Actions is free for public repositories;
+# private repositories get a monthly allowance of free minutes on GitHub's
+# standard runners (check the account's plan before enabling). This workflow
+# uses only standard Linux runners and no paid services or secrets.
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Unit suites (the SPC raw-file checks need the csv files: run them before a data rebuild, locally).
+      - run: node scripts/test-all.mjs
+      - run: npm audit --omit=dev --audit-level=high
+  browser:
+    # The offline browser suites against the built site (no live NOAA data, so results don't depend on the weather).
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx vite --port 5199 --strictPort --host 127.0.0.1 &
+      - run: for i in $(seq 60); do curl -sf http://127.0.0.1:5199 >/dev/null && break; sleep 1; done
+      # scripts/e2e/cdp.mjs finds Chrome through CHROME (ubuntu-latest has google-chrome installed).
+      - run: CHROME=$(which google-chrome) node scripts/test-all.mjs --e2e --offline --base http://127.0.0.1:5199 --scratch ${{ runner.temp }}/e2e
