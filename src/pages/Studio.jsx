@@ -3326,6 +3326,15 @@ export default function Studio() {
     </label>
   );
   // A forecast post's title and second line: yours when you type them (on the canvas or here).
+  // The text to post with a graphic (post or briefing): its words, callouts, facts and every source shown.
+  const postTextFor = (parts, callouts = []) =>
+    parts
+      ? postTextOf(
+          { ...parts, factLines: [...callouts.map((c) => String(c.text || '')), ...(parts.factLines || [])], credit: `${parts.credit || ''}${addedCredit(null, true)}` },
+          brief,
+          T.footName || (T.branded ? '' : 'theweatherspectrum.com'),
+        )
+      : '';
   const postWords = isPost && !isBriefing && !isForecast && video?.parts?.kind === 'post' && (
     <div className="space-y-1.5">
       <input
@@ -3345,7 +3354,7 @@ export default function Studio() {
         aria-label="Second line"
       />
       <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words. You can also double-click them on the preview.</p>
-      <PostText text={postTextOf(video.parts ? { ...video.parts, credit: `${video.parts.credit || ''}${addedCredit(null, true)}` } : video.parts, brief, T.footName || (T.branded ? '' : 'theweatherspectrum.com'))} onCopied={setMessage} />
+      <PostText text={postTextFor(video.parts)} onCopied={setMessage} />
     </div>
   );
   const briefingWords = isBriefing && video?.briefing && (
@@ -3405,6 +3414,7 @@ export default function Studio() {
           Add callout
         </button>
       )}
+      <PostText text={postTextFor(video.parts, video.noCallouts ? [] : video.callouts)} onCopied={setMessage} />
     </>
   );
   const thumbPhotoFile = useRef(null);
