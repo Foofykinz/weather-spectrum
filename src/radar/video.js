@@ -24,7 +24,7 @@ export async function recordVideo(frames, { frameMs = 400, holdMs = 1600, loops 
   const total = plan.reduce((s, [, ms]) => s + ms, 0);
 
   const stream = canvas.captureStream(30);
-  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 });
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 4e6 });
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise((r) => (rec.onstop = r));

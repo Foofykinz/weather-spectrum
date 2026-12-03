@@ -226,7 +226,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
       setVid({ status: 'error', msg: err.message || 'The video could not be made.' });
     }
   };
-  const videoFile = () => new File([vid.blob], fileName().replace(/\.png$/, `.${vid.ext}`), { type: vid.blob.type });
+  const videoFile = () => new File([vid.blob], fileName().replace(/\.jpg$/, `.${vid.ext}`), { type: vid.blob.type });
   // Phones: the share sheet (its Save Video puts it in Photos or the gallery);
   // a plain download of a video often fails there or lands out of sight.
   const saveVideo = async () => {
@@ -256,12 +256,12 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
 
   const fileName = () => {
     const t = base.time.toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
-    return `radar-${base.station?.icao || 'national'}-${t}Z.png`;
+    return `radar-${base.station?.icao || 'national'}-${t}Z.jpg`;
   };
   const toBlob = () =>
     new Promise((res, rej) => {
       try {
-        preview.current.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/png');
+        preview.current.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/jpeg', 0.9); // JPEG: a radar PNG runs to several MB, too big for some social uploads
       } catch (err) {
         rej(err);
       }
@@ -312,10 +312,10 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
         const si = { ...base, ...sv, tz: zone, warnings: arrange(sv.warnings) };
         drawPost(c, snap, sc, si, { ...drawOpts, size: s, headline: headline ?? defaultHeadline(si), subline: subline ?? defaultSubline(si) }, legendImg);
         addMarks(c, s, snap, sc);
-        const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/png'));
-        files.push({ name: fileName().replace(/\.png$/, `-${s.id}.png`), blob });
+        const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/jpeg', 0.9));
+        files.push({ name: fileName().replace(/\.jpg$/, `-${s.id}.jpg`), blob });
       }
-      setMessage(await saveAll(files, fileName().replace(/\.png$/, '-all-sizes.zip')));
+      setMessage(await saveAll(files, fileName().replace(/\.jpg$/, '-all-sizes.zip')));
     } catch (err) {
       blobError(err);
     } finally {
@@ -323,7 +323,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
     }
   };
 
-  const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] });
+  const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] });
   const share = async () => {
     let blob;
     try {
@@ -333,7 +333,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
     }
     const copied = await copyCaption(true);
     try {
-      await navigator.share({ files: [new File([blob], fileName(), { type: 'image/png' })], text: captionText });
+      await navigator.share({ files: [new File([blob], fileName(), { type: 'image/jpeg' })], text: captionText });
       setMessage(copied ? 'Caption copied too: paste it into the post.' : null);
     } catch (err) {
       if (err.name !== 'AbortError') setMessage("Sharing didn't work here. Use Save image instead.");
