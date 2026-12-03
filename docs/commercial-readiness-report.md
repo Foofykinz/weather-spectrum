@@ -1,6 +1,6 @@
 # Weather Spectrum Studio: production hardening and commercial readiness (report)
 
-For the project owner. December 3, 2026. The work started from commit `62229e0` (the commit the independent review looked at) and ended at the commits listed in section 20. Everything is in local commits. **Nothing was pushed or deployed**, no production data or Cloudflare setting was touched, no paid service was added, and Hail Spectrum was only read.
+For the project owner. December 3, 2026. The work started from commit `62229e0` (the commit the independent review looked at) and ended at the commits listed in section 20. With your approval, everything was pushed to `main` on December 3 (the site deploys from it). The notification Worker is not deployed. No production data or Cloudflare setting was touched, no paid service was added, and Hail Spectrum was only read.
 
 Details are in these files: docs/commercial-readiness-progress.md (findings, tests and decisions, kept as the work went), docs/spectrum-data-integration.md, docs/accounts-and-cloud.md, docs/entitlements.md and docs/release-checklist.md.
 
@@ -174,11 +174,11 @@ All pass.
 | composition-f | 29/29 |
 | composition-d | 95/96 in a full run, see below |
 
-The one composition-d failure was a timing wait for a preview picture under load. The test now waits for the picture, and that section passed 9 of 9 twice; the full suite was not rerun after that fix.
+The one composition-d failure was a timing wait for a preview picture under load. The test now waits for the picture; in the final run below composition-d passed 96 of 96.
 
 **After the owner's Studio fixes (December 3, final run):** composition-a 20, -b 31, -c 39, -d 96, -e 24, -f 29, forecast-m6 38, inline-text 18, stats-studio 35, studio-audit 15, studio-tour 27: all passed; unit suites 7/7.
 
-**Not run in this work:** composition-a, -b, -c and -e; forecast-m1 to m5; forecast-seo; inline-text; studio-tour. None of them covers code changed after Milestone 1. The full suite of all browser tests takes 40-50 minutes; run it before a deploy (`npm test -- --e2e --base <url>`).
+**Not run in this work:** forecast-m1 to m5 and forecast-seo. None of them covers code changed after Milestone 1. The full suite of all browser tests takes 40-50 minutes; run it before a deploy (`npm test -- --e2e --base <url>`).
 
 ## 13. Performance and memory
 
@@ -258,7 +258,7 @@ All of them are in the progress file. The main ones:
 10. Upgrading to Vite 8.
 11. Whether "measured" wind keeps its new meaning.
 
-## 20. Local commits (none pushed)
+## 20. Commits (pushed to main December 3)
 
 | Commit | What |
 |---|---|
