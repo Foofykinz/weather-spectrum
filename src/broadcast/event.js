@@ -3,6 +3,7 @@
 // warning itself (location and motion, hazard, source, impacts, towns in the
 // path); nothing is written by us.
 
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 const IEM = 'https://mesonet.agron.iastate.edu';
 
 // Serious enough to interrupt the tour. Ordinary severe thunderstorm,
@@ -69,7 +70,7 @@ export function pastDetails(w, t) {
   if (!pastCache.has(url)) {
     pastCache.set(
       url,
-      fetch(url)
+      fetchBuffered(url)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null)
     );

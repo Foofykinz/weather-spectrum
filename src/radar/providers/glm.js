@@ -6,6 +6,7 @@
 // update (see GlmLayer) and only new 20-second chunks are downloaded (about
 // six per minute across both satellites, a few KB each).
 
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 export const GLM_BASE = (import.meta.env.VITE_GLM_URL || 'https://weather-spectrum-glm.alysonwalters22.workers.dev').replace(/\/$/, '');
 
 export const GLM_ATTRIBUTION =
@@ -24,19 +25,19 @@ export function createGlmStore() {
 
   async function refresh(signal) {
     if (!chunks.size) {
-      const res = await fetch(`${GLM_BASE}/window.json`, { signal });
+      const res = await fetchBuffered(`${GLM_BASE}/window.json`, { signal });
       if (!res.ok) throw new Error(`Lightning service returned ${res.status}.`);
       const win = await res.json();
       win.chunks.forEach(add);
       return summary(win.generated);
     }
-    const res = await fetch(`${GLM_BASE}/index.json`, { signal });
+    const res = await fetchBuffered(`${GLM_BASE}/index.json`, { signal });
     if (!res.ok) throw new Error(`Lightning service returned ${res.status}.`);
     const index = await res.json();
     const missing = index.chunks.filter((c) => !chunks.has(c.path));
     const loaded = await Promise.all(
       missing.map(async (c) => {
-        const r = await fetch(`${GLM_BASE}/${c.path}`, { signal });
+        const r = await fetchBuffered(`${GLM_BASE}/${c.path}`, { signal });
         return r.ok ? r.json() : null;
       })
     );

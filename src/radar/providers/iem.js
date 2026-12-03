@@ -8,6 +8,7 @@
 // freely; attribution is requested; no warranty of accuracy is given.
 // https://mesonet.agron.iastate.edu/disclaimer.php
 
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 const IEM = 'https://mesonet.agron.iastate.edu';
 
 export const IEM_ATTRIBUTION =
@@ -38,7 +39,7 @@ export async function fetchIemScanTimes(site, product, count, signal, end = new 
   const start = new Date(end.getTime() - 3 * 3600e3);
   const iso = (d) => d.toISOString().slice(0, 16) + 'Z';
   const url = `${IEM}/json/radar.py?operation=list&radar=${site}&product=${product}&start=${iso(start)}&end=${iso(end)}`;
-  const res = await fetch(url, { signal });
+  const res = await fetchBuffered(url, { signal });
   if (!res.ok) throw new Error(`Radar scan list returned ${res.status}.`);
   const { scans = [] } = await res.json();
   return scans.map((s) => new Date(s.ts)).filter((d) => !Number.isNaN(d.getTime())).slice(-count);
@@ -57,7 +58,7 @@ export async function fetchIemLatest(site, product, signal) {
       : `${IEM}/data/gis/images/4326/ridge/${site}/${product}_0.json`;
 
   // 'no-cache' = always check with the server, but allow a cheap "not modified" reply.
-  const res = await fetch(url, { cache: 'no-cache', signal });
+  const res = await fetchBuffered(url, { cache: 'no-cache', signal });
   if (res.status === 404) {
     const err = new Error('No recent data for this radar.');
     err.code = 'NO_DATA';

@@ -8,6 +8,7 @@
 // product layer and its recent scan times, so we read the newest scan time
 // from there and pin the imagery to it.
 
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 const NWS = 'https://opengeo.ncep.noaa.gov/geoserver';
 
 export const NWS_ATTRIBUTION =
@@ -29,7 +30,7 @@ function fetchCapabilities(icao) {
   const hit = cache.get(icao);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.promise;
   const url = `${NWS}/${workspace(icao)}/ows?service=WMS&version=1.3.0&request=GetCapabilities`;
-  const promise = fetch(url).then(async (res) => {
+  const promise = fetchBuffered(url).then(async (res) => {
     if (res.status === 404) {
       const err = new Error('This radar is not available from the NWS map service.');
       err.code = 'NO_DATA';

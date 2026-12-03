@@ -6,6 +6,7 @@
 
 import L from 'leaflet';
 import { warningsAt } from '../radar/providers/warnings';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 const NWS = 'https://api.weather.gov/alerts/active';
 const IEM_ZONES = 'https://mesonet.agron.iastate.edu/api/1/vtec/county_zone.geojson';
@@ -67,7 +68,7 @@ function toAlert(f) {
 
 async function fetchAlerts(signal) {
   const events = encodeURIComponent(ZONE_TYPES.map((t) => t.event).join(','));
-  const r = await fetch(`${NWS}?status=actual&event=${events}`, { signal, headers: { Accept: 'application/geo+json' } });
+  const r = await fetchBuffered(`${NWS}?status=actual&event=${events}`, { signal, headers: { Accept: 'application/geo+json' } });
   if (!r.ok) throw new Error(`NWS alerts failed (${r.status})`);
   const feats = ((await r.json()).features || []).filter((f) => f.properties.status === 'Actual' && BY_EVENT.has(f.properties.event));
   // An update replaces the message it references.
@@ -85,7 +86,7 @@ let shapesAt = 0;
 async function loadShapes(ugcs, signal) {
   if (ugcs.every((u) => shapes.has(u)) || Date.now() - shapesAt < SHAPES_MIN_MS) return;
   shapesAt = Date.now();
-  const r = await fetch(IEM_ZONES, { signal });
+  const r = await fetchBuffered(IEM_ZONES, { signal });
   if (!r.ok) throw new Error(`Zone outlines failed (${r.status})`);
   for (const f of (await r.json()).features || []) {
     const ph = f.properties?.phenomena;

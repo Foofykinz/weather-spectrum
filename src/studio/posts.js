@@ -5,6 +5,7 @@ import {
   preloadBackdrop, withImagery, cityList, loadCities, font, S, wrapText, viewCam, absolute, BELOW_Y,
 } from './canvas';
 import { listNames, inside } from './live';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 // Static forecast posts (1080 x 1350, for Facebook and Instagram feeds), all
 // from official forecasts, drawn as issued:
@@ -27,7 +28,7 @@ const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 // 1-5: 8.1 MB down to 3.5 MB).
 async function queryLayer(service, id) {
   const url = `${MS}/${service}/MapServer/${id}/query?where=1%3D1&outFields=*&outSR=4326&geometryPrecision=5&f=geojson`;
-  const res = await fetch(url);
+  const res = await fetchBuffered(url);
   if (!res.ok) throw new Error(`NOAA map service returned ${res.status}`);
   const j = await res.json();
   if (j.error) throw new Error(j.error.message || 'NOAA map service error');
@@ -187,7 +188,7 @@ const fillLayer = (id, feats, colorOf, alpha = 0.55) => ({
 const D48 = 'https://www.spc.noaa.gov/products/exper/day4-8';
 export async function loadSevere(day) {
   if (day <= 3) return { day, outlook: await fetchOutlook(day) };
-  const res = await fetch(`${D48}/day${day}prob.lyr.geojson`);
+  const res = await fetchBuffered(`${D48}/day${day}prob.lyr.geojson`);
   if (!res.ok) throw new Error(`SPC returned ${res.status}`);
   const j = await res.json();
   return { day, d48: j };
@@ -392,13 +393,13 @@ async function cityForecast(c) {
   if (!pointCache.has(key)) {
     pointCache.set(
       key,
-      fetch(`https://api.weather.gov/points/${key}`, { headers: { Accept: 'application/geo+json' } })
+      fetchBuffered(`https://api.weather.gov/points/${key}`, { headers: { Accept: 'application/geo+json' } })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`NWS ${r.status}`))))
         .then((j) => j.properties.forecast)
     );
   }
   const url = await pointCache.get(key);
-  const r = await fetch(url, { headers: { Accept: 'application/geo+json' } });
+  const r = await fetchBuffered(url, { headers: { Accept: 'application/geo+json' } });
   if (!r.ok) throw new Error(`NWS ${r.status}`);
   return (await r.json()).properties.periods || [];
 }

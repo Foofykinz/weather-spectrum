@@ -20,60 +20,30 @@ const BUCKET = 'https://unidata-nexrad-level3.s3.amazonaws.com';
 
 import { glRadarSupported } from '../gl/support';
 import { archiveFetch } from '../savedData';
+import { workerClient } from '../workerClient';
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 export const LEVEL3_ATTRIBUTION =
   'Radar: NOAA NEXRAD Level III via <a href="https://registry.opendata.aws/noaa-nexrad/" target="_blank" rel="noopener noreferrer">NODD/Unidata</a>';
 
-// ---- background worker (created on first use only)
-let worker = null;
-let nextId = 1;
-const pending = new Map();
-function getWorker() {
-  if (!worker) {
-    worker = new Worker(new URL('../level3/worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = (e) => {
-      const job = pending.get(e.data.id);
-      if (!job) return;
-      pending.delete(e.data.id);
-      if (e.data.ok) job.resolve(e.data);
-      else job.reject(new Error(e.data.error));
-    };
-  }
-  return worker;
-}
+// ---- background workers (created on first use only). Every request ends: an
+// answer, an error or a timeout; a crashed or silent worker is replaced (workerClient.js).
+const newL3Worker = () => new Worker(new URL('../level3/worker.js', import.meta.url), { type: 'module' });
+const hasImage = (d) => !!d.image?.rgba && d.image.width > 0 && d.image.height > 0;
+const decoder = workerClient(newL3Worker, { name: 'Level III decoder', timeout: 30000 });
 function runWorker(buffer, colors, maxSize) {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    getWorker().postMessage({ id, buffer, colors, maxSize }, [buffer]);
-  });
+  return decoder.call({ buffer, colors, maxSize }, { transfer: [buffer], accept: (d) => hasImage(d) && !!d.meta });
 }
 
 // Second worker for sharp zoomed-in redraws, so they never wait behind a
 // scan being decoded (and vice versa).
-let viewWorker = null;
-const viewPending = new Map();
+const viewer = workerClient(newL3Worker, { name: 'Level III view drawer', timeout: 20000 });
 const viewSent = new WeakSet(); // scans this worker already has
 let viewCurrent = null;
-function getViewWorker() {
-  if (!viewWorker) {
-    viewWorker = new Worker(new URL('../level3/worker.js', import.meta.url), { type: 'module' });
-    viewWorker.onmessage = (e) => {
-      const job = viewPending.get(e.data.id);
-      if (!job) return;
-      viewPending.delete(e.data.id);
-      if (e.data.ok) job.resolve(e.data.image);
-      else job.reject(new Error(e.data.error));
-    };
-  }
-  return viewWorker;
-}
 
 // Draw a decoded scan for one map area at the given pixel size (the area on
 // screen when zoomed in). Same bin-exact drawing as the overview image.
-export function renderLevel3View(radial, bounds, width, height) {
-  const w = getViewWorker();
-  const id = nextId++;
+export function renderLevel3View(radial, bounds, width, height, retried = false) {
   // The worker keeps one scan; send the data only when it changes.
   let scan = null;
   if (viewCurrent !== radial || !viewSent.has(radial)) {
@@ -82,15 +52,17 @@ export function renderLevel3View(radial, bounds, width, height) {
     viewSent.add(radial);
     viewCurrent = radial;
   }
-  return new Promise((resolve, reject) => {
-    viewPending.set(id, { resolve, reject });
-    w.postMessage({ type: 'view', id, key: radial.key, scan, colors: radial.colors, bounds, width, height });
-  }).catch((err) => {
-    if (err.message !== 'missing-scan') throw err;
-    viewSent.delete(radial); // worker was given another scan meanwhile: resend
-    viewCurrent = null;
-    return renderLevel3View(radial, bounds, width, height);
-  });
+  return viewer
+    .call({ type: 'view', key: radial.key, scan, colors: radial.colors, bounds, width, height }, { accept: hasImage })
+    .then((d) => d.image)
+    .catch((err) => {
+      viewSent.delete(radial);
+      viewCurrent = null;
+      // The worker was given another scan meanwhile, or was replaced: send this one again, once.
+      const resend = err.message === 'missing-scan' || err.code === 'WORKER_CRASHED' || err.code === 'WORKER_RESTARTED';
+      if (!resend || retried) throw err;
+      return renderLevel3View(radial, bounds, width, height, true);
+    });
 }
 
 // ---- newest file for a radar + product, e.g. ("TLX", "N0C")
@@ -102,7 +74,7 @@ async function latestKey(site, code, signal) {
   const now = new Date();
   // Look in the current UTC hour first, then the previous one.
   for (const d of [now, new Date(now.getTime() - 3600e3)]) {
-    const res = await fetch(`${BUCKET}/?list-type=2&prefix=${hourPrefix(site, code, d)}`, { signal, cache: 'no-store' });
+    const res = await fetchBuffered(`${BUCKET}/?list-type=2&prefix=${hourPrefix(site, code, d)}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`Level III archive returned ${res.status}.`);
     const keys = [...(await res.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
     if (keys.length) return keys.sort()[keys.length - 1];
@@ -158,7 +130,7 @@ const angleCache = new Map(); // file key -> elevation angle (deg)
 
 async function readElevation(key, signal) {
   if (angleCache.has(key)) return angleCache.get(key);
-  const res = await fetch(`${BUCKET}/${key}`, { signal, headers: { Range: 'bytes=0-399' } });
+  const res = await fetchBuffered(`${BUCKET}/${key}`, { signal, headers: { Range: 'bytes=0-399' } });
   if (!res.ok) throw new Error(`Level III archive returned ${res.status}.`);
   const b = new Uint8Array(await res.arrayBuffer());
   let mh = -1;
@@ -219,7 +191,7 @@ async function processScan(key, colors, maxSize) {
 
   const t0 = performance.now();
   // Not cancellable: the result is shared through the cache and in-flight map.
-  const res = await fetch(`${BUCKET}/${key}`);
+  const res = await fetchBuffered(`${BUCKET}/${key}`);
   if (!res.ok) throw new Error(`Level III archive returned ${res.status}.`);
   const buffer = await res.arrayBuffer();
   const t1 = performance.now();

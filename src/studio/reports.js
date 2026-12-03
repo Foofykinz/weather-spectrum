@@ -4,6 +4,7 @@ import {
   createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, font, S,
 } from './canvas';
 import { cardRows, zoneForStates, timeIn, plural, listNames } from './live';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 // "Storm reports" short: the tornado, hail and wind reports NWS offices
 // logged for one storm day (12Z to 12Z, as the Storm Prediction Center counts
@@ -12,6 +13,7 @@ import { cardRows, zoneForStates, timeIn, plural, listNames } from './live';
 // once, so the counts are reports, not storms.
 
 const LSR = 'https://mesonet.agron.iastate.edu/geojson/lsr.geojson';
+export const LSR_CAP = 10000;
 const KINDS = {
   TORNADO: { id: 'tornado', label: 'Tornado', color: '#ef4444', r: 11 },
   'TSTM WND GST': { id: 'wind', label: 'Wind', color: '#3b82f6', r: 8 },
@@ -29,9 +31,12 @@ export function stormDay(at = new Date(), back = 0) {
 
 export async function loadStormReports({ start, end }) {
   const iso = (d) => d.toISOString().slice(0, 16) + 'Z';
-  const res = await fetch(`${LSR}?sts=${iso(start)}&ets=${iso(end)}`);
+  const res = await fetchBuffered(`${LSR}?sts=${iso(start)}&ets=${iso(end)}`);
   if (!res.ok) throw new Error(`Storm reports returned ${res.status}`);
   const json = await res.json();
+  // The service stops at 10,000 reports (of every kind) without saying so: a list that
+  // reached it may be missing reports, so its counts would be wrong.
+  if ((json.features || []).length >= LSR_CAP) throw Object.assign(new Error(`The storm report service returned its limit of ${LSR_CAP.toLocaleString('en-US')} reports for these times, so the list may be incomplete. Choose a shorter time.`), { code: 'TRUNCATED' });
   return (json.features || [])
     .map((f) => f.properties)
     .filter((p) => KINDS[p.typetext] && Number.isFinite(p.lon) && Number.isFinite(p.lat))

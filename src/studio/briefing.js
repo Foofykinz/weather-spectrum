@@ -5,6 +5,7 @@ import {
 } from './canvas';
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 // Forecast briefings: 1080 x 1350 posts with a header band, the map edge to
 // edge (state names, city names), labeled callouts pointing at the area, and
@@ -301,7 +302,7 @@ async function nwsJson(url) {
   for (let tries = 0; tries < 3; tries++) {
     if (tries) await new Promise((res) => setTimeout(res, 2000 * tries));
     try {
-      const r = await fetch(url, { headers: { Accept: 'application/geo+json' } });
+      const r = await fetchBuffered(url, { headers: { Accept: 'application/geo+json' } });
       if (r.ok) return await r.json();
       last = new Error(`NWS returned ${r.status}`);
     } catch (err) {
@@ -362,7 +363,7 @@ const decode = (raw) => {
 let zonesP = null;
 let countiesP = null;
 const outlines = (url, cache) =>
-  fetch(url).then((r) => {
+  fetchBuffered(url).then((r) => {
     if (!r.ok) throw new Error(`${url} returned ${r.status}`);
     return r.json();
   }).then(decode).catch((err) => {
@@ -472,7 +473,7 @@ export const THREATS = [
   { id: 'hail', label: 'Large hail', word: 'large hail', callout: 'Large hail possible' },
 ];
 export async function loadThreat(day, kind) {
-  const r = await fetch(`${SPC}/day${day}otlk_${kind}.lyr.geojson`);
+  const r = await fetchBuffered(`${SPC}/day${day}otlk_${kind}.lyr.geojson`);
   if (!r.ok) throw new Error(`SPC returned ${r.status}`);
   return { geo: await r.json(), day, kind };
 }

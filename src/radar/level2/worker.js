@@ -2,6 +2,7 @@
 // files), decompress and index them, and hand out single tilts of single
 // moments (also drawn as an overview image, for browsers without WebGL2).
 
+import { readTimed, fetchBuffered, deadline, FetchTimeoutError } from '../../utils/fetchTimeout.js';
 import { indexVolume, indexBlocks, recordsOf, tiltsFor, sweepMoment } from './decode';
 import { bunzip } from './bunzip.js';
 import { liveVolumes, previousVolume } from './live';
@@ -21,11 +22,10 @@ function siteFor(key) {
 
 function archiveVolume(key) {
   if (!volumes.has(key)) {
-    const job = fetch(`${BUCKET}/${key}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Level II archive returned ${r.status}.`);
-        return r.arrayBuffer();
-      })
+    const job = readTimed(`${BUCKET}/${key}`, (r) => {
+      if (!r.ok) throw new Error(`Level II archive returned ${r.status}.`);
+      return r.arrayBuffer();
+    }, { timeout: 120000 })
       .then((buf) => indexVolume(buf, siteFor(key)));
     job.catch(() => volumes.delete(key));
     volumes.set(key, job);
@@ -74,45 +74,59 @@ async function archiveSweep(key, moment, want) {
   if (key.endsWith('.gz')) {
     // Older files: gzip around ~45 MB of raw messages. Unzip while
     // downloading and stop once the tilt is complete.
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`Level II archive returned ${r.status}.`);
+    // A stalled download ends (the stream is read below; the deadline covers it).
+    const dl = deadline(120000);
+    const r = await fetch(url, { signal: dl.signal }).catch((err) => {
+      dl.cancel();
+      throw dl.timedOut() ? new FetchTimeoutError(url, 120000) : err;
+    });
+    if (!r.ok) {
+      dl.cancel();
+      throw new Error(`Level II archive returned ${r.status}.`);
+    }
     const reader = r.body.pipeThrough(new DecompressionStream('gzip')).getReader();
     let buf = new Uint8Array(8 << 20);
     let len = 0;
     let checked = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (value) {
-        if (len + value.length > buf.length) {
-          const bigger = new Uint8Array(Math.max(buf.length * 2, len + value.length));
-          bigger.set(buf.subarray(0, len));
-          buf = bigger;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) {
+          if (len + value.length > buf.length) {
+            const bigger = new Uint8Array(Math.max(buf.length * 2, len + value.length));
+            bigger.set(buf.subarray(0, len));
+            buf = bigger;
+          }
+          buf.set(value, len);
+          len += value.length;
         }
-        buf.set(value, len);
-        len += value.length;
+        if (done || len - checked >= 4 << 20) {
+          checked = len;
+          let vol = null;
+          try {
+            vol = indexBlocks(recordsOf(buf.subarray(0, len)), done, siteFor(key));
+          } catch (err) {
+            if (done) throw err;
+          }
+          const pick = vol && choose(vol, done);
+          if (pick) {
+            reader.cancel().catch(() => {});
+            return { vol, pick };
+          }
+          if (done) throw new Error('This product is not in this volume.');
+        }
       }
-      if (done || len - checked >= 4 << 20) {
-        checked = len;
-        let vol = null;
-        try {
-          vol = indexBlocks(recordsOf(buf.subarray(0, len)), done, siteFor(key));
-        } catch (err) {
-          if (done) throw err;
-        }
-        const pick = vol && choose(vol, done);
-        if (pick) {
-          reader.cancel().catch(() => {});
-          return { vol, pick };
-        }
-        if (done) throw new Error('This product is not in this volume.');
-      }
+    } catch (err) {
+      throw dl.timedOut() ? new FetchTimeoutError(url, 120000) : err;
+    } finally {
+      dl.cancel();
     }
   }
   let bytes = new Uint8Array(0);
   let total = Infinity;
   const more = async () => {
     if (bytes.length >= total) return false;
-    const r = await fetch(url, { headers: { Range: `bytes=${bytes.length}-${bytes.length + STEP - 1}` } });
+    const r = await fetchBuffered(url, { headers: { Range: `bytes=${bytes.length}-${bytes.length + STEP - 1}` }, timeout: 45000 });
     if (r.status === 416) return false;
     if (!r.ok) throw new Error(`Level II archive returned ${r.status}.`);
     const m = /\/(\d+)$/.exec(r.headers.get('Content-Range') || '');

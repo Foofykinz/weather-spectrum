@@ -4,6 +4,7 @@
 // Each feature is one warning as first issued: its polygon, office, counties
 // and times. A tornado warning is not a confirmed tornado.
 
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 const API = 'https://mesonet.agron.iastate.edu/api/1/vtec/sbw_interval.geojson';
 export const FIRST_YEAR = 2002;
 
@@ -111,7 +112,7 @@ export function loadTornadoWarnings(p, now = new Date()) {
     const url = `${API}?begints=${stamp(a)}&endts=${stamp(b)}&ph=TO&only_new=true`;
     cache.set(
       id,
-      fetch(url)
+      fetchBuffered(url)
         .then((r) => {
           if (!r.ok) throw new Error(`The warning archive returned ${r.status}`);
           return r.json();

@@ -9,6 +9,7 @@
 // keeps every polygon update with the minutes it was valid); watch areas are
 // rebuilt from the NWS API's message history.
 import { archiveFetch } from '../savedData';
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 const NWS = 'https://api.weather.gov/alerts';
 const IEM_SBW = 'https://mesonet.agron.iastate.edu/geojson/sbw.py';
@@ -118,7 +119,7 @@ function newestPerEvent(features, now) {
 }
 
 async function getJson(url, signal, get = fetch) {
-  const res = await get(url, { signal, headers: { Accept: 'application/geo+json' } });
+  const res = await fetchBuffered(url, { signal, headers: { Accept: 'application/geo+json' } }, get);
   if (!res.ok) throw new Error(`${new URL(url).hostname} request failed (${res.status})`);
   return res.json();
 }

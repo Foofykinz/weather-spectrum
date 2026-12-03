@@ -6,31 +6,20 @@
 import { buildAzimuthTable } from '../level3/geometry';
 import { glRadarSupported } from '../gl/support';
 import { archiveFetch } from '../savedData';
+import { workerClient } from '../workerClient';
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 const BUCKET = 'https://unidata-nexrad-level2.s3.amazonaws.com';
 export const LEVEL2_ATTRIBUTION =
   'Radar: NOAA NEXRAD Level II via <a href="https://registry.opendata.aws/noaa-nexrad/" target="_blank" rel="noopener noreferrer">NODD/Unidata</a>';
 
-let worker = null;
-let nextId = 1;
-const pending = new Map();
-function call(msg) {
-  if (!worker) {
-    worker = new Worker(new URL('../level2/worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = (e) => {
-      const job = pending.get(e.data.id);
-      if (!job) return;
-      pending.delete(e.data.id);
-      if (e.data.ok) job.resolve(e.data);
-      else job.reject(Object.assign(new Error(e.data.error), { code: e.data.code }));
-    };
-  }
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, ...msg });
-  });
-}
+// The decoding worker (created on first use). Every request ends: an answer, an
+// error, or a timeout; a crashed or silent worker is replaced (workerClient.js).
+// Downloading a whole archived volume can take a while on a slow connection.
+const level2 = workerClient(() => new Worker(new URL('../level2/worker.js', import.meta.url), { type: 'module' }), { name: 'Level II decoder', timeout: 90000 });
+const hasTilts = (d) => Array.isArray(d.tilts);
+const hasScan = (d) => d.unchanged === true || (!!d.meta && !!d.image?.rgba && d.image.width > 0 && d.image.height > 0);
+const call = (msg, signal) => level2.call(msg, { signal, accept: msg.type === 'tilts' || msg.type === 'livetilts' ? hasTilts : hasScan });
 
 const pad = (n) => String(n).padStart(2, '0');
 const dayPrefix = (icao, d) => `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}/${icao}/`;
@@ -42,7 +31,7 @@ async function listKeys(prefix, startAfter, signal) {
   const url = `${BUCKET}/?list-type=2&prefix=${prefix}${startAfter ? `&start-after=${startAfter}` : ''}`;
   // Finished days (archive) can come from a saved copy; today's list changes.
   const past = !startAfter && prefix.slice(0, 10) < new Date().toISOString().slice(0, 10).replace(/-/g, '/');
-  const res = await (past ? archiveFetch : fetch)(url, { signal, cache: 'no-store' });
+  const res = await fetchBuffered(url, { signal, cache: 'no-store' }, past ? archiveFetch : fetch);
   if (!res.ok) throw new Error(`Level II archive returned ${res.status}.`);
   // Volumes end in _V0x (older ones in _V0x.gz, and before 2008 just .gz);
   // _MDM files are metadata only. Files under 100 KB are fragments of a
@@ -89,7 +78,7 @@ export const level2KeyTime = (key) => {
 // Tilts in the newest volume for a moment: [{ tilt: '0.5', elevation }]
 export async function listLevel2Tilts(site, moment, signal) {
   const key = await latestLevel2Key(site.icao, signal);
-  return (await call({ type: 'tilts', key, moment })).tilts;
+  return (await call({ type: 'tilts', key, moment }, signal)).tilts;
 }
 
 // ---- real time (chunk feed): the newest finished tilt, typically 1-3
@@ -97,7 +86,7 @@ export async function listLevel2Tilts(site, moment, signal) {
 // Radars missing from the real-time feed fall back to the archive files.
 export async function listLevel2LiveTilts(site, moment, signal) {
   try {
-    return (await call({ type: 'livetilts', icao: site.icao, moment })).tilts;
+    return (await call({ type: 'livetilts', icao: site.icao, moment }, signal)).tilts;
   } catch (err) {
     if (err.code !== 'NO_DATA') throw err;
     return listLevel2Tilts(site, moment, signal);
@@ -110,7 +99,7 @@ export async function fetchLevel2Live(site, moment, colors, signal, { tilt, draw
   const last = liveLast.get(id);
   let out;
   try {
-    out = await call({ type: 'live', icao: site.icao, moment, tilt, colors, maxSize: size || drawSize(), known: last?.cutKey });
+    out = await call({ type: 'live', icao: site.icao, moment, tilt, colors, maxSize: size || drawSize(), known: last?.cutKey }, signal);
   } catch (err) {
     if (err.code !== 'NO_DATA') throw err;
     return fetchLevel2Latest(site, moment, colors, signal, { tilt, drawSize: size }); // not in the real-time feed

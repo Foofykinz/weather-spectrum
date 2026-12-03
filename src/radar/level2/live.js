@@ -9,6 +9,7 @@
 // volume as soon as that tilt has finished scanning; otherwise from the
 // previous volume. Runs inside the Level II worker.
 
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { recordsOf, indexBlocks } from './decode';
 
 const CHUNKS = 'https://unidata-nexrad-level2-chunks.s3.amazonaws.com';
@@ -17,7 +18,7 @@ const radars = new Map(); // icao -> { latest, vols: Map(n -> vol state) }
 
 async function listKeys(prefix, max, startAfter) {
   const url = `${CHUNKS}/?list-type=2&prefix=${prefix}${max ? `&max-keys=${max}` : ''}${startAfter ? `&start-after=${startAfter}` : ''}`;
-  const r = await fetch(url, { cache: 'no-store' });
+  const r = await fetchBuffered(url, { cache: 'no-store', timeout: 20000 });
   if (!r.ok) throw new Error(`Level II real-time feed returned ${r.status}.`);
   return [...(await r.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
 }
@@ -83,7 +84,7 @@ async function loadVolume(icao, st, n, stamp) {
       while (next < missing.length) {
         const k = missing[next++];
         try {
-          const r = await fetch(`${CHUNKS}/${k}`);
+          const r = await fetchBuffered(`${CHUNKS}/${k}`, { timeout: 30000 });
           if (r.ok) got.set(k, await r.arrayBuffer());
         } catch {
           // retried next update

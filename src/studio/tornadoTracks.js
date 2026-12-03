@@ -1,4 +1,5 @@
 import { cityList } from './canvas';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 // The tornadoes of one or more days (midnight to midnight Central Standard
 // Time, as the SPC record dates them), for the tornado tracks post and video. Which tornadoes there were, and their
@@ -36,7 +37,7 @@ async function datLines(start, end) {
   const ts = (d) => `TIMESTAMP '${d.toISOString().slice(0, 19).replace('T', ' ')}'`;
   const where = `stormdate >= ${ts(start)} AND stormdate < ${ts(end)}`;
   const url = `${DAT}/1/query?where=${encodeURIComponent(where)}&outFields=event_id,efscale,length,width,fatalities,injuries,stormdate,starttime&outSR=4326&f=geojson`;
-  const r = await fetch(url);
+  const r = await fetchBuffered(url);
   if (!r.ok) throw new Error(`The NWS damage survey service returned ${r.status}`);
   const j = await r.json();
   if (j.error) throw new Error(j.error.message || 'The NWS damage survey service had an error');
@@ -48,7 +49,7 @@ const linePts = (g) => (g.type === 'LineString' ? g.coordinates : g.type === 'Mu
 export async function latestTrackDay() {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const where = encodeURIComponent(`stormdate IS NOT NULL AND stormdate <= TIMESTAMP '${now}'`);
-  const r = await fetch(`${DAT}/1/query?where=${where}&outFields=stormdate&orderByFields=stormdate%20DESC&resultRecordCount=1&returnGeometry=false&f=json`);
+  const r = await fetchBuffered(`${DAT}/1/query?where=${where}&outFields=stormdate&orderByFields=stormdate%20DESC&resultRecordCount=1&returnGeometry=false&f=json`);
   const j = r.ok ? await r.json() : null;
   const t = j?.features?.[0]?.attributes?.stormdate;
   if (!t) return null;

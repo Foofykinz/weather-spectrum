@@ -2,6 +2,7 @@
 // National Weather Service API (api.weather.gov). Nothing is estimated: if a
 // value is missing from the observation, it's shown as missing.
 
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 const API = 'https://api.weather.gov';
 const OBS_TTL = 10 * 60e3;
 const FORECAST_TTL = 30 * 60e3;
@@ -9,7 +10,7 @@ const points = new Map(); // "lat,lon" -> Promise<point>
 const cache = new Map(); // url -> { at, promise }
 
 async function getJson(url, signal) {
-  const r = await fetch(url, { signal, headers: { Accept: 'application/geo+json' } });
+  const r = await fetchBuffered(url, { signal, headers: { Accept: 'application/geo+json' } });
   if (!r.ok) throw new Error(`NWS ${r.status}`);
   return r.json();
 }

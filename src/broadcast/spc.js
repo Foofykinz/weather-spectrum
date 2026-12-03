@@ -4,6 +4,7 @@
 // Categories, colors and probabilities are SPC's own; nothing is derived
 // except which tour cities fall inside an area (a point-in-polygon test).
 
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 const BASE = 'https://www.spc.noaa.gov/products/outlook';
 
 export const CATEGORIES = [
@@ -33,7 +34,7 @@ function getJson(url) {
     if (cache.get(url)?.promise === promise) cache.delete(url);
     return null;
   };
-  const promise = fetch(url)
+  const promise = fetchBuffered(url)
     .then((r) => {
       if (r.ok) {
         unreachable.delete(url);

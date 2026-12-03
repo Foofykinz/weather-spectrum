@@ -7,6 +7,7 @@ import { warningsAt, watchesAtPoint } from './providers/warnings';
 import { LEGENDS, radarMode } from './legends';
 import { postTheme, logoSize, withAlpha } from '../brand/brand';
 import { headerStyle, headerText, headerFill, headerBgLight, drawAccent } from './postHeader';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 export const SIZES = [
   { id: 'square', label: 'Square', note: '1080 x 1080', w: 1080, h: 1080 },
@@ -122,7 +123,7 @@ export function pastArea(w, t) {
   if (!areaCache.has(url)) {
     areaCache.set(
       url,
-      fetch(url)
+      fetchBuffered(url)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => {
           areaCache.delete(url);
