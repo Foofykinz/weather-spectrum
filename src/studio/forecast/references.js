@@ -9,7 +9,7 @@
 //   radar: { details } a decoded Level III scan; satellite: a tile backdrop.
 
 import { toWorld, ringsOf, registerBackdrop, BACKDROPS } from '../canvas';
-import { fetchOutlook, DEFAULT_FILL, outlookUnreachable } from '../../broadcast/spc';
+import { fetchOutlook, DEFAULT_FILL, CATEGORIES, outlookUnreachable } from '../../broadcast/spc';
 import { loadThreat, loadSatellite } from '../briefing';
 import { loadRain, loadFlood, loadSnow, rainColor, eroOf, chanceOf, utc, issuedAt, RAIN_PERIODS } from '../posts';
 import { fetchLiveWarnings } from '../../radar/providers/warnings';
@@ -46,6 +46,10 @@ export const referenceOf = (id) => REFERENCES.find((r) => r.id === id);
 const CT = 'America/Chicago';
 const items = (feats, fill, stroke) =>
   feats.map((f) => ({ rings: ringsOf(f.geometry).map((r) => r.map(toWorld)), fill: fill(f), stroke: stroke ? stroke(f) : fill(f) }));
+// A product's key, for a graphic's legend: one swatch per label, in order. The labels say
+// what the product is ("Hail 15%", "Flood risk 2 Slight"), so a product added over a
+// template's map is never mistaken for the template's own.
+const keyOf = (list) => list.filter((it, i) => it && list.findIndex((o) => o && o.label === it.label) === i);
 const at = (d) => (d ? issuedAt(d) : 'time not given');
 const official = (text) => `${text} (official)`;
 
@@ -70,6 +74,7 @@ export async function loadReference(id, { view } = {}) {
       label: ref.label,
       short: `SPC day ${day} outlook`,
       categories: [...new Set(feats.map((f) => f.properties.LABEL).filter(Boolean))], // which risk levels are drawn (for legends)
+      legend: keyOf(CATEGORIES.filter((c) => feats.some((f) => f.properties.LABEL === c.id)).map((c) => ({ color: DEFAULT_FILL[c.id], label: c.level ? `${c.level} ${c.short}` : c.name }))),
       items: items(feats, (f) => f.properties.fill || DEFAULT_FILL[f.properties.LABEL] || '#888888', (f) => f.properties.stroke || '#000000'),
       credit: official(`NOAA/NWS Storm Prediction Center day ${day} convective outlook, issued ${at(o.issued)}`),
       cite: `NWS Storm Prediction Center day ${day} convective outlook issued ${at(o.issued)}`,
@@ -83,10 +88,17 @@ export async function loadReference(id, { view } = {}) {
     if (!feats.length) throw new Error(`SPC shows no ${kind === 'torn' ? 'tornado' : kind} areas for day ${d}.`);
     const p = geo.features[0]?.properties || {};
     const name = kind === 'torn' ? 'tornado' : kind;
+    const Name = name[0].toUpperCase() + name.slice(1);
+    const probs = feats.filter((f) => f.properties.LABEL !== 'SIGN').sort((a, b) => parseFloat(a.properties.LABEL) - parseFloat(b.properties.LABEL));
+    const legend = keyOf([
+      ...probs.map((f) => ({ color: f.properties.fill || '#888888', label: `${Name} ${Math.round(parseFloat(f.properties.LABEL) * 100)}%` })),
+      feats.some((f) => f.properties.LABEL === 'SIGN') && { color: 'rgba(0,0,0,0.35)', label: `Significant ${name}` },
+    ]);
     return {
       id,
       label: ref.label,
       short: `SPC day ${d} ${name} probabilities`,
+      legend,
       items: items(feats, (f) => (f.properties.LABEL === 'SIGN' ? 'rgba(0,0,0,0.35)' : f.properties.fill || '#888888'), (f) => f.properties.stroke || '#000000'),
       credit: official(`NOAA/NWS Storm Prediction Center day ${d} ${name} probabilities, issued ${at(p.ISSUE_ISO ? new Date(p.ISSUE_ISO) : null)}`),
       cite: `NWS Storm Prediction Center day ${d} ${name} probabilities issued ${at(p.ISSUE_ISO ? new Date(p.ISSUE_ISO) : null)}`,
@@ -103,6 +115,7 @@ export async function loadReference(id, { view } = {}) {
       id,
       label: ref.label,
       short: `WPC rainfall ${period}`,
+      legend: keyOf(feats.map((f) => ({ color: rainColor(f.properties.qpf), label: `Rain ${f.properties.qpf}"` }))),
       items: items(feats, (f) => rainColor(f.properties.qpf)),
       credit: official(`NOAA/NWS Weather Prediction Center rainfall forecast, ${period}, issued ${at(utc(p.issue_time))}; colors by Weather Spectrum`),
       cite: `NWS Weather Prediction Center rainfall forecast ${period} issued ${at(utc(p.issue_time))}`,
@@ -117,6 +130,7 @@ export async function loadReference(id, { view } = {}) {
       id,
       label: ref.label,
       short: `WPC day ${m[1]} excessive rainfall outlook`,
+      legend: keyOf(feats.map((f) => ({ color: eroOf(f).color, label: `Flood risk ${eroOf(f).level} ${eroOf(f).key}` }))),
       items: items(feats, (f) => eroOf(f).color),
       credit: official(`NOAA/NWS Weather Prediction Center day ${m[1]} excessive rainfall outlook, issued ${at(utc(feats[0].properties.issue_time))}`),
       cite: `NWS Weather Prediction Center day ${m[1]} excessive rainfall outlook issued ${at(utc(feats[0].properties.issue_time))}`,
@@ -133,6 +147,7 @@ export async function loadReference(id, { view } = {}) {
       id,
       label: ref.label,
       short: `WPC day ${m[2]} chance of ${what}`,
+      legend: keyOf(feats.map((f) => ({ color: chanceOf(f).color, label: `${kind === 'ice' ? 'Ice 0.25"+' : `Snow ${kind}"+`} ${chanceOf(f).label}` }))),
       items: items(feats, (f) => chanceOf(f).color),
       credit: official(`NOAA/NWS Weather Prediction Center day ${m[2]} probability of ${what}, issued ${at(utc(feats[0].properties.issue_time))}`),
       cite: `NWS Weather Prediction Center day ${m[2]} chance of ${what} issued ${at(utc(feats[0].properties.issue_time))}`,
@@ -146,6 +161,7 @@ export async function loadReference(id, { view } = {}) {
       id,
       label: ref.label,
       short: 'NWS warnings in effect',
+      legend: keyOf(list.map((w) => ({ color: w.type.color, label: w.type.short }))),
       items: items(list, (w) => w.type.color, (w) => w.type.color),
       credit: official(`NOAA/NWS warnings in effect as of ${at(asOf)}`),
       cite: `NWS warnings in effect as of ${at(asOf)}`,

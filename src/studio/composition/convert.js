@@ -61,7 +61,7 @@ export function postParts({ parts, layout: L, view, style = {}, backdrop = 'plai
   (parts.factLines || []).slice(0, 3).forEach((_, i) => els.push(newElement('text', { name: i ? `Fact ${i + 1}` : 'Main fact', source: { template: 'fact', i }, box: box(40, after + 70 + i * 52 - 40, 1000, 52), style: { ...text, size: (i ? 34 : 40) * s, weight: i ? 600 : 700, color: i ? fade(style.text, 0.82) : style.text || '#ffffff' } })));
   if (logo) els.push(newElement('image', { name: 'Your logo', asset: 'brand:logo', box: box(390, L.foot - 55, 300, 70), style: { fit: 'contain', focus: [0.5, 0.5], radius: 0, stroke: null, strokeW: 0, shadow: false } }));
   else els.push(newElement('text', { name: 'Your name', source: { brand: 'name' }, box: box(40, L.foot - 34, 1000, 44), style: { ...text, size: 36 * s, weight: 700, color: fade(style.text, 0.82) } }));
-  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 18, 1000, 70), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'wrap' } }));
+  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 18, 1000, 70), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'shrink' } }));
   return els;
 }
 
@@ -114,7 +114,7 @@ export function briefingParts({ parts, layout: L, base, view, style = {}, header
   if (parts.legend?.length || parts.factLines?.length) els.push(newElement('legend', { name: 'Legend and facts', source: { template: true, map: mapId }, box: box(0, L.below + 18, 1080, 140), style: { size: 27, scale: s, color: style.text || '#ffffff', fill: null } }));
   if (logo) els.push(newElement('image', { name: 'Your logo', asset: 'brand:logo', box: box(390, L.foot - 55, 300, 70), style: { fit: 'contain', focus: [0.5, 0.5], radius: 0, stroke: null, strokeW: 0, shadow: false } }));
   else els.push(newElement('text', { name: 'Your name', source: { brand: 'name' }, box: box(40, L.foot - 34, 1000, 44), style: { ...text, size: 36 * s, weight: 700, color: fade(style.text, 0.82) } }));
-  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 14, 1000, 64), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'wrap' } }));
+  els.push(newElement('credit', { name: 'Source credit', source: { template: 'credit', map: mapId }, box: box(40, L.foot + 14, 1000, 64), style: { ...text, size: 24 * s, weight: 500, color: fade(style.text, 0.6), valign: 'top', lineHeight: 1.21, fit: 'shrink' } }));
   return els;
 }
 

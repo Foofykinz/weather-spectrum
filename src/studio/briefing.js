@@ -64,25 +64,38 @@ export function factsStrip(ctx, legend = [], lines = []) {
   if (legend.length) {
     ctx.font = `700 ${Math.round(27 * S.textScale)}px ${S.body}`;
     const widths = legend.map((it) => 34 + ctx.measureText(it.label).width + 30);
-    const total = widths.reduce((a, b) => a + b, 0) - 30;
-    let x = W / 2 - Math.min(total, 1020) / 2;
-    ctx.textAlign = 'left';
-    legend.forEach((it, i) => {
-      if (x + widths[i] > W - 20) return;
-      ctx.fillStyle = it.color;
-      ctx.beginPath();
-      ctx.roundRect(x, y - 21, 26, 26, 5);
-      ctx.fill();
-      if (it.hatch) {
-        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+    // As many rows as the swatches need (a key with official products added runs long).
+    const rows = [[]];
+    let used = 0;
+    widths.forEach((w, i) => {
+      if (used + w - 30 > 1020 && rows[rows.length - 1].length) {
+        rows.push([]);
+        used = 0;
       }
-      ctx.fillStyle = S.text;
-      ctx.fillText(it.label, x + 34, y);
-      x += widths[i];
+      rows[rows.length - 1].push(i);
+      used += w;
     });
-    y += 44;
+    ctx.textAlign = 'left';
+    for (const row of rows) {
+      const total = row.reduce((a, i) => a + widths[i], 0) - 30;
+      let x = W / 2 - Math.min(total, 1020) / 2;
+      for (const i of row) {
+        const it = legend[i];
+        ctx.fillStyle = it.color;
+        ctx.beginPath();
+        ctx.roundRect(x, y - 21, 26, 26, 5);
+        ctx.fill();
+        if (it.hatch) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = S.text;
+        ctx.fillText(it.label, x + 34, y, Math.max(40, W - 20 - x - 34));
+        x += widths[i];
+      }
+      y += 44;
+    }
   }
   ctx.textAlign = 'center';
   lines.filter(Boolean).slice(0, 2).forEach((l, i) => {

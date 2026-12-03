@@ -5,7 +5,7 @@ import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, 
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
-import { fetchOutlook, outlookUnreachable, DEFAULT_FILL as SPC_FILL } from '../broadcast/spc';
+import { fetchOutlook, outlookUnreachable } from '../broadcast/spc';
 import { buildOutlook } from '../studio/outlook';
 import { buildReports, loadStormReports, stormDay } from '../studio/reports';
 import { buildOnThisDay } from '../studio/history';
@@ -1377,6 +1377,27 @@ export default function Studio() {
     const got = mapData.current.want(list.map(({ l }) => ({ refId: l.pin ? `pin:${l.pin}` : l.ref, view: el.map.view })));
     return list.map(({ l, at }, i) => ({ ref: l, at, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
   };
+  // Official products added on a customized post's maps (all of them, or one panel's), loaded and ready.
+  const addedProducts = (panel) =>
+    (panel ? [panel] : compRef.current.elements.filter((m) => m.type === 'map'))
+      .flatMap((m) => panelProducts(m))
+      .filter((p) => p.status === 'ready' && p.data);
+  // ...and where they came from: briefly on the graphic's credit line, in full (with issue times) in the post's text.
+  const addedCredit = (panel, full = false) => {
+    const cites = [...new Set(addedProducts(panel).map((p) => (full ? p.data.cite || p.data.credit : p.data.short || p.data.label)).filter(Boolean))];
+    return cites.length ? ` Also on the map: ${cites.join('; ')}.` : '';
+  };
+  // A customized post's key: the template's swatches, then those of every official product added
+  // on its maps, so the graphic never shows an area it doesn't explain (hail chances over a wind
+  // template, say). The products' labels name them ("Hail 15%"), so they can't pass for the template's.
+  const withAdded = (own = []) => {
+    const items = [...own];
+    for (const p of addedProducts()) for (const it of p.data.legend || []) if (!items.some((o) => o.label === it.label)) items.push(it);
+    // General thunderstorms leads, as on SPC's own maps.
+    const g = items.findIndex((i) => i.label === 'General thunderstorms');
+    if (g > 0) items.unshift(...items.splice(g, 1));
+    return items;
+  };
   // What a panel draws: areas, radar, and a satellite picture as its background.
   const panelData = (el) => {
     const out = { layers: [], radar: null, backdrop: null };
@@ -1651,7 +1672,7 @@ export default function Studio() {
       if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || null;
       if (el.source.template === 'credit') {
         const panel = compRef.current.elements.find((e) => e.id === el.source.map);
-        return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
+        return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${addedCredit(panel)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
       }
     }
     if (el.type === 'legend' && el.source?.template) {
@@ -1807,14 +1828,12 @@ export default function Studio() {
             // A customized post's legend: the template's own swatches, in this box.
             const tp = videoNow.current?.parts;
             if (tp?.kind === 'briefing') {
-              drawBriefingFacts(c, tp.legend, tp.factLines, b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
+              drawBriefingFacts(c, withAdded(tp.legend), tp.factLines, b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
               return true;
             }
-            let items = tp?.legendItems;
-            // An official SPC outlook added on a map shows general thunderstorms the template's legend leaves out: name it.
-            const tstm = compRef.current.elements.some((m) => m.type === 'map' && panelProducts(m).some((p) => p.status === 'ready' && /^spc-cat-/.test(p.refId) && p.data?.categories?.includes('TSTM')));
-            if (tstm && items && !items.some((i) => i.tstm)) items = [{ color: SPC_FILL.TSTM, label: 'General thunderstorms', tstm: true }, ...items];
-            if (!items?.length) return true;
+            // The template's swatches and those of the official products added on its maps.
+            const items = withAdded(tp?.legendItems);
+            if (!items.length) return true;
             drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
             return true;
           }
@@ -3326,7 +3345,7 @@ export default function Studio() {
         aria-label="Second line"
       />
       <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words. You can also double-click them on the preview.</p>
-      <PostText text={postTextOf(video.parts, brief, T.footName || (T.branded ? '' : 'theweatherspectrum.com'))} onCopied={setMessage} />
+      <PostText text={postTextOf(video.parts ? { ...video.parts, credit: `${video.parts.credit || ''}${addedCredit(null, true)}` } : video.parts, brief, T.footName || (T.branded ? '' : 'theweatherspectrum.com'))} onCopied={setMessage} />
     </div>
   );
   const briefingWords = isBriefing && video?.briefing && (
