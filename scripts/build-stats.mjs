@@ -13,7 +13,11 @@
 // Output:
 //   index.json                 dataset version, sources, coverage, counts and notes
 //   ev/<hazard>/<year>.json    every record of a year (rows: see src/studio/stats/agg.js)
-//   cube-<hazard>.json         aggregates per year x state x month, plus the nation ("US")
+//   cube-<hazard>.f<format>.json  aggregates per year x state x month, plus the nation ("US");
+//                              the format (AGG_FORMAT in agg.js) is in the name, so a page built for
+//                              another format never reads it as its own
+// Every file carries the dataset version (v); index.json names it and the format, and the
+// browser checks each file against it (src/studio/stats/store.js).
 //   geo-states.json            state outlines incl. Alaska, Hawaii, Puerto Rico ({ AL: [ring, ...] })
 //   geo-counties.json          county outlines by state and county FIPS ({ TX127: [ring, ...] })
 //
@@ -28,10 +32,10 @@
 // Usage: node scripts/build-stats.mjs <folder with the three csv files>
 // Optional: STATS_VERSION (default spc-<LAST>-<file date>).
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { feature } from 'topojson-client';
-import { emptyAgg, addTornado, addHail, addWind, mergeAgg, encodeAgg } from '../src/studio/stats/agg.js';
+import { emptyAgg, addTornado, addHail, addWind, mergeAgg, encodeAgg, AGG_FORMAT } from '../src/studio/stats/agg.js';
 
 const LAST = 2025;
 const dir = process.argv[2];
@@ -172,12 +176,13 @@ for (const h of Object.keys(byYear)) for (const rows of byYear[h].values()) rows
 
 // ---- write
 rmSync(join(OUT, 'ev'), { recursive: true, force: true });
+for (const f of readdirSync(OUT)) if (/^cube-/.test(f)) rmSync(join(OUT, f)); // summaries of an earlier format
 const coverage = {};
 const sizes = {};
 for (const h of Object.keys(byYear)) {
   mkdirSync(join(OUT, 'ev', h), { recursive: true });
   const years = [...byYear[h].keys()].sort((a, b) => a - b);
-  const cube = { v: VERSION, hazard: h, years: [years[0], years.at(-1)], cells: {} };
+  const cube = { v: VERSION, format: AGG_FORMAT, hazard: h, years: [years[0], years.at(-1)], cells: {} };
   let records = 0;
   let bytes = 0;
   const states = new Set();
@@ -208,7 +213,7 @@ for (const h of Object.keys(byYear)) {
     cube.cells[y] = Object.fromEntries(Object.entries(cell).map(([st, months]) => [st, Object.fromEntries(Object.entries(months).map(([mo, a]) => [mo, encodeAgg(a)]))]));
   }
   const cubeText = JSON.stringify(cube);
-  writeFileSync(join(OUT, `cube-${h}.json`), cubeText);
+  writeFileSync(join(OUT, `cube-${h}.f${AGG_FORMAT}.json`), cubeText);
   coverage[h] = { first: years[0], last: years.at(-1), records, states: [...states].sort(), final: true };
   sizes[h] = { events: bytes, cube: cubeText.length };
   console.log(`${h}: ${records} records, ${years.length} years, events ${(bytes / 1e6).toFixed(1)} MB, cube ${(cubeText.length / 1e6).toFixed(2)} MB`);
@@ -290,6 +295,7 @@ writeFileSync(
   JSON.stringify(
     {
       version: VERSION,
+      format: AGG_FORMAT,
       built: new Date().toISOString().slice(0, 10),
       source: {
         name: 'NOAA/NWS Storm Prediction Center Severe Weather Database',

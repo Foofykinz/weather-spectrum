@@ -464,12 +464,202 @@ test('a state profile is about its state; an event recap about its dates', () =>
   assert.ok(ev.elements.some((e) => e.text === 'May 18-21, 2013'));
 });
 
+// ---- Findings of the December 2026 engineering review (each test failed before its fix).
+// Fixture: one tornado inside April 25-28 and one outside it every year, leap days in 2004
+// and 2008, the switch from F to EF on February 1, 2007, and wind reports of every
+// measurement type.
+const fx2 = fixtureSource(
+  {
+    tornado: {
+      2003: [T(4, 10, 1, [seg('OK', 1, 2)]), T(4, 26, 2, [seg('OK', 2, 4)])],
+      2004: [T(2, 29, 1, [seg('OK', 1, 1)]), T(4, 10, 1, [seg('OK', 1, 1)]), T(4, 26, 1, [seg('OK', 1, 1)]), T(4, 27, 3, [seg('OK', 3, 9)])],
+      2005: [T(4, 10, 1, [seg('OK', 1, 1)]), T(4, 26, 0, [seg('OK', 0, 1)])],
+      2006: [T(4, 10, 2, [seg('OK', 2, 1)]), T(4, 26, 1, [seg('OK', 1, 1)])],
+      2007: [T(1, 15, 4, [seg('OK', 4, 20)]), T(4, 10, 1, [seg('OK', 1, 1)]), T(4, 26, 2, [seg('OK', 2, 3)])],
+      2008: [T(2, 29, 0, [seg('OK', 0, 1)]), T(4, 10, 1, [seg('OK', 1, 1)]), T(4, 26, 4, [seg('KS', 4, 30)])],
+      2009: [T(4, 26, 1, [seg('OK', 1, 2)])],
+    },
+    hail: { 2008: [[5, 1, 'OK', 109, 3, 35.4, -97.5], [5, 2, 'KS', 173, 4.25, 37.7, -97.3], [5, 3, 'TX', 1, 1, 30, -98]] },
+    wind: {
+      2008: [
+        [5, 1, 'NY', 1, 88, 'MS', 42, -75], // measured sustained: not a gust
+        [5, 2, 'NY', 1, 70, 'MG', 42, -75],
+        [5, 3, 'NY', 1, 95, 'EG', 42, -75],
+        [5, 4, 'NY', 1, 60, 'ES', 42, -75],
+        [5, 5, 'NY', 1, 0, '', 42, -75], // damage only, type not recorded
+        [5, 6, 'PA', 1, 66, 'EG', 41, -77],
+      ],
+    },
+  },
+  {
+    tornado: { first: 2003, last: 2009, states: ['KS', 'OK'] },
+    hail: { first: 2008, last: 2008, states: ['KS', 'OK', 'TX'] },
+    wind: { first: 2008, last: 2008, states: ['NY', 'PA'] },
+  }
+);
+
+test('review 1: an average of the same dates uses only those dates in each year', async () => {
+  const r = await runQuery({ hazard: 'tornado', from: '2009-04-25', to: '2009-04-28', compare: { kind: 'avg', from: 2003, to: 2008 } }, fx2);
+  assert.equal(r.rows[0].value, 1);
+  // One tornado on April 25-28 in each year but 2004 (two): 7 in 6 years. Whole Aprils would give 2.
+  assert.ok(Math.abs(r.rows[0].compare.value - 7 / 6) < 1e-9, `got ${r.rows[0].compare.value}`);
+  assert.equal(r.rows[0].compare.years, 6);
+  assert.match(r.rows[0].compare.label, /2003-2008 average for the same dates/);
+});
+
+test('review 1: year to date against the same dates of earlier years', async () => {
+  const r = await runQuery({ hazard: 'tornado', from: '2009-01-01', to: '2009-04-26', compare: { kind: 'avg', from: 2003, to: 2008 } }, fx2);
+  assert.equal(r.rows[0].compare.value, 15 / 6); // Jan 1 to Apr 26: 2, 3, 2, 2, 3, 3
+});
+
+test('review 1: leap days: February 29 counts only in leap years, and never breaks a comparison', async () => {
+  const feb = await runQuery({ hazard: 'tornado', from: '2008-02-01', to: '2008-02-29', compare: { kind: 'avg', from: 2003, to: 2007 } }, fx2);
+  assert.equal(feb.rows[0].compare.unavailable, undefined, feb.rows[0].compare.unavailable);
+  assert.equal(feb.rows[0].compare.value, 1 / 5); // only 2004 had one (Feb 29)
+  const leap = await runQuery({ hazard: 'tornado', from: '2008-02-29', to: '2008-02-29', compare: { kind: 'avg', from: 2003, to: 2007 } }, fx2);
+  assert.equal(leap.rows[0].compare.years, 1, 'only 2004 has a February 29');
+  assert.equal(leap.rows[0].compare.value, 1);
+  assert.ok(leap.provenance.limitations.some((l) => /February 29/.test(l)));
+  const prev = await runQuery({ hazard: 'tornado', from: '2008-02-29', to: '2008-02-29', compare: { kind: 'prev' } }, fx2);
+  assert.equal(prev.rows[0].compare.unavailable, undefined);
+});
+
+test('review 1: a period across the new year compares with the same dates across earlier new years', async () => {
+  const r = await runQuery({ hazard: 'tornado', from: '2008-12-01', to: '2009-02-28', compare: { kind: 'avg', from: 2003, to: 2007 } }, fx2);
+  assert.equal(r.rows[0].compare.unavailable, undefined, r.rows[0].compare.unavailable);
+  assert.equal(r.rows[0].compare.value, 1 / 5); // Jan 15, 2007; Feb 29, 2004 and 2008 are outside Dec 1 - Feb 28
+  assert.match(r.rows[0].compare.label, /2003\/04-2007\/08/);
+  const long = await runQuery({ hazard: 'tornado', from: '2007-01-01', to: '2008-06-30', compare: { kind: 'avg', from: 2003, to: 2005 } }, fx2);
+  assert.match(long.rows[0].compare.unavailable, /shorter than a year/);
+});
+
+test('review 1: comparison years outside the records are left out and said, never averaged as zero', async () => {
+  const r = await runQuery({ hazard: 'tornado', from: '2009-04-25', to: '2009-04-28', compare: { kind: 'avg', from: 2000, to: 2004 } }, fx2);
+  assert.equal(r.rows[0].compare.years, 2);
+  assert.equal(r.rows[0].compare.value, 3 / 2);
+  assert.match(r.rows[0].compare.label, /2003-2004/);
+  assert.match(r.rows[0].compare.note || '', /2 of the 5 years/);
+  const prev = await runQuery({ hazard: 'tornado', from: '2004-01-01', to: '2005-12-31', compare: { kind: 'prev' } }, fx2);
+  assert.match(prev.rows[0].compare.unavailable || '', /before the records/);
+  const yearly = await runQuery({ hazard: 'tornado', group: 'year', from: '2009-01-01', to: '2009-12-31', compare: { kind: 'avg', from: 2003, to: 2008 } }, fx2);
+  assert.ok(yearly.error || yearly.rows.every((x) => x.compare?.unavailable), 'by year against an average is refused');
+});
+
+test('review 2: an F-only or EF-only choice limits counts, rankings, averages and totals', async () => {
+  const all = await runQuery({ hazard: 'tornado', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  const ef = await runQuery({ hazard: 'tornado', scale: 'EF', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  const f = await runQuery({ hazard: 'tornado', scale: 'F', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  assert.equal(all.rows[0].value, 17);
+  assert.equal(ef.rows[0].value, 6);
+  assert.equal(f.rows[0].value, 11);
+  const byState = await runQuery({ hazard: 'tornado', scale: 'EF', group: 'state', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  assert.equal(rowOf(byState, 'OK').value, 5);
+  assert.equal(rowOf(byState, 'KS').value, 1);
+  const len = await runQuery({ hazard: 'tornado', measure: 'len', scale: 'EF', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  assert.equal(len.rows[0].value, 1 + 3 + 1 + 1 + 30 + 2);
+  // EF ratings began February 1, 2007: 2007 to 2009 is three years (2007 in part).
+  const per = await runQuery({ hazard: 'tornado', measure: 'perYear', scale: 'EF', from: '2003-01-01', to: '2009-12-31' }, fx2);
+  assert.equal(per.rows[0].value, 2);
+  assert.ok(per.provenance.limitations.some((l) => /Enhanced Fujita/.test(l) && /February 1, 2007/.test(l)));
+  const none = await runQuery({ hazard: 'tornado', scale: 'EF', from: '2003-01-01', to: '2006-12-31' }, fx2);
+  assert.match(none.error || '', /EF scale/);
+});
+
+test('review 3: measured gusts, estimated gusts and sustained winds are told apart', async () => {
+  const q = { hazard: 'wind', measure: 'max', states: ['NY'], from: '2008-01-01', to: '2008-12-31' };
+  const mg = await runQuery(q, fx2);
+  assert.equal(mg.rows[0].value, 70, 'the highest measured gust is not the 88 kt sustained wind');
+  assert.match(mg.measure.about, /measured gust/i);
+  const legacy = await runQuery({ ...q, windType: 'measured' }, fx2);
+  assert.equal(legacy.rows[0].value, 70, 'older saved queries asking for measured gusts get measured gusts');
+  const ms = await runQuery({ ...q, windTypes: ['MS'] }, fx2);
+  assert.equal(ms.rows[0].value, 88);
+  assert.match(ms.measure.about, /sustained/i);
+  const any = await runQuery({ ...q, windType: 'any' }, fx2);
+  assert.equal(any.rows[0].value, 95);
+  assert.doesNotMatch(any.measure.about, /gust/i, 'any type includes sustained winds, so it is not called a gust');
+  const gusts = await runQuery({ hazard: 'wind', windTypes: ['MG', 'EG'], from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(gusts.rows[0].value, 3);
+  const fast = await runQuery({ hazard: 'wind', windTypes: ['EG'], min: 65, from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(fast.rows[0].value, 2);
+  const unk = await runQuery({ hazard: 'wind', windTypes: ['U'], from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(unk.rows[0].value, 1);
+  const pa = await runQuery({ ...q, states: ['PA'] }, fx2);
+  assert.equal(pa.rows[0].status, 'unknown');
+  assert.match(pa.rows[0].text, /No measured gusts/);
+});
+
+test('review 4: a maximum never falls below the requested minimum', async () => {
+  const hail = await runQuery({ hazard: 'hail', measure: 'max', min: 4, group: 'state', from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(rowOf(hail, 'KS').value, 4.25);
+  assert.equal(rowOf(hail, 'OK').status, 'zero', 'a 3-inch stone is not a 4-inch-or-larger record');
+  assert.equal(rowOf(hail, 'OK').value, null);
+  const torn = await runQuery({ hazard: 'tornado', measure: 'max', scale: 'EF', min: 4, group: 'state', from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(rowOf(torn, 'KS').value, 4);
+  assert.equal(rowOf(torn, 'OK').status, 'zero');
+  const wind = await runQuery({ hazard: 'wind', measure: 'max', min: 74, states: ['NY'], from: '2008-01-01', to: '2008-12-31' }, fx2);
+  assert.equal(wind.rows[0].status, 'zero', 'no measured gust of 74 kt or more');
+});
+
+test('review 5: rating limits: whole tracks nationally, the state segment in a state, the area in a region', async () => {
+  // fx: Apr 10, 2007 is EF3 overall, EF3 in Oklahoma, EF2 in Kansas (30 + 12 miles).
+  const nat = await runQuery({ hazard: 'tornado', measure: 'len', min: 3, from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(nat.rows[0].value, 20 + 42, 'national totals use whole tracks');
+  const weak = await runQuery({ hazard: 'tornado', max: 2, from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(weak.rows[0].value, 2, 'an EF3 tornado is not "EF2 or weaker" nationally because of its Kansas segment');
+  const weakLen = await runQuery({ hazard: 'tornado', measure: 'len', max: 2, from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(Math.round(weakLen.rows[0].value * 10) / 10, 5.2, 'unrated tornadoes are left out under a rating limit');
+  const ks = await runQuery({ hazard: 'tornado', min: 3, states: ['KS'], from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(ks.rows[0].value, 0, "in Kansas it's EF2");
+  const region = await runQuery({ hazard: 'tornado', max: 2, states: ['OK', 'KS'], from: '2007-01-01', to: '2007-12-31' }, fx);
+  assert.equal(region.rows[0].value, 1, 'in Oklahoma and Kansas together it is EF3 (Feb 1 is the only EF2-or-weaker rated one)');
+  // The map applies the same rule as the statistics.
+  const ev = await loadEvents({ hazard: 'tornado', from: '2007-01-01', to: '2007-12-31', states: ['KS'], min: 3 }, fx, 2007);
+  assert.equal(ev.total, ks.rows[0].value);
+  const words = eventWords({ hazard: 'tornado', from: '2007-01-01', to: '2007-12-31', states: ['KS'], min: 3 }, ev);
+  assert.match(words.credit, /rating in the chosen state/i);
+});
+
+test('review 5: event layers: "measured gusts" are measured gusts', async () => {
+  const ev = await loadEvents({ hazard: 'wind', from: '2008-01-01', to: '2008-12-31', states: ['NY'], measured: true }, fx2, 2008);
+  assert.deepEqual(ev.items.map((x) => x.v), [81], 'the 88 kt sustained wind is not a measured gust (70 kt = 81 mph)');
+});
+
+test('review 6: files of another dataset version are not mixed in', async () => {
+  const files = (ixV, cubeV) => ({
+    'x/index.json': { version: ixV, format: 2, source: { name: 'F', url: '', updated: '' }, coverage: { hail: { first: 2008, last: 2008, states: ['OK'] } } },
+    'x/cube-hail.f2.json': { v: cubeV, format: 2, cells: { 2008: { US: { 5: encodeAgg(addHail(emptyAgg('hail'), [5, 1, 'OK', 1, 2, 0, 0], 2008, 0)) } } } },
+  });
+  const served = [];
+  const make = (sets) =>
+    createStatsStore({
+      base: 'x',
+      fetchFn: async (u) => {
+        served.push(u);
+        const path = u.split('?')[0];
+        const f = (sets.length > 1 && served.filter((s) => s.startsWith('x/index.json')).length > 1 ? sets[1] : sets[0])[path];
+        return f ? { ok: true, status: 200, text: async () => JSON.stringify(f) } : { ok: false, status: 404 };
+      },
+    });
+  // The page has the old index; the server already has new files: the store notices, reloads the index, and answers from one version.
+  const s1 = make([files('A', 'B'), files('B', 'B')]);
+  const r1 = await s1.query({ hazard: 'hail', from: '2008-01-01', to: '2008-12-31' });
+  assert.equal(r1.error, undefined, r1.error);
+  assert.equal(r1.provenance.version, 'B');
+  assert.ok(served.some((u) => /cube-hail\.f2\.json\?v=/.test(u)), 'files are asked for by version');
+  // A file that stays on another version is an error, not a mixed answer.
+  served.length = 0;
+  const s2 = make([files('A', 'B')]);
+  const r2 = await s2.query({ hazard: 'hail', from: '2008-01-01', to: '2008-12-31' });
+  assert.match(r2.error || '', /updated|version/i);
+});
+
 // ---- the built records against SPC's own files
 const spcDir = process.argv[2] || process.env.SPC_DIR;
 const nodeStore = createStatsStore({
   base: 'public/data/stats',
   fetchFn: async (u) => {
-    const p = u;
+    const p = u.split('?')[0];
     if (!existsSync(p)) return { ok: false, status: 404 };
     const text = readFileSync(p, 'utf8');
     return { ok: true, text: async () => text };
@@ -546,11 +736,56 @@ if (spcDir && existsSync(join(spcDir, '1950-2025_all_tornadoes.csv'))) {
     const got = await q({ hazard: 'hail', group: 'state', from: '2023-01-01', to: '2023-12-31' });
     for (const st of ['TX', 'KS', 'MN', 'CO']) assert.equal(rowOf(got, st).value, want[st], st);
   });
-  test('SPC: highest measured gust in Texas, 2006-2025 (MG and MS only)', async () => {
+  test('SPC: highest measured gust (MG only), Texas 2006-2025 and New York 2017', async () => {
+    // Computed here from the csv alone (not from Studio's aggregation code).
+    const best = (st, y0, y1, types) => {
+      let v = 0;
+      for (const g of wind) if (+g('yr') >= y0 && +g('yr') <= y1 && g('st') === st && types.includes(g('mt'))) v = Math.max(v, Math.round(Number(g('mag'))));
+      return v;
+    };
+    assert.equal((await q({ hazard: 'wind', measure: 'max', states: ['TX'], from: '2006-01-01', to: '2025-12-31' })).rows[0].value, best('TX', 2006, 2025, ['MG']));
+    const ny = await q({ hazard: 'wind', measure: 'max', states: ['NY'], from: '2017-01-01', to: '2017-12-31' });
+    assert.equal(ny.rows[0].value, best('NY', 2017, 2017, ['MG']));
+    assert.notEqual(ny.rows[0].value, best('NY', 2017, 2017, ['MG', 'MS']), 'New York 2017: a sustained wind was higher than any measured gust');
+    const ms = await q({ hazard: 'wind', measure: 'max', windTypes: ['MS'], states: ['NY'], from: '2017-01-01', to: '2017-12-31' });
+    assert.equal(ms.rows[0].value, best('NY', 2017, 2017, ['MS']));
+  });
+  test('SPC: April 25-28, 2011 against the 1991-2020 average of the same dates', async () => {
+    let n2011 = 0;
+    let base = 0;
+    for (const g of torn) {
+      if (g('sg') !== '1' || +g('mo') !== 4 || +g('dy') < 25 || +g('dy') > 28) continue;
+      if (+g('yr') === 2011) n2011++;
+      if (+g('yr') >= 1991 && +g('yr') <= 2020) base++;
+    }
+    const got = await q({ hazard: 'tornado', from: '2011-04-25', to: '2011-04-28', compare: { kind: 'avg', from: 1991, to: 2020 } });
+    assert.equal(got.rows[0].value, n2011);
+    assert.ok(Math.abs(got.rows[0].compare.value - base / 30) < 1e-9, `${got.rows[0].compare.value} vs ${base / 30}`);
+  });
+  test('SPC: EF-only and F-only tornado counts, 2000-2010 (EF from February 1, 2007)', async () => {
+    let ef = 0;
+    let f = 0;
+    for (const g of torn) {
+      if (g('sg') !== '1' || +g('yr') < 2000 || +g('yr') > 2010) continue;
+      if (g('date') >= '2007-02-01') ef++;
+      else f++;
+    }
+    assert.equal((await q({ hazard: 'tornado', scale: 'EF', from: '2000-01-01', to: '2010-12-31' })).rows[0].value, ef);
+    assert.equal((await q({ hazard: 'tornado', scale: 'F', from: '2000-01-01', to: '2010-12-31' })).rows[0].value, f);
+  });
+  test('SPC: hail of 4 inches or larger in 2010, by state: none below 4 inches', async () => {
+    const want = {};
+    for (const g of hail) if (+g('yr') === 2010 && Number(g('mag')) >= 4) want[g('st')] = Math.max(want[g('st')] || 0, Number(g('mag')));
+    const got = await q({ hazard: 'hail', measure: 'max', min: 4, group: 'state', from: '2010-01-01', to: '2010-12-31' });
+    for (const r of got.rows) {
+      if (want[r.key]) assert.equal(r.value, want[r.key], r.key);
+      else assert.ok(r.status === 'zero' && r.value == null, `${r.key}: ${r.value}`);
+    }
+  });
+  test('SPC: tornadoes rated (E)F2 or weaker nationally in 2011 (whole-track ratings)', async () => {
     let want = 0;
-    for (const g of wind) if (+g('yr') >= 2006 && g('st') === 'TX' && (g('mt') === 'MG' || g('mt') === 'MS')) want = Math.max(want, Math.round(Number(g('mag'))));
-    const got = await q({ hazard: 'wind', measure: 'max', states: ['TX'], from: '2006-01-01', to: '2025-12-31' });
-    assert.equal(got.rows[0].value, want);
+    for (const g of torn) if (g('sg') === '1' && +g('yr') === 2011 && +g('mag') >= 0 && +g('mag') <= 2) want++;
+    assert.equal((await q({ hazard: 'tornado', max: 2, from: '2011-01-01', to: '2011-12-31' })).rows[0].value, want);
   });
   test('SPC: wind reports of 65 kt or more in 2020 (summary classes) equal the records', async () => {
     const seen = new Set();
@@ -647,7 +882,7 @@ test('store: a year of records is let go past the budget', async () => {
   const small = createStatsStore({
     base: 'public/data/stats',
     budget: 3e6,
-    fetchFn: async (u) => ({ ok: true, text: async () => readFileSync(u, 'utf8') }),
+    fetchFn: async (u) => ({ ok: true, text: async () => readFileSync(u.split('?')[0], 'utf8') }),
   });
   for (const y of [2019, 2020, 2021, 2022, 2023, 2024]) await small.year('hail', y);
   assert.ok(small.bytes() <= 3e6, `held ${small.bytes()}`);

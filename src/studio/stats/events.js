@@ -10,7 +10,11 @@
 //
 // A layer on a map panel: { events: { hazard, from, to, states, min, measured }, opacity, key }
 // (from, to: 'YYYY-MM-DD'; states: postal codes, empty for all; min: rating,
-// inches or mph; measured: wind gusts that were measured only).
+// inches or mph; measured: measured gusts only, SPC type MG, not sustained winds).
+//
+// A rating minimum follows the statistics engine (query.js): nationally a tornado's
+// overall rating; with states chosen, its highest rating within them (in one state,
+// its segment there). The tornado is drawn whole, colored by its overall rating.
 //
 // Pure apart from the store it reads, so it's tested in Node (scripts/test-stats.mjs).
 
@@ -75,7 +79,7 @@ export async function loadEvents(spec, store, finalYear = 2025) {
   const min = spec.min == null || spec.min === '' ? null : Number(spec.min);
   const ys = [];
   for (let y = a.y; y <= b.y; y++) ys.push(y);
-  const files = await Promise.all(ys.map((y) => store.year(h, y)));
+  const files = await Promise.all(ys.map((y) => (store.records || store.year)(h, y)));
   const items = [];
   files.forEach((rows, i) => {
     const y = ys[i];
@@ -83,8 +87,9 @@ export async function loadEvents(spec, store, finalYear = 2025) {
       const d = dayNum(y, r[0], r[1]);
       if (d < lo || d > hi) continue;
       if (h === 'tornado') {
-        if (states.size && !r[14].some((s) => states.has(s[0]))) continue;
-        if (min != null && !(r[4] >= min)) continue;
+        const there = states.size ? r[14].filter((s) => states.has(s[0])) : null;
+        if (there && !there.length) continue;
+        if (min != null && !((there ? Math.max(...there.map((s) => s[1])) : r[4]) >= min)) continue;
         // SPC writes 0 for an end point it doesn't have.
         const end = r[10] && r[11] ? [r[11], r[10]] : null;
         items.push({ a: [r[9], r[8]], b: end, mag: r[4], ef: isEF(y, r[0]), y, mo: r[0], dy: r[1], fat: r[7] });
@@ -95,7 +100,7 @@ export async function loadEvents(spec, store, finalYear = 2025) {
           if (min != null && !(v >= min)) continue;
           items.push({ p: [r[6], r[5]], v, y, mo: r[0], dy: r[1] });
         } else {
-          const measured = r[5] === 'MG' || r[5] === 'MS';
+          const measured = r[5] === 'MG'; // measured gusts only (MS is a sustained wind)
           if (spec.measured && !measured) continue;
           if (min != null && !(v >= min * KT_PER_MPH - 1e-9)) continue;
           items.push({ p: [r[7], r[6]], v: v > 0 ? Math.round(v / KT_PER_MPH) : null, m: measured, y, mo: r[0], dy: r[1] });
@@ -153,14 +158,16 @@ export function eventWords(spec, data) {
   const place = (spec.states || []).map((st) => STATE_NAMES[st] || st).join(', ');
   const scope = [spanWords(spec.from, spec.to), place, minText, h === 'wind' && spec.measured ? 'measured gusts' : ''].filter(Boolean).join(' · ');
   const count = n.toLocaleString('en-US');
-  if (h === 'tornado')
+  if (h === 'tornado') {
+    const rule = min != null && spec.states?.length ? `; the minimum applies to each tornado's rating in the chosen state${spec.states.length > 1 ? 's' : ''}, the color to its overall rating` : '';
     return {
       title: `${count} tornado${n === 1 ? '' : 'es'}, by ${scale} rating`,
       scope,
       what: 'Straight lines from start to end point (not surveyed paths)',
-      credit: `Tornado tracks (${scope}): straight lines from each tornado's start to end point in the SPC records, not surveyed paths`,
+      credit: `Tornado tracks (${scope}): straight lines from each tornado's start to end point in the SPC records, not surveyed paths${rule}`,
       scale,
     };
+  }
   if (h === 'hail')
     return {
       title: `${count} hail report${n === 1 ? '' : 's'}, by size`,
@@ -171,7 +178,7 @@ export function eventWords(spec, data) {
   return {
     title: `${count} ${spec.measured ? 'measured ' : ''}wind report${n === 1 ? '' : 's'}, by speed`,
     scope,
-    what: spec.measured ? 'Measured gusts only; one dot per report' : 'One dot per report; most speeds are estimated',
+    what: spec.measured ? 'Measured gusts only (not sustained winds); one dot per report' : 'One dot per report; most speeds are estimated',
     credit: `Damaging wind reports (${scope}): one dot per report`,
   };
 }

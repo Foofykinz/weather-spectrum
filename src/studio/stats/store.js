@@ -5,27 +5,43 @@
 // once loaded; a year's records are kept least recently used first within a
 // budget (default 48 MB, estimated as 2.5 bytes per byte of text); outlines
 // (states, counties) stay once loaded. Nothing is loaded until a statistic asks.
+// The budget bounds what this cache keeps between statistics. It is not a limit
+// on the page's memory: a statistic or map being computed holds what it reads
+// until it's done (see docs/commercial-readiness-progress.md, memory).
+//
+// Versions: index.json names the dataset version and the summary format. Every
+// other file is asked for with that version in its address (so no cache can hand
+// back another version's copy under the same address) and must carry the same
+// version when it arrives. A file of another version means the records were
+// updated while the page was open: the store reads the index again and, if it
+// changed, drops what it holds and answers again from the new version, once.
+// Kept (pinned) values never come from here, so they don't change.
 //
 // Results: runQuery calls are cached by their query (64 kept), so the same
 // statistic on several elements, or redrawn, is computed once.
 
 import { runQuery, normalizeQuery } from './query.js';
+import { AGG_FORMAT } from './agg.js';
 
-export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(u), budget = 48e6, onLoad = null } = {}) {
+const MISMATCH = 'VERSION_MISMATCH';
+export const UPDATING =
+  'The statistics records are being updated (files of two versions were found). Try again in a few minutes.';
+
+export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fetch(u, o), budget = 48e6, onLoad = null } = {}) {
   let indexP = null;
-  const cubes = new Map();
-  const years = new Map(); // `${h}|${y}` -> { p, bytes }
+  let cubes = new Map();
+  let years = new Map(); // `${h}|${y}` -> { p, bytes }
   const geo = new Map();
-  const results = new Map(); // query key -> Promise<result>
+  let results = new Map(); // query key -> Promise<result>
   let inflight = 0;
   const loading = () => inflight > 0;
-  const getJSON = async (url) => {
+  const getJSON = async (url, init) => {
     inflight++;
     try {
-      const r = await fetchFn(url).catch(() => {
+      const r = await fetchFn(url, init).catch(() => {
         throw new Error("The statistics records couldn't be reached. Check the connection, then try again.");
       });
-      if (!r.ok) throw new Error(`The statistics file ${url.split('/').slice(-2).join('/')} couldn't be loaded (${r.status}).`);
+      if (!r.ok) throw new Error(`The statistics file ${url.split('?')[0].split('/').slice(-2).join('/')} couldn't be loaded (${r.status}).`);
       const text = await r.text();
       return { json: JSON.parse(text), bytes: text.length };
     } finally {
@@ -44,8 +60,27 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(
       );
     return map.get(key);
   };
-  const index = () => (indexP ||= getJSON(`${base}/index.json`).then((x) => x.json).catch((err) => ((indexP = null), Promise.reject(err))));
-  const cube = (h) => retryable(cubes, h, () => getJSON(`${base}/cube-${h}.json`).then((x) => x.json));
+  const loadIndex = (init) =>
+    getJSON(`${base}/index.json`, init).then((x) => {
+      const ix = x.json;
+      if ((ix.format ?? 1) !== AGG_FORMAT) throw Object.assign(new Error('The statistics records were updated: reload the page to use them.'), { code: MISMATCH, stale: 'page' });
+      return ix;
+    });
+  const index = () => (indexP ||= loadIndex().catch((err) => ((indexP = null), Promise.reject(err))));
+  // A file of the index's version, or an error saying it isn't.
+  const versioned = async (path) => {
+    const ix = await index();
+    const { json, bytes } = await getJSON(`${base}/${path}?v=${encodeURIComponent(`${ix.version}.${AGG_FORMAT}`)}`);
+    if (json.v !== ix.version) throw Object.assign(new Error(UPDATING), { code: MISMATCH, file: path, want: ix.version, got: json.v });
+    return { json, bytes };
+  };
+  const cube = (h) =>
+    retryable(cubes, h, () =>
+      versioned(`cube-${h}.f${AGG_FORMAT}.json`).then(({ json }) => {
+        if (json.format !== AGG_FORMAT) throw Object.assign(new Error(UPDATING), { code: MISMATCH });
+        return json;
+      })
+    );
   function trim() {
     let total = 0;
     const list = [...years.entries()].filter(([, v]) => v.bytes);
@@ -65,14 +100,14 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(
       return hit.p;
     }
     const e = { bytes: 0, p: null };
-    e.p = getJSON(`${base}/ev/${h}/${y}.json`)
+    e.p = versioned(`ev/${h}/${y}.json`)
       .then((x) => {
         e.bytes = x.bytes * 2.5;
         trim();
         return x.json.rows;
       })
       .catch((err) => {
-        years.delete(k);
+        if (years.get(k) === e) years.delete(k);
         throw err;
       });
     years.set(k, e);
@@ -82,10 +117,31 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(
   const countyNames = () => outlines('counties').then((g) => g.names);
   const source = async () => ({ index: await index(), cube, year, countyNames });
   const keyOf = (q) => JSON.stringify(normalizeQuery(q));
+  // After a version mismatch: read the index again (past every cache). True when it changed, so a new try can work.
+  let recheck = null;
+  const indexChanged = () =>
+    (recheck ||= (async () => {
+      const before = await indexP?.catch(() => null);
+      const now = await loadIndex({ cache: 'no-store' }).catch(() => null);
+      recheck = null;
+      if (!now || now.version === before?.version) return false;
+      indexP = Promise.resolve(now);
+      cubes = new Map();
+      years = new Map();
+      results = new Map();
+      return true;
+    })());
+  const compute = (q) => source().then((src) => runQuery(q, src));
   return {
     index,
     cube,
     year,
+    // A year's records for a map layer: after an update mid-session, read again from the new version.
+    records: (h, y) =>
+      year(h, y).catch(async (err) => {
+        if (err.code === MISMATCH && !err.stale && (await indexChanged())) return year(h, y);
+        throw err;
+      }),
     outlines,
     countyNames,
     source,
@@ -99,11 +155,15 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(
         results.set(k, p);
         return p;
       }
-      const p = source()
-        .then((src) => runQuery(q, src))
+      const mine = results;
+      const p = compute(q)
+        .catch(async (err) => {
+          if (err.code === MISMATCH && !err.stale && (await indexChanged())) return compute(q);
+          throw err;
+        })
         .catch((err) => {
-          results.delete(k);
-          return { error: err.message || String(err), failed: true };
+          mine.delete(k);
+          return { error: err.message || String(err), failed: true, ...(err.code === MISMATCH ? { updating: true } : {}) };
         });
       results.set(k, p);
       while (results.size > 64) results.delete(results.keys().next().value);

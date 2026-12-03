@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ColorField, Slider, Segmented, Toggle, Group, chipCls, labelCls } from './fields';
 import { HAZARDS, MEASURES, GROUPS, REGIONS, STATE_NAMES, MONTH_SHORT, measuresFor } from '../../../studio/stats/catalog';
 import { HAIL_EDGES, WIND_EDGES } from '../../../studio/stats/agg';
+import { normalizeQuery } from '../../../studio/stats/query';
 import { RAMPS } from '../../../studio/stats/chartmath';
 import { THEMES, THEME_IDS, themeStyle } from '../../../studio/stats/themes';
 
@@ -43,6 +44,16 @@ export const CARD_LABELS = [
   ['breakdown', 'Breakdown'],
 ];
 const RATINGS = [0, 1, 2, 3, 4, 5];
+// Wind measurement types (SPC's mt, recorded from 2006): which reports a wind statistic counts.
+const WIND_TYPE_CHOICES = [
+  ['MG,EG,MS,ES,U', 'Every type'],
+  ['MG', 'Measured gusts'],
+  ['EG', 'Estimated gusts'],
+  ['MG,EG', 'Gusts, measured or estimated'],
+  ['MG,MS', 'Measured, gust or sustained'],
+  ['MS,ES', 'Sustained winds'],
+  ['U', 'Type not recorded (mostly before 2006)'],
+];
 
 // The period's quick choices from the latest final year.
 function periods(Y) {
@@ -92,7 +103,7 @@ export function StatDataSection({ el, set, stats }) {
           Kept values: what this showed on {new Date(d.pinned.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} (data version {d.pinned.version}). Go back to live to change the statistic.
         </Note>
       )}
-      <Segmented label="Of" value={h} options={Object.entries(HAZARDS).map(([id, x]) => [id, id === 'tornado' ? 'Tornadoes' : id === 'hail' ? 'Hail' : 'Wind', x.label])} onChange={(v) => !disabled && setQ({ hazard: v, measure: MEASURES[q.measure]?.hazards.includes(v) ? q.measure : 'count', min: null, max: null, scale: null })} />
+      <Segmented label="Of" value={h} options={Object.entries(HAZARDS).map(([id, x]) => [id, id === 'tornado' ? 'Tornadoes' : id === 'hail' ? 'Hail' : 'Wind', x.label])} onChange={(v) => !disabled && setQ({ hazard: v, measure: MEASURES[q.measure]?.hazards.includes(v) ? q.measure : 'count', min: null, max: null, scale: null, windTypes: null, windType: null })} />
       <Row label="Measure">
         <select value={q.measure || 'count'} disabled={disabled} onChange={(e) => setQ({ measure: e.target.value })} className={selCls} aria-label="Measure">
           {measures.map((m) => (
@@ -250,7 +261,22 @@ export function StatDataSection({ el, set, stats }) {
                 </option>
               ))}
             </select>
-            {q.measure === 'max' && <Segmented label="Gusts" value={q.windType === 'any' ? 'any' : 'measured'} options={[['measured', 'Measured'], ['any', 'Measured or estimated']]} onChange={(v) => !disabled && setQ({ windType: v === 'any' ? 'any' : null })} />}
+            <Row label="Measured as">
+              <select
+                value={(normalizeQuery(q).windTypes || []).join(',')}
+                disabled={disabled}
+                onChange={(e) => setQ({ windTypes: e.target.value.split(','), windType: null })}
+                className={selCls}
+                aria-label="Wind measurement type"
+                title="SPC records the measurement type from 2006 on; earlier reports have none"
+              >
+                {WIND_TYPE_CHOICES.map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Row>
           </>
         )}
       </div>

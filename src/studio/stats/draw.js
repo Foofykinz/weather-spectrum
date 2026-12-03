@@ -16,6 +16,7 @@
 import { niceTicks, compact, classOf, quantileBreaks, equalBreaks, naturalBreaks, roundBreaks, classLabels, RAMPS, CATEGORICAL, rampColors, mix, inkOn, hexRgb } from './chartmath.js';
 import { projectRings, toPath, labelSpots, MAP_EXTENT, insetBoxes, partOf, ringsBox } from './geo.js';
 import { combinedLabel, ratingLabel, unitLabel } from './catalog.js';
+import { unknownText } from './query.js';
 
 const FALLBACK = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 const fam = (env, id) => env.fontFamily?.(id) || FALLBACK;
@@ -782,7 +783,10 @@ export function mapScale(el, result) {
   const statuses = [];
   const seen = new Set((result?.allRows || result?.rows || []).map((r) => r.status));
   const zeroText = result?.measure.id === 'max' || result?.measure.id?.startsWith('max') ? 'None' : '0';
-  if (seen.has('zero') || el.smap?.level === 'county') statuses.push({ status: 'zero', label: result?.q.hazard === 'tornado' ? (zeroText === 'None' ? 'No tornadoes' : '0') : zeroText === 'None' ? 'No reports' : '0', color: st.zero });
+  // Under a size, speed or rating limit, "none" means none that qualify, not none at all.
+  const limited = result?.q.min != null || result?.q.max != null;
+  const noneText = limited ? { tornado: 'None this strong', hail: 'None this large', wind: 'None this fast' }[result.q.hazard] : result?.q.hazard === 'tornado' ? 'No tornadoes' : 'No reports';
+  if (seen.has('zero') || el.smap?.level === 'county') statuses.push({ status: 'zero', label: zeroText === 'None' ? noneText : '0', color: st.zero });
   if (seen.has('unknown')) statuses.push({ status: 'unknown', label: rows.length ? textUnknown(result) : textUnknown(result), color: st.unknown, hatch: true });
   if (rating) {
     // One class per rating (ordinal).
@@ -816,7 +820,7 @@ export function mapScale(el, result) {
   const classes = colors.map((color, i) => ({ color, label: labels[i] || '' }));
   return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? colors[classOf(r.unitValue, breaks)] : statusColor(r, st)), breaks };
 }
-const textUnknown = (result) => (result.q.hazard === 'tornado' ? 'Unrated only' : result.q.hazard === 'hail' ? 'Size not given' : result.q.windType === 'measured' ? 'No measured gusts' : 'Speed not given');
+const textUnknown = (result) => unknownText({ ...result.q, measure: 'max' });
 const statusColor = (r, st) => (r.status === 'zero' ? st.zero || '#1a2a4d' : r.status === 'unknown' ? st.unknown || '#3b4a6b' : st.nodata || 'transparent');
 
 // Map features in map units, built once per outline set: { st: { path, rings, box } }.

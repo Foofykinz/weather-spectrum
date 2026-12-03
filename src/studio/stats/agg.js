@@ -11,7 +11,7 @@
 //   hail:    [mo, dy, st, cty, size, lat, lon, inj?, fat?]   size inches (0 = not given)
 //   wind:    [mo, dy, st, cty, kt, mt, lat, lon, inj?, fat?] kt knots (0 = not given);
 //            mt: MG measured gust, EG estimated gust, MS measured sustained,
-//            ES estimated sustained, '' not recorded (before 2006)
+//            ES estimated sustained, '' not recorded (SPC records it from 2006 on)
 // min (tornadoes): minutes after midnight, Central Standard Time (as SPC records them); -1 unknown.
 // Dates are SPC's (Central Standard Time). cty: county FIPS within the state (0: not recorded).
 // inj, fat: left off a report's row when zero.
@@ -24,6 +24,12 @@ export const HAZARD_IDS = ['tornado', 'hail', 'wind'];
 export const HAIL_EDGES = [0.75, 1, 1.5, 1.75, 2, 2.5, 2.75, 3, 4, 5];
 // Wind speed classes (knots): 50 kt = 58 mph (severe), 65 kt = 75 mph (significant), 87 kt = 100 mph.
 export const WIND_EDGES = [50, 57, 65, 74, 87];
+// Wind measurement types (SPC's mt): U = not recorded. Kept apart in every aggregate,
+// so a "measured gust" is never a sustained wind or an estimate.
+export const WIND_TYPES = ['MG', 'EG', 'MS', 'ES', 'U'];
+export const windTypeOf = (mt) => (mt === 'MG' || mt === 'EG' || mt === 'MS' || mt === 'ES' ? mt : 'U');
+// Aggregate format: 2 since December 2026 (wind maxima kept per measurement type).
+export const AGG_FORMAT = 2;
 export const binOf = (v, edges) => {
   let i = 0;
   while (i < edges.length && v >= edges[i]) i++;
@@ -59,7 +65,7 @@ export function topMerge(a, b) {
 export function emptyAgg(hazard) {
   if (hazard === 'tornado') return { h: 'tornado', n: 0, F: [0, 0, 0, 0, 0, 0, 0], EF: [0, 0, 0, 0, 0, 0, 0], est: 0, fat: 0, inj: 0, len: 0, maxF: null, maxEF: null, maxLen: null, maxWid: null, maxFat: null };
   if (hazard === 'hail') return { h: 'hail', n: 0, unk: 0, bins: Array(HAIL_EDGES.length + 1).fill(0), fat: 0, inj: 0, max: null };
-  if (hazard === 'wind') return { h: 'wind', n: 0, unk: 0, MG: 0, EG: 0, MS: 0, ES: 0, none: 0, bins: Array(WIND_EDGES.length + 1).fill(0), fat: 0, inj: 0, maxM: null, maxAll: null };
+  if (hazard === 'wind') return { h: 'wind', n: 0, unk: 0, MG: 0, EG: 0, MS: 0, ES: 0, none: 0, bins: Array(WIND_EDGES.length + 1).fill(0), fat: 0, inj: 0, maxMG: null, maxEG: null, maxMS: null, maxES: null, maxU: null };
   throw new Error(`Unknown hazard ${hazard}`);
 }
 
@@ -119,13 +125,12 @@ export function addWind(a, row, y, i) {
   const kt = row[4];
   const mt = row[5];
   a.n += 1;
-  if (mt === 'MG' || mt === 'EG' || mt === 'MS' || mt === 'ES') a[mt] += 1;
-  else a.none += 1;
+  const t = windTypeOf(mt);
+  a[t === 'U' ? 'none' : t] += 1;
   if (!(kt > 0)) a.unk += 1;
   else {
     a.bins[binOf(kt, WIND_EDGES)] += 1;
-    a.maxAll = topAdd(a.maxAll, kt, y, i);
-    if (mt === 'MG' || mt === 'MS') a.maxM = topAdd(a.maxM, kt, y, i);
+    a[`max${t}`] = topAdd(a[`max${t}`], kt, y, i);
   }
   a.inj += row[8] || 0;
   a.fat += row[9] || 0;
@@ -153,7 +158,7 @@ const decTop = (e, y) => (e ? { v: e[0], n: e[1], refs: e.slice(2).map((i) => [y
 const FIELDS = {
   tornado: ['n', 'F', 'EF', 'est', 'fat', 'inj', 'len', 'maxF', 'maxEF', 'maxLen', 'maxWid', 'maxFat'],
   hail: ['n', 'unk', 'bins', 'fat', 'inj', 'max'],
-  wind: ['n', 'unk', 'MG', 'EG', 'MS', 'ES', 'none', 'bins', 'fat', 'inj', 'maxM', 'maxAll'],
+  wind: ['n', 'unk', 'MG', 'EG', 'MS', 'ES', 'none', 'bins', 'fat', 'inj', 'maxMG', 'maxEG', 'maxMS', 'maxES', 'maxU'],
 };
 export function encodeAgg(a) {
   return FIELDS[a.h].map((k) => (k.startsWith('max') ? encTop(a[k]) : k === 'len' ? Math.round(a.len * 100) / 100 : a[k]));
