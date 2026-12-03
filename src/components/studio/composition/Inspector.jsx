@@ -95,7 +95,7 @@ function MotionSection({ el, editor, motion }) {
 
 // A map panel: its region, background, labels, the official products on it
 // (with their state: loading, shown, or why not) and moving its geography.
-function MapSection({ el, set, map }) {
+export function MapSection({ el, set, map }) {
   const m = el.map;
   const setMap = (patch) => set({ map: { ...m, ...patch } });
   const products = map.products(el);

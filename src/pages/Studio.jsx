@@ -38,7 +38,7 @@ import { drawBriefingFacts } from '../studio/briefing';
 import { drawPostLegend } from '../studio/posts';
 import { designFrom, applyDesign } from '../studio/composition/designs';
 import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
-import { Inspector, LayerList } from '../components/studio/composition/Inspector';
+import { Inspector, LayerList, MapSection } from '../components/studio/composition/Inspector';
 import InlineText, { inlineEditable } from '../components/studio/composition/InlineText';
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
@@ -5561,6 +5561,15 @@ export default function Studio() {
                       Roads and small towns on close-ups
                     </label>
                     <p className="text-[11px] leading-snug text-slate-500">Interstates, US and state routes, and towns from the US Census. They appear as the map zooms in and sit under the weather data.</p>
+                    {/* A customized layout's maps: their settings here too (the same as when the map is selected), so they never disappear. */}
+                    {cdoc.elements
+                      .filter((e) => e.type === 'map')
+                      .map((e, i, all) => (
+                        <div key={e.id} className="mt-2 space-y-1 border-t border-slate-800 pt-2">
+                          <p className="text-[11px] text-slate-500">{all.length > 1 ? `Map ${i + 1} of ${all.length}` : 'This map'}: the weather on it, official SPC/WPC/NWS products and how see-through they are (also shown when you click the map)</p>
+                          <MapSection el={e} set={(patch) => compEditor.actions.update(e.id, patch)} map={mapApi} />
+                        </div>
+                      ))}
                   </>
                 )}
               </Section>
