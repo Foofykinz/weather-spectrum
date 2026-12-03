@@ -128,6 +128,17 @@ function MapSection({ el, set, map }) {
       <Segmented label="Background" value={m.basemap || 'plain'} options={[['plain', 'Plain'], ['terrain', 'Terrain'], ['night', 'Night']]} onChange={(v) => setMap({ basemap: v })} />
       <Toggle label="Cities and state names" checked={m.labels !== false} onChange={(v) => setMap({ labels: v })} />
       <Toggle label="Roads and small towns on close-ups" checked={!!m.roads} onChange={(v) => setMap({ roads: v })} />
+      {(m.layers || []).some((l) => l.template) && (
+        <Slider
+          label="Template's weather areas"
+          value={m.layers.find((l) => l.template).opacity ?? 1}
+          min={0.1}
+          max={1}
+          step={0.05}
+          onChange={(v) => setMap({ layers: m.layers.map((l) => (l.template ? { ...l, opacity: v } : l)) })}
+          show={(v) => `${Math.round(v * 100)}%`}
+        />
+      )}
       <div className="space-y-1.5">
         <span className="text-xs text-slate-400">Official products on this map</span>
         {products.map((p, i) => (

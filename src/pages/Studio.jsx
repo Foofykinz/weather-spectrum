@@ -64,6 +64,7 @@ import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImag
 import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
 import { publishInUse, startInUse } from '../studio/inUse';
 import { mediaRefsOf } from '../studio/mediaRefs';
+import { postTextOf } from '../studio/postText';
 import { snapshotOf, putSnapshot, loadSnapshot, sweepSnapshots } from '../studio/snapshots';
 import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
@@ -137,6 +138,39 @@ const loadStates = () =>
     if (!r.ok) throw new Error(`State outlines returned ${r.status}`);
     return r.json();
   }));
+
+// The text to post with a graphic (postText.js): written from it, editable, copied with one click.
+// Your edits are kept until the graphic's own words change.
+function PostText({ text, onCopied }) {
+  const [mine, setMine] = useState(null);
+  useEffect(() => setMine(null), [text]);
+  const value = mine ?? text;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onCopied?.('Post text copied.');
+    } catch {
+      onCopied?.("Couldn't copy automatically. Select the text and copy it.");
+    }
+  };
+  if (!text) return null;
+  return (
+    <div className="space-y-1 pt-2">
+      <span className="text-xs font-semibold text-slate-300">Text for your post</span>
+      <textarea value={value} onChange={(e) => setMine(e.target.value)} rows={Math.min(10, value.split(String.fromCharCode(10)).length + 1)} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm leading-snug text-slate-100" aria-label="Text for your post" />
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={copy} className="rounded-md border border-slate-700/80 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800">
+          Copy post text
+        </button>
+        {mine != null && (
+          <button type="button" onClick={() => setMine(null)} className="text-[11px] text-sky-300 hover:underline">
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function Studio() {
   const renderAt = performance.now(); // when this update started (see the undo history)
@@ -227,6 +261,16 @@ export default function Studio() {
     } catch {
       // not remembered
     }
+  };
+  // The Map section's choice: the template's map and, once the layout is customized, every map panel
+  // (each panel can still be set on its own in its inspector). Loading a project or a kit uses setBackdrop alone.
+  const chooseBackdrop = (b) => {
+    setBackdrop(b);
+    const doc = compRef.current;
+    const maps = (doc?.elements || []).filter((e) => e.type === 'map' && e.map.basemap !== b);
+    if (!maps.length) return;
+    markUser();
+    setComp(applyCommand(doc, { type: 'updateMany', patches: Object.fromEntries(maps.map((e) => [e.id, { map: { ...e.map, basemap: b } }])) }));
   };
   const [imageryReady, setImageryReady] = useState(false);
   const readyVideo = useRef(null); // the piece whose map imagery has loaded
@@ -1349,7 +1393,10 @@ export default function Studio() {
         out.after = (ctx, cam, box) => p.after(ctx, box);
       }
     } else if (tp && (el.map.layers || []).some((l) => l.template)) {
-      out.layers.push(...(tp.layers || []));
+      // The template's own weather areas (an outlook's rings): their opacity is the panel's to set.
+      const tl = el.map.layers.find((l) => l.template);
+      const op = Math.max(0.05, Math.min(1, tl.opacity ?? 1));
+      out.layers.push(...(tp.layers || []).map((L) => (op === 1 ? L : { ...L, alpha: (L.alpha ?? 1) * op })));
       out.points = tp.points || [];
       out.paths = tp.paths || [];
       if (tp.extra) out.after = (ctx, cam, box) => tp.extra(ctx, cam, box);
@@ -3276,6 +3323,7 @@ export default function Studio() {
         aria-label="Second line"
       />
       <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words. You can also double-click them on the preview.</p>
+      <PostText text={postTextOf(video.parts, brief, T.footName || (T.branded ? '' : 'theweatherspectrum.com'))} onCopied={setMessage} />
     </div>
   );
   const briefingWords = isBriefing && video?.briefing && (
@@ -5499,7 +5547,7 @@ export default function Studio() {
               <Section id="map" title="Map" aside={BACKDROPS[backdrop]?.label}>
                 <div className="flex flex-wrap gap-1.5">
                   {Object.entries(BACKDROPS).filter(([, b]) => !b.hidden).map(([id, b]) => (
-                    <button key={id} type="button" className={chip(backdrop === id)} onClick={() => setBackdrop(id)}>
+                    <button key={id} type="button" className={chip(backdrop === id)} onClick={() => chooseBackdrop(id)}>
                       {b.label}
                     </button>
                   ))}

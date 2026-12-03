@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mediaRefsOf, designMediaRefs } from '../src/studio/mediaRefs.js';
+import { postTextOf } from '../src/studio/postText.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
@@ -168,6 +169,17 @@ test('one list of the files a piece uses: every kind of reference, never a brand
   const audio = readFileSync('src/studio/audio.js', 'utf8');
   assert.ok(audio.includes('mediaRefsOf(st).has(id)') && audio.includes('mediaRefsOf(p.state)'));
   assert.match(readFileSync('src/pages/Studio.jsx', 'utf8'), /deleteMediaSafely\(m\.id, openMedia\.has\(m\.id\)\)/);
+});
+
+test('post text: the graphic’s words, your title when typed, its facts and its source', () => {
+  const parts = { title: 'Enhanced Risk for severe storms today', subtitle: 'Level 3 of 5, Thursday, December 3', factLines: ['Enhanced Risk: Shreveport, Bossier City and Lufkin', '', 'Highest chances within 25 miles: tornado 10%'], credit: 'Data: NOAA/NWS Storm Prediction Center convective outlook. Issued Dec 2, 11:48 PM CST.' };
+  assert.equal(
+    postTextOf(parts, {}, 'theweatherspectrum.com'),
+    'Enhanced Risk for severe storms today\nLevel 3 of 5, Thursday, December 3\n\nEnhanced Risk: Shreveport, Bossier City and Lufkin\nHighest chances within 25 miles: tornado 10%\n\nSource: NOAA/NWS Storm Prediction Center convective outlook. Issued Dec 2, 11:48 PM CST.\n\ntheweatherspectrum.com'
+  );
+  assert.match(postTextOf(parts, { title: '  Storms   tonight ' }), /^Storms tonight\nLevel 3/);
+  assert.equal(postTextOf(null), '');
+  assert.equal(postTextOf({ title: 'T' }), 'T');
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);
