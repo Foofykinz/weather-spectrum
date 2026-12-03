@@ -6,7 +6,7 @@
 
 const AREAS = 'https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/spc_mesoscale_discussion/MapServer/0/query?where=1%3D1&outFields=name,folderpath,popupinfo&outSR=4326&f=geojson';
 export const MD_ATTRIBUTION = 'Mesoscale discussions: NOAA/NWS Storm Prediction Center; text via IEM';
-export const MD_COLOR = '#4fb3ff';
+export const MD_COLOR = '#ff4d4d'; // red, as SPC and radar apps show them; dashed, so it isn't a tornado warning's solid #FF0000
 const TEXTS = 'https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=SWOMCD&limit=40&fmt=text';
 const REFRESH = 2 * 60e3;
 
