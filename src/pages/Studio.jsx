@@ -44,6 +44,7 @@ import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
 import { presetElements } from '../studio/composition/presets';
 import { createStatsStore } from '../studio/stats/store';
+import { loadEvents, paintEvents, drawEventKeys, eventWords, eventProblem } from '../studio/stats/events';
 import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
 import { chartProblem } from '../studio/stats/draw';
 import { STAT_FONTS } from '../studio/stats/fonts';
@@ -1166,6 +1167,20 @@ export default function Studio() {
       compEditor.actions.update(el.id, { map: { ...el.map, layers: el.map.layers.map((l, j) => (j === i ? { ...l, pin: null } : l)) } });
     },
     link: linkMaps,
+    // Storm records on a panel: [{ at, spec, status, why, words }].
+    events: (el) =>
+      (el.map.layers || [])
+        .map((l, at) => ({ l, at }))
+        .filter(({ l }) => l.events)
+        .map(({ l, at }) => {
+          const s0 = eventState(l.events);
+          return { at, layer: l, status: s0.status, why: s0.why, failed: s0.failed, words: s0.status === 'ready' ? eventWords(l.events, s0.data) : null };
+        }),
+    retryEvents: (spec) => {
+      eventStates.current.delete(JSON.stringify(spec));
+      statsChanged();
+    },
+    finalYear: () => statIndex.current?.coverage?.tornado?.last || FINAL_YEAR,
   };
   const onPointerDown = (e) => {
     if (mapMode && mapDown(e, canvasPoint(e))) return undefined;
@@ -1303,9 +1318,10 @@ export default function Studio() {
   };
   // A panel's products now: [{ ref (its settings), refId, label, status, data, error }].
   const panelProducts = (el) => {
-    const list = (el.map.layers || []).filter((l) => l.ref);
-    const got = mapData.current.want(list.map((l) => ({ refId: l.pin ? `pin:${l.pin}` : l.ref, view: el.map.view })));
-    return list.map((l, i) => ({ ref: l, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
+    // at: the product's place in the panel's layers (which also hold forecasts, templates and storm records).
+    const list = (el.map.layers || []).map((l, at) => ({ l, at })).filter(({ l }) => l.ref);
+    const got = mapData.current.want(list.map(({ l }) => ({ refId: l.pin ? `pin:${l.pin}` : l.ref, view: el.map.view })));
+    return list.map(({ l, at }, i) => ({ ref: l, at, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
   };
   // What a panel draws: areas, radar, and a satellite picture as its background.
   const panelData = (el) => {
@@ -1340,6 +1356,20 @@ export default function Studio() {
       if (p.data.items) out.layers.push({ id: `ref-${p.refId}`, key: `${p.refId}|${idOfData(p.data)}|${a}`, items: p.data.items, fill: (it) => it.fill, stroke: (it) => it.stroke || 'rgba(255,255,255,0.7)', lineWidth: 2, alpha: a });
       if (p.data.radar && !out.radar) out.radar = { details: p.data.radar.details, alpha: a };
       if (p.data.satellite && !out.backdrop) out.backdrop = satelliteBackdrop(p.data.satellite, a);
+    }
+    // Storm records (tornado tracks, hail and wind reports), over everything else on the panel.
+    const evs = (el.map.layers || []).filter((l) => l.events).map((l) => ({ l, s: eventState(l.events) })).filter((x) => x.s.status === 'ready');
+    if (evs.length) {
+      // The marks under the map's labels (painted once per view); the keys over the panel, stacked.
+      const mode = el.map.basemap === 'terrain' ? 'light' : 'dark';
+      evs.forEach(({ l, s }, i) => out.layers.push({ id: `ev-${i}`, key: `${idOfData(s.data)}|${mode}`, alpha: Math.max(0.05, Math.min(1, l.opacity ?? 0.9)), paint: (c, px) => paintEvents(c, px, s.data, { mode }) }));
+      const keyed = evs.filter(({ l }) => l.key !== false).map(({ l, s }) => ({ data: s.data, spec: l.events }));
+      const before = out.after;
+      if (keyed.length)
+        out.after = (ctx, cam, box) => {
+          before?.(ctx, cam, box);
+          drawEventKeys(ctx, box, keyed, { mode });
+        };
     }
     return out;
   };
@@ -1468,6 +1498,27 @@ export default function Studio() {
       .catch(() => m.delete(key));
     return null;
   };
+  // Storm records on map panels (stats/events.js): one load per distinct layer setting, kept (48 at most).
+  const eventStates = useRef(new Map()); // JSON of the layer's events -> { status, data, why }
+  const eventState = (spec) => {
+    const key = JSON.stringify(spec);
+    const hit = eventStates.current.get(key);
+    if (hit) return hit;
+    const finalYear = statIndex.current?.coverage?.tornado?.last || FINAL_YEAR;
+    const why = eventProblem(spec, finalYear);
+    const s0 = why ? { status: 'unavailable', why } : { status: 'loading' };
+    eventStates.current.set(key, s0);
+    while (eventStates.current.size > 48) eventStates.current.delete(eventStates.current.keys().next().value);
+    if (!why)
+      Promise.all([loadEvents(spec, statsStore.current, finalYear), statsStore.current.index().catch(() => null)])
+        .then(([data, ix]) => {
+          if (ix) statIndex.current = ix; // the credit's update date
+          eventStates.current.set(key, { status: 'ready', data });
+        })
+        .catch((err) => eventStates.current.set(key, { status: 'unavailable', why: err.message || String(err), failed: true }))
+        .finally(statsChanged);
+    return s0;
+  };
   // A drawing's own refusal (a pie of a maximum, say), for the export checks.
   const statProblem = (el, s) => (el.type === 'chart' && s.status === 'ready' ? chartProblem(el.chart?.kind || 'column', s.result) : null);
   const statsApi = {
@@ -1595,6 +1646,9 @@ export default function Studio() {
     if (ready.length) parts.push(`Data: ${ready.map((p) => p.data.credit).join('; ')}.`);
     if (imagery && !ready.some((p) => p.data.satellite)) parts.push(`Imagery: ${imagery}.`);
     if (panel.map.roads) parts.push('Roads and places: US Census.');
+    // Storm records: what each mark is, and the records' source.
+    const evs = (panel.map.layers || []).filter((l) => l.events).map((l) => ({ l, s: eventState(l.events) })).filter((x) => x.s.status === 'ready');
+    if (evs.length) parts.push(`${evs.map(({ l, s }) => eventWords(l.events, s.data).credit).join('; ')}. Source: NOAA/NWS Storm Prediction Center Severe Weather Database (final${statIndex.current?.source?.updated ? `, updated ${statIndex.current.source.updated}` : ''}).`);
     return parts.join(' ') || null;
   };
   const behindProtected = useRef(new Map());
@@ -1624,7 +1678,22 @@ export default function Studio() {
         if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} is unavailable: ${s0.why} Pin an earlier value, choose another, or remove it.` }];
         return [];
       })
-      .concat(statIssues(compRef.current.elements, statState, statProblem));
+      .concat(statIssues(compRef.current.elements, statState, statProblem))
+      .concat(
+        compRef.current.elements
+          .filter((e) => e.type === 'map' && !e.hidden)
+          .flatMap((e) =>
+            (e.map.layers || [])
+              .filter((l) => l.events)
+              .flatMap((l) => {
+                const s0 = eventState(l.events);
+                const name = `${e.name || 'A map'}'s storm records`;
+                if (s0.status === 'loading') return [{ id: e.id, message: `${name} are still loading.` }];
+                if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} can't be shown: ${s0.why} Change them or remove them.` }];
+                return [];
+              })
+          )
+      );
   const wordingIssues = () => {
     const texts = [];
     const add = (where, text, id = null) => text && texts.push({ where, text: String(text), id });
@@ -1840,7 +1909,7 @@ export default function Studio() {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: () => { const c = compRef.current.elements.find((e) => e.type === 'credit' && e.source?.data); return c ? boundText(c) : null; } }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;

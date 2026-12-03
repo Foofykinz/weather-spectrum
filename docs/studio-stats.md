@@ -55,6 +55,16 @@ Every value has one: a value; **zero** (no records: a real zero, drawn as "None"
 - **Average**: the same dates in each year of a chosen range, divided by the number of years (for "strongest or largest", the record over those years instead).
 - A change from zero has no percent ("can't be given"), never infinity or 0%.
 
+## Storm records on maps
+
+A map panel can show the records themselves (inspector, Map, "Storm records on this map"; `src/studio/stats/events.js`):
+
+- **Tornado tracks**: one line per tornado from its start point to its end point in the record, colored by its rating (F before February 1, 2007, EF after; "(E)F" when the dates span both), thicker for stronger; a tornado with no end point, or a very short one, is a dot. These are straight lines, not surveyed paths: the key and the map's credit say so. A state filter keeps tornadoes that touched the state (the state count rule).
+- **Hail and wind reports**: one dot per report, colored by size or speed. Several reports can come from one storm: the key says so. Wind speeds are estimated for most reports unless "Measured gusts only" is chosen.
+- Up to 30 years of tornadoes or 5 years of reports at once; longer spans are refused with the reason (and the piece isn't saved until they're changed).
+- The key names the count, the dates, the place and the smallest shown, and lists only the classes that can appear; the map's credit repeats the scope and names the records and their update date.
+- Counts on the map match the statistics engine for the same dates, place and minimum (checked in scripts/test-stats.mjs against the summaries).
+
 ## Limits
 
 - Records are what was reported and surveyed, not every event that happened. Reporting has grown with population, spotter networks and radar (most of the rise in weak-tornado and hail-report counts since the 1950s is reporting, not climate); maps of report counts show where people report as much as where storms happen.

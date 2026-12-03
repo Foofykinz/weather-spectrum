@@ -133,7 +133,7 @@ try {
   await b.sleep(800);
   const after = await b.eval(`JSON.stringify(__fx.getDoc())`);
   ok('a saved forecast project restores exactly (shapes, categories, times, legend, map)', after === before, after === before ? '' : `${before.length} vs ${after.length}`);
-  ok('restored in the forecast studio', await b.eval(`[...document.querySelectorAll('[role=tab]')].find(t => t.getAttribute('aria-selected') === 'true').textContent === 'Custom forecasts'`));
+  ok('restored in the forecast studio', await b.eval(`[...document.querySelectorAll('[role=tab]')].find(t => t.getAttribute('aria-selected') === 'true').getAttribute('aria-label') === 'Custom forecasts'`));
   // Duplicate for the next forecast period.
   await clickText('button', 'Projects');
   await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Next forecast')`);

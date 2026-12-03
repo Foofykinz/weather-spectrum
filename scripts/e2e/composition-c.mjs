@@ -261,7 +261,7 @@ console.log(results.join('\n'));
   try {
     await f.goto(`${BASE}/studio`);
     await f.waitFor(`!!window.__studio?.compEditor`);
-    await f.eval(`[...document.querySelectorAll('[role=tab]')].find(t => t.textContent === 'Custom forecasts').click()`);
+    await f.eval(`[...document.querySelectorAll('[role=tab]')].find(t => t.getAttribute('aria-label') === 'Custom forecasts').click()`);
     await f.waitFor(`!!window.__fx?.getDoc()`);
     await f.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Severe weather outlook').click()`);
     await f.waitFor(`__fx.getDoc()?.kind === 'fSevere'`);

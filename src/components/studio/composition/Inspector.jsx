@@ -4,6 +4,7 @@ import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
+import { EventLayers } from './EventLayers';
 import { StatDataSection, StatWordsSection, StatFormSection, StatLookSection, StatLegendSection } from './StatsSection';
 
 // The properties of what's selected on the canvas, and the list of elements.
@@ -133,7 +134,7 @@ function MapSection({ el, set, map }) {
           <div key={p.refId + i} className="space-y-1 rounded-md border border-slate-800 p-1.5">
             <div className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate text-xs text-slate-200">{p.label}</span>
-              <button type="button" className="text-[11px] text-red-200 hover:underline" onClick={() => setMap({ layers: m.layers.filter((_, j) => j !== i) })}>
+              <button type="button" className="text-[11px] text-red-200 hover:underline" onClick={() => setMap({ layers: m.layers.filter((_, j) => j !== p.at) })}>
                 Remove
               </button>
             </div>
@@ -145,18 +146,18 @@ function MapSection({ el, set, map }) {
                 {p.ref.pin ? (
                   <>
                     <span className="text-[11px] text-amber-200">Kept as it was{p.data?.pinnedAt ? ` on ${new Date(p.data.pinnedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</span>
-                    <button type="button" className={chipCls(false)} onClick={() => map.unpin(el, i)} title="Show the newest version again">
+                    <button type="button" className={chipCls(false)} onClick={() => map.unpin(el, p.at)} title="Show the newest version again">
                       Use the newest
                     </button>
                   </>
                 ) : (
-                  <button type="button" className={chipCls(false)} disabled={p.status !== 'ready'} onClick={() => map.pin(el, i, p.data)} title="This project keeps showing this version (its issue time stays in the credit)">
+                  <button type="button" className={chipCls(false)} disabled={p.status !== 'ready'} onClick={() => map.pin(el, p.at, p.data)} title="This project keeps showing this version (its issue time stays in the credit)">
                     Keep this version
                   </button>
                 )}
               </div>
             )}
-            <Slider label="Opacity" value={p.ref.opacity ?? 0.6} min={0.1} max={1} step={0.05} onChange={(v) => setMap({ layers: m.layers.map((l, j) => (j === i ? { ...l, opacity: v } : l)) })} show={(v) => `${Math.round(v * 100)}%`} />
+            <Slider label="Opacity" value={p.ref.opacity ?? 0.6} min={0.1} max={1} step={0.05} onChange={(v) => setMap({ layers: m.layers.map((l, j) => (j === p.at ? { ...l, opacity: v } : l)) })} show={(v) => `${Math.round(v * 100)}%`} />
           </div>
         ))}
         <select
@@ -180,6 +181,7 @@ function MapSection({ el, set, map }) {
         </select>
         <p className="text-[11px] leading-snug text-slate-500">Products load from their source each time and stay read-only; the map&apos;s credit names each one with its issue time.</p>
       </div>
+      {map.events && <EventLayers el={el} setMap={setMap} map={map} />}
     </Group>
   );
 }

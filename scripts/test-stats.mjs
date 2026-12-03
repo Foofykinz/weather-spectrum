@@ -23,6 +23,7 @@ import { applyCommand, CommandRefused } from '../src/studio/composition/commands
 import { poseAt } from '../src/studio/composition/animate.js';
 import { STAT_TEMPLATES, statsDocument, STAT_SHAPES } from '../src/studio/stats/templates.js';
 import { boxIn, sizeIn } from '../src/studio/composition/document.js';
+import { loadEvents, eventProblem, eventWords, eventDefaults } from '../src/studio/stats/events.js';
 
 let passed = 0;
 const failures = [];
@@ -577,6 +578,62 @@ if (spcDir && existsSync(join(spcDir, '1950-2025_all_tornadoes.csv'))) {
     }
   });
 } else console.log('(SPC csv folder not given: the checks against the raw records were skipped)');
+
+test('event layers: dates, states, ratings, sizes and measured gusts filter the records', async () => {
+  const ev = (p) => loadEvents({ ...eventDefaults(p.hazard || 'tornado', 2007).events, ...p }, fx, 2007);
+  const all = await ev({});
+  assert.equal(all.total, 5);
+  assert.deepEqual(all.items.map((x) => x.mag), [-9, 0, 2, 3, 4], 'weakest first, so the strongest draw on top');
+  const ok = await ev({ states: ['OK'] });
+  assert.equal(ok.total, 3, 'a tornado that touched the state counts');
+  assert.equal((await ev({ states: ['OK'], min: 3 })).total, 2);
+  assert.equal((await ev({ from: '2007-04-10', to: '2007-04-11' })).total, 2);
+  const jan = all.items.find((x) => x.mo === 1);
+  const feb = all.items.find((x) => x.mo === 2);
+  assert.equal(jan.ef, false, 'F before February 1, 2007');
+  assert.equal(feb.ef, true);
+  assert.deepEqual(jan.a, [-97, 35]);
+  assert.deepEqual(jan.b, [-96.9, 35.1]);
+  assert.equal((await ev({ hazard: 'hail', min: 2 })).total, 2);
+  assert.equal((await ev({ hazard: 'hail', states: ['KS'] })).total, 1);
+  const measured = await ev({ hazard: 'wind', measured: true });
+  assert.equal(measured.total, 1);
+  assert.equal(measured.items[0].v, 70, '61 knots is 70 mph');
+  assert.equal((await ev({ hazard: 'wind', min: 65 })).total, 2, 'damage-only reports have no speed to meet a minimum');
+});
+
+test('event layers: settings that cannot be drawn say why; the words say what a mark is', async () => {
+  const base = eventDefaults('tornado', 2025).events;
+  assert.equal(eventProblem(base), null);
+  assert.match(eventProblem({ ...base, from: '2025-05-01', to: '2025-04-01' }), /after/);
+  assert.match(eventProblem({ ...base, from: '1990-01-01' }), /up to 30 years/);
+  assert.match(eventProblem({ ...base, hazard: 'hail', from: '1950-01-01', to: '1950-12-31' }), /from 1955/);
+  assert.match(eventProblem({ ...base, to: '2026-03-01' }), /to 2025/);
+  await assert.rejects(loadEvents({ ...base, from: 'x' }, fx, 2025), /dates/);
+  const t = eventWords({ ...base, from: '2007-01-01', to: '2007-12-31' }, await loadEvents({ ...base, from: '2007-01-01', to: '2007-12-31' }, fx, 2007));
+  assert.match(t.credit, /straight lines/);
+  assert.match(t.credit, /not surveyed paths/);
+  assert.equal(t.scale, '(E)F', 'a period across February 2007 is (E)F');
+  assert.match(eventWords({ ...base, hazard: 'hail' }, { total: 1, items: [] }).title, /^1 hail report,/);
+  // What's left out is said: dates, place, smallest shown.
+  const sc = eventWords({ ...base, from: '2011-04-25', to: '2011-04-28', states: ['AL'], min: 3 }, { total: 18, items: [{ ef: true }] });
+  assert.equal(sc.scope, 'Apr 25-28, 2011 · Alabama · EF3 or stronger');
+  assert.match(sc.credit, /^Tornado tracks \(Apr 25-28, 2011 · Alabama · EF3 or stronger\)/);
+  assert.equal(eventWords({ ...base, hazard: 'wind', measured: true, min: 65 }, { total: 2, items: [] }).scope, '2025 · 65 mph or more · measured gusts');
+  assert.match(eventWords({ ...base, hazard: 'wind' }, { total: 3, items: [] }).what, /estimated/);
+});
+
+test('event layers agree with the summaries (real records, April 27, 2011, and Oklahoma in 2013)', async () => {
+  const src = await nodeStore.source();
+  for (const p of [{ from: '2011-04-27', to: '2011-04-27' }, { from: '2013-01-01', to: '2013-12-31', states: ['OK'] }, { from: '2011-04-25', to: '2011-04-28', min: 4 }]) {
+    const ev = await loadEvents({ hazard: 'tornado', states: [], min: null, ...p }, nodeStore, 2025);
+    const q = await runQuery({ hazard: 'tornado', from: p.from, to: p.to, states: p.states, min: p.min ?? undefined }, src);
+    assert.equal(ev.total, q.rows[0].value, JSON.stringify(p));
+  }
+  const hail = await loadEvents({ hazard: 'hail', from: '2025-05-01', to: '2025-05-31', states: ['TX'], min: 2 }, nodeStore, 2025);
+  const hq = await runQuery({ hazard: 'hail', from: '2025-05-01', to: '2025-05-31', states: ['TX'], min: 2 }, src);
+  assert.equal(hail.total, hq.rows[0].value);
+});
 
 test('store: a year of records is let go past the budget', async () => {
   const small = createStatsStore({

@@ -18,7 +18,7 @@ for (const mobile of [false, true]) {
     await b.eval(`[...document.querySelectorAll('a')].find(a => a.textContent.trim() === 'Make a snowfall map').click()`);
     await b.waitFor(`!!window.__fx?.getDoc()`, 20000);
     await b.sleep(500);
-    ok(`${tag}: "Make a snowfall map" opens the snowfall template in the Studio`, await b.eval(`__fx.getDoc().kind === 'fSnow' && [...document.querySelectorAll('[role=tab]')].find(t => t.getAttribute('aria-selected') === 'true').textContent === 'Custom forecasts'`));
+    ok(`${tag}: "Make a snowfall map" opens the snowfall template in the Studio`, await b.eval(`__fx.getDoc().kind === 'fSnow' && [...document.querySelectorAll('[role=tab]')].find(t => t.getAttribute('aria-selected') === 'true').getAttribute('aria-label') === 'Custom forecasts'`));
     await b.goto((process.env.BASE || 'http://127.0.0.1:5199') + '/weather-graphics');
     await b.waitFor(`!!document.querySelector('h1')`);
     await b.sleep(600);

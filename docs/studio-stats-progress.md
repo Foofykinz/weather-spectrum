@@ -11,7 +11,7 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 | 1. Data and engine | Done December 2, 2026 |
 | 2. Drawing | Done December 2, 2026 |
 | 3. Studio | Done December 3, 2026 |
-| 4. Event layers | not started |
+| 4. Event layers | Done December 3, 2026 |
 | 5. Starting compositions | Templates done December 3, 2026; tour and docs left |
 | 6. Current year | not started |
 | 7. Quality | not started |
@@ -41,6 +41,15 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 - Reviewed at full size in all four shapes and three presets (`node scripts/e2e/stats-templates.mjs <out> [filter] [shapes] [preset]`); fixes from the review: donut drawn as ring segments, unrated tornadoes in one gray slice and an ordered scale never folded into "Other", comparison card fits short boxes, chart ticks follow the plot height, record ties worded "including".
 - Tests: test-stats 29/29, test-composition 76/76, `node scripts/e2e/stats-studio.mjs <out>` 35/35.
 
+## Milestone 4
+
+- `src/studio/stats/events.js`: storm records on map panels (tornado tracks as straight start-to-end lines by rating, hail and wind reports as dots by size or speed), filtered by dates, state, minimum and measured gusts; limits of 30 years (tornadoes) and 5 years (reports).
+- Drawn as the map's own paint layers (under its labels, cached per view); keys stacked in the panel's upper left with count, scope and what a mark is; the panel's credit gives the scope and the records' source and update date; "Before saving" lists layers still loading or refused.
+- Inspector (`src/components/studio/composition/EventLayers.jsx`): add, change, remove, key, opacity, "Try again".
+- Fixed on the way: a map panel's official products were removed, pinned and faded by their place among products, not among all the panel's layers (wrong layer once a panel also had a forecast or storm records); three browser tests matched the "Custom forecasts" tab by its whole text, which the phone layout changed (composition-c, forecast-m2, forecast-seo).
+- Tests: test-stats 32/32 (filters, refusals, wording, and the map's counts against the summaries for real dates), `node scripts/e2e/stats-events.mjs <out>` 15/15, stats-studio 35/35, composition-c 39/39, composition-f 25/25, test-composition 76/76.
+- Not done (decided): warning outlines as a layer. The warnings archive Studio already uses can draw them, but county-based warnings before 2008 have no polygons; left for later rather than drawn wrongly.
+
 ## Next step
 
-Milestone 4: event layers on map panels (tracks, reports, warnings, honestly labeled). Then the milestone 5 tour and docs (docs/studio-stats.md user section, studio-composition docs), milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
+The milestone 5 tour and docs (docs/studio-stats.md user section, studio-composition docs), milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
