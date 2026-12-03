@@ -837,7 +837,8 @@ export default function Studio() {
   // A new template or topic starts the preview from the beginning.
   useEffect(() => setTime(0), [template, loadKey, month]);
   // A statistics template lays itself out when chosen (not when a saved project of it opens);
-  // leaving one for another template shows that template again under your elements.
+  // leaving one for another template takes its layout away (it was that template's content) and
+  // shows the new template under the elements you added yourself (undo brings the layout back).
   useEffect(() => {
     const cur = compRef.current;
     if (isStatTemplate(template)) {
@@ -846,8 +847,16 @@ export default function Studio() {
     }
     if (cur.statsTemplate) {
       const { statsTemplate, ...rest } = cur;
-      void statsTemplate;
-      setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
+      const layout = new Set(statsTemplate.ids || []);
+      const kept = rest.elements.filter((e) => !layout.has(e.id));
+      // A legend or credit left without what it explains goes too.
+      const ids = new Set(kept.map((e) => e.id));
+      const elements = kept
+        .filter((e) => !(isStatLegend(e) && !ids.has(e.source.map)))
+        .filter((e) => !(e.type === 'credit' && e.source?.data && !kept.some((x) => x.type === 'value' || x.type === 'table' || isStat(x))))
+        .map((e) => (e.type === 'template' ? { ...e, hidden: false } : e));
+      const keptVariants = Object.fromEntries(Object.entries(rest.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !layout.has(id))) }]));
+      setComp({ ...rest, variants: keptVariants, canvas: { ...rest.canvas, background: { type: 'template' } }, elements });
     }
   }, [template]); // eslint-disable-line react-hooks/exhaustive-deps
   // Tornado tracks start on the newest surveyed storm day.

@@ -14,7 +14,7 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 | 4. Event layers | Done December 3, 2026 |
 | 5. Starting compositions | Done December 3, 2026 |
 | 6. Current year | Not built (source can't give complete counts); integration written down December 3, 2026 |
-| 7. Quality | not started |
+| 7. Quality | Done December 3, 2026 |
 
 ## Milestone 1
 
@@ -59,6 +59,11 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 
 Not built. The storm-report source Studio already uses stops at 10,000 reports without saying so and can't be filtered by type; the CSV service's filters return nothing and its counts differ. Counts from it would be silently wrong. What a correct version needs is in docs/studio-stats-plan.md ("Current year").
 
+## Milestone 7
+
+- Full regression, render parity against d4cc09a (0.000%), build, performance and memory, visual review: results in docs/studio-stats-report.md.
+- Fixed from it: leaving a statistics template left its layout over the next template (an existing graphic couldn't be saved, and a forecast drag slowed to 140 ms). The layout's ids are kept in `statsTemplate.ids` and go when the template is left; your own elements stay.
+
 ## Next step
 
-Milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
+All milestones are done or decided; the final report is docs/studio-stats-report.md. Open: the current year's preliminary data and warning layers (docs/studio-stats-plan.md), needing your decision.

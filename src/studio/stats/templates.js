@@ -243,5 +243,5 @@ export function statsDocument(id, params = {}, format = '4x5') {
     // Sizes in styles follow the shorter side in every shape (k: 1 against this one's).
     variants[f] = { size: [fw, fh], k: Math.min(fw, fh) / Math.min(w, h), boxes: Object.fromEntries(main.elements.map((e, i) => [e.id, other.elements[i].box])) };
   }
-  return { ...doc, canvas: { ...doc.canvas, background: main.background }, variants, statsTemplate: { id, ...params }, elements: [tpl, ...main.elements] };
+  return { ...doc, canvas: { ...doc.canvas, background: main.background }, variants, statsTemplate: { id, ...params, ids: main.elements.map((e) => e.id) }, elements: [tpl, ...main.elements] }; // ids: the layout's own elements (they go when the template is left)
 }

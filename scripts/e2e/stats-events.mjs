@@ -118,6 +118,17 @@ try {
   await clickText('button', 'Save image');
   for (let i = 0; i < 60 && !files().some((f) => f.endsWith('.png')); i++) await b.sleep(250);
   ok('saves an image', files().some((f) => f.endsWith('.png')), files().join(', '));
+  // ---------- Leaving the statistics template: its layout goes, the map you added stays.
+  const mine = new Set((await els()).filter((e) => e.type === 'map' || (e.type === 'credit' && e.source?.map)).map((e) => e.id));
+  await clickText('[role=tab]', 'Templates');
+  await b.sleep(300);
+  await b.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Satellite').click()`);
+  await b.sleep(1500);
+  const left = await els();
+  ok("another template: the statistics layout goes with its template, your map stays", left.filter((e) => e.type !== 'template').every((e) => mine.has(e.id)) && [...mine].every((id) => left.some((e) => e.id === id)) && left.find((e) => e.type === 'template')?.hidden === false, left.map((e) => e.type).join(', '));
+  await b.eval(`__studio.undo()`);
+  await b.sleep(800);
+  ok('undo brings the statistics layout back', (await els()).some((e) => e.statRole), (await els()).map((e) => e.type).join(', '));
 } catch (err) {
   ok('ran without errors', false, err.message);
 } finally {

@@ -446,6 +446,14 @@ test('statistics templates: valid in every shape, the same pieces placed for eac
         }
     }
 });
+test("a statistics template records its layout's elements (they go when the template is left)", () => {
+  for (const t of STAT_TEMPLATES) {
+    const d = statsDocument(t.id, { theme: 'broadcast', year: 2025, state: 'OK', from: '2011-04-25', to: '2011-04-28' }, '4x5');
+    const own = d.elements.filter((e) => e.type !== 'template').map((e) => e.id);
+    assert.deepEqual([...d.statsTemplate.ids].sort(), own.sort(), t.id);
+  }
+});
+
 test('a state profile is about its state; an event recap about its dates', () => {
   const st = statsDocument('sState', { state: 'KS', year: 2025 }, '4x5');
   const qs = st.elements.filter(isStat).map((e) => e.data.q);
