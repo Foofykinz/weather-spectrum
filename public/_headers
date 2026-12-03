@@ -1,12 +1,13 @@
 # Security headers for every page:
 #   - only this site may show its pages in a frame (stops "clickjacking")
 #   - browsers always use HTTPS for this site
-#   - no camera, microphone, payment or USB access (the site uses none)
+#   - no camera, payment or USB access (the site uses none); the microphone only for
+#     this site itself (Studio records voiceovers), never for anything framed in it
 /*
   X-Frame-Options: SAMEORIGIN
   Content-Security-Policy: frame-ancestors 'self'
   Strict-Transport-Security: max-age=31536000; includeSubDomains
-  Permissions-Policy: camera=(), microphone=(), payment=(), usb=()
+  Permissions-Policy: camera=(), microphone=(self), payment=(), usb=()
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
 /OneSignalSDKWorker.js

@@ -2,6 +2,7 @@
 // history and saved-project state (undoHistory.js) and the memory budgets
 // (budget.js). Run: node scripts/test-studio.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
@@ -144,6 +145,12 @@ test('sizes: decoded audio, pictures and reference layers', () => {
   assert.ok(radar > 1024 * 1024 * 4 + 500000 && radar < 1024 * 1024 * 4 + 520000, String(radar));
   const areas = referenceBytes({ items: [{ rings: [new Array(100).fill([0, 0])] }] });
   assert.ok(areas > 1600 && areas < 4000, String(areas));
+});
+
+test("the site's headers let Studio record a voiceover (microphone for this site only) and keep the rest off", () => {
+  const pp = readFileSync('public/_headers', 'utf8').match(/Permissions-Policy:\s*(.+)/)[1];
+  assert.match(pp, /microphone=\(self\)/, 'Studio records voiceovers (src/studio/audio.js startMic)');
+  for (const off of ['camera=()', 'payment=()', 'usb=()']) assert.ok(pp.includes(off), off);
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);
