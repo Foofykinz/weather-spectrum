@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Zap, Play, ChevronDown, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Zap, Play, ChevronDown, AlertTriangle, Image as ImageIcon } from 'lucide-react';
 import RadarMap from './RadarMap';
 import RadarLegend from './RadarLegend';
 import ProductMenu from './ProductMenu';
@@ -13,6 +13,8 @@ import { useWarningsHistory } from '../../radar/useWarningsHistory';
 import { RADAR_PRODUCTS, getProduct, productGroups, LEVEL3_TILTS, menuProductId } from '../../radar/products';
 import { STATIONS } from '../../radar/stations';
 import { useRadarFrame, freshnessOf } from '../../radar/useRadarFrame';
+import { snapshotMap } from '../../radar/snapshot';
+import PostMaker from './PostMaker';
 
 // Multi-panel radar: 2 or 4 synchronized maps. Each panel picks its own
 // product and tilt; the radar station, map position, lightning and the loop
@@ -50,7 +52,7 @@ function useDrawSize(ref) {
   return size;
 }
 
-function RadarPanel({ index, product, tilt, station, onPick, onSelectStation, shared, loop }) {
+function RadarPanel({ index, product, tilt, station, onPick, onSelectStation, shared, loop, mapRef, report }) {
   const box = useRef(null);
   const drawSize = useDrawSize(box);
   const tiltKey = product.tiltLetter ? tilt || 'N0' : undefined;
@@ -74,6 +76,7 @@ function RadarPanel({ index, product, tilt, station, onPick, onSelectStation, sh
   const shownTime = looping ? loop.times[loop.index] : frame.validTime;
   const f = freshnessOf(product, frame.validTime, shared.now);
   const elev = frame.details?.elevation ? `${frame.details.elevation}°` : product.elevation;
+  report({ time: frame.status === 'ok' ? shownTime : null, frame: frame.status === 'ok' ? frame : null }); // for a post
 
   return (
     <div ref={box} className="ws-multi-panel relative min-h-0 min-w-0 overflow-hidden bg-[#0b0f17]">
@@ -100,6 +103,7 @@ function RadarPanel({ index, product, tilt, station, onPick, onSelectStation, sh
         splitBasemap={false}
         basemap={shared.basemap}
         keepInitialView={shared.keepInitialView}
+        mapRef={mapRef}
       />
 
       <div className="pointer-events-none absolute top-0 left-0 right-0 z-[1000] p-1.5 flex flex-col items-start gap-1">
@@ -244,6 +248,81 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
     return { specs: pp.specs, times: pp.times, index: idx, onLoaded: (n) => onLoaded(i, n) };
   };
 
+  // ---- Post: every panel side by side (or 2 x 2) in one picture or video.
+  const mapRefs = useRef(PANEL_KEYS.map(() => ({ current: null })));
+  const panelNow = useRef([]); // each panel's { time, frame } as shown
+  const animRef = useRef(null);
+  animRef.current = anim;
+  const [post, setPost] = useState(null); // { busy } | { error } | { snap, base }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const postAlerts = (map) => (warningsOn && map?._wsWarnings ? { ...map._wsWarnings, zones: [] } : null);
+  const snapAll = async (scale) => {
+    const maps = panels.map((_, i) => mapRefs.current[i].current);
+    if (maps.some((m) => !m)) throw new Error('The radar panels are still loading.');
+    const snaps = [];
+    for (const m of maps) snaps.push(await snapshotMap(m, scale));
+    return { maps, snaps };
+  };
+  const openPost = async () => {
+    setAnim((a) => (a ? { ...a, playing: false } : a));
+    setPost({ busy: true });
+    try {
+      await sleep(400); // a paused loop's frame settles
+      const { maps, snaps } = await snapAll();
+      const panes = panels.map((p, i) => ({ snap: snaps[i], product: p, time: panelNow.current[i]?.time || null, frame: panelNow.current[i]?.frame || null }));
+      const first = panes.find((p) => p.time);
+      if (!first) throw new Error('No panel has a scan yet.');
+      setPost({ snap: snaps[0], base: { product: first.product, station, time: first.time, past: false, frame: first.frame, alerts: postAlerts(maps[0]), panes } });
+    } catch (err) {
+      setPost({ error: err.message || 'The panels could not be copied.' });
+    }
+  };
+  // Video: the shared loop, scan by scan, every panel copied at each step.
+  const makeVideoFrames = async (onProgress) => {
+    let a = animRef.current;
+    if (!a) {
+      onProgress('Loading scans...');
+      const perPanel = await Promise.all(
+        panels.map(async (p) => {
+          if (!p.frames) return null;
+          const times = await p.frames(station, LOOP_FRAMES);
+          return times.length ? { times, specs: times.map((t) => p.layer(station, t)) } : null;
+        })
+      );
+      const ref = perPanel.find(Boolean)?.times;
+      if (!ref || ref.length < 2) throw new Error('No panel in this view has a loop to make a video from.');
+      a = { ref, perPanel, index: ref.length - 1, playing: false, loaded: {}, hold: 0 };
+      setAnim(a);
+    } else setAnim((x) => ({ ...x, playing: false }));
+    const wait = async (ok, ms) => {
+      for (let t = 0; t < ms && !ok(); t += 100) await sleep(100);
+    };
+    onProgress('Loading scans...');
+    await wait(() => {
+      const c = animRef.current;
+      return c && c.perPanel.every((pp, i) => !pp || (c.loaded[i] || 0) >= pp.specs.length);
+    }, 90000);
+    const box = mapRefs.current[0].current?.getContainer().getBoundingClientRect();
+    const scale = box ? Math.min(2, Math.max(1, 1200 / Math.min(box.height, box.width))) : 2;
+    const out = [];
+    const n = a.ref.length;
+    for (let k = 0; k < n; k++) {
+      onProgress(`Drawing scan ${k + 1}/${n}`);
+      setAnim((x) => ({ ...x, index: k, playing: false, hold: 0 }));
+      const t = a.ref[k].getTime();
+      await wait(() => animRef.current?.index === k, 3000);
+      await wait(() => {
+        const w = mapRefs.current[0].current?._wsWarnings;
+        return !warningsOn || (w && !w.loading && w.at?.getTime?.() === t);
+      }, 15000);
+      await sleep(500); // the frame fades in
+      const { maps, snaps } = await snapAll(scale);
+      const panes = panels.map((p, i) => ({ snap: snaps[i], product: p, time: panelNow.current[i]?.time || a.ref[k], frame: panelNow.current[i]?.frame || null }));
+      out.push({ snap: snaps[0], panes, time: a.ref[k], alerts: postAlerts(maps[0]) });
+    }
+    return out;
+  };
+
   const shared = { now, opacity, basemap, initialView, onViewChange, lightningOn, onLightningStatus: setLightningStatus, warningsOn, onWarningsStatus: setWarningsStatus, warningsFrame: anim ? warningsAtTime(anim.ref[anim.index]) : undefined, syncGroup, keepInitialView };
   const pickPanel = (i, id, t) => updateParams({ [PANEL_KEYS[i]]: id, [TILT_KEYS[i]]: t });
   const canLoop = panels.some((p) => p.frames);
@@ -287,6 +366,16 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
           <AlertTriangle className="w-4 h-4" />
           <span className="hidden sm:inline">Warnings</span>
         </button>
+        <button
+          type="button"
+          onClick={openPost}
+          disabled={post?.busy}
+          title="Make a post with every panel side by side"
+          className="flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700/80 px-2 py-1.5 text-xs font-semibold hover:bg-slate-800 disabled:opacity-40"
+        >
+          <ImageIcon className="w-4 h-4" />
+          <span className="hidden sm:inline">{post?.busy ? 'Preparing...' : 'Post'}</span>
+        </button>
         {canLoop && !anim && (
           <button type="button" onClick={startLoop} title="Play the last 10 scans in all panels" className="flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-700/80 px-2 py-1.5 text-xs font-semibold hover:bg-slate-800">
             <Play className="w-4 h-4" />
@@ -307,12 +396,15 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
             onSelectStation={onSelectStation}
             shared={shared}
             loop={loopFor(i)}
+            mapRef={mapRefs.current[i]}
+            report={(r) => (panelNow.current[i] = r)}
           />
         ))}
       </div>
 
       {/* Loop and lightning status sit in a strip under the panels instead of over them. */}
-      {(anim || loopError || lightningOn || warningsOn) && (
+      {post?.snap && <PostMaker snap={post.snap} base={post.base} makeVideoFrames={makeVideoFrames} onClose={() => setPost(null)} />}
+      {(anim || loopError || post?.error || lightningOn || warningsOn) && (
         <div className="flex flex-col gap-1.5 border-t border-white/10 bg-slate-950 p-1.5 sm:flex-row sm:items-start">
           {anim && (
             <div className="sm:flex-1 sm:max-w-xl">
@@ -324,6 +416,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
               />
             </div>
           )}
+          {post?.error && <p className="rounded-lg border border-amber-700/60 bg-slate-900/90 px-3 py-1.5 text-xs text-amber-300">Post: {post.error}</p>}
           {loopError && !anim && <p className="rounded-lg border border-amber-700/60 bg-slate-900/90 px-3 py-1.5 text-xs text-amber-300">Loop unavailable: {loopError}</p>}
           {warningsOn && (
             <div className="sm:w-80">

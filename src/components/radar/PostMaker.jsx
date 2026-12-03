@@ -20,7 +20,7 @@ import {
   bannerText,
   bannerTime,
   warningName,
-  mapArea,
+  paneAreas,
 } from '../../radar/post';
 import { makeView, drawMarks, loadLabelFont } from '../../posts/marks';
 import HeaderEditor from './HeaderEditor';
@@ -88,7 +88,9 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const size = mode === 'video' ? VERTICAL : SIZES.find((s) => s.id === sizeId);
   const style = STYLES.find((s) => s.id === styleId);
   const font = FONTS.find((f) => f.id === fontId);
-  const crop = useMemo(() => cropFor(snap, size, styleId, layoutHd), [snap, size, styleId, layoutKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dual / quad view: base.panes, one per radar panel ({ snap, product, time, frame }); the post shows them all.
+  const nPanes = base.panes?.length || 1;
+  const crop = useMemo(() => cropFor(snap, size, styleId, layoutHd, nPanes), [snap, size, styleId, layoutKey, nPanes]); // eslint-disable-line react-hooks/exhaustive-deps
   const inView = useMemo(() => alertsInView(base.alerts, snap, crop), [base.alerts, snap, crop]);
   const [areas, setAreas] = useState({}); // past warning id -> county list
   const [zone, setZone] = useState(() => zoneForStation(base.station));
@@ -101,7 +103,19 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
     const i = focusKey ? withAreas.findIndex((w) => w.key === focusKey) : -1;
     return i > 0 ? [withAreas[i], ...withAreas.slice(0, i), ...withAreas.slice(i + 1)] : withAreas;
   };
-  const info = { ...base, ...inView, tz: zone, warnings: arrange(inView.warnings) };
+  // Each panel's color scale picture, where its legend is one (loaded once).
+  const [paneLegends, setPaneLegends] = useState({});
+  useEffect(() => {
+    for (const p of base.panes || []) {
+      const lg = LEGENDS[p.product.legend];
+      if (lg?.type !== 'image' || paneLegends[p.product.legend]) continue;
+      const img = new Image();
+      img.onload = () => setPaneLegends((m) => ({ ...m, [p.product.legend]: img }));
+      img.src = lg.src;
+    }
+  }, [base.panes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const withLegends = (panes) => panes?.map((p) => ({ ...p, legendImg: paneLegends[p.product.legend] || null }));
+  const info = { ...base, ...inView, tz: zone, warnings: arrange(inView.warnings), panes: withLegends(base.panes) };
 
   // Past warnings: look up county names for the warnings captions mention.
   const lookup = [...inView.warnings.slice(0, 3), ...inView.warnings.filter((w) => w.key === focusKey)].filter((w) => !w.area && w.event && !(w.id in areas));
@@ -143,7 +157,8 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   };
 
   const stampLogo = brand.enabled ? logoImg : null;
-  const view = useMemo(() => makeView(snap, crop, mapArea(size, styleId, layoutHd)), [snap, crop, size, styleId, layoutKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (Marks go on the first panel.)
+  const view = useMemo(() => makeView(snap, crop, paneAreas(size, styleId, layoutHd, nPanes)[0]), [snap, crop, size, styleId, layoutKey, nPanes]); // eslint-disable-line react-hooks/exhaustive-deps
   // Boxes on the picture (headline box in Clean style, alert list, color
   // scale) can be dragged and resized; positions are fractions of the picture.
   const [moves, setMoves] = useState({});
@@ -187,7 +202,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
     }
   };
   const saveTemplate = (name) => templates.save(name, { sizeId, styleId, fontId, showLegend, showList, header, moves });
-  const addMarks = (c, s, sn, cr) => drawMarks(c, markEd.marks, makeView(sn, cr, mapArea(s, styleId, layoutHd)), { font: font.body, logoImg: stampLogo });
+  const addMarks = (c, s, sn, cr) => drawMarks(c, markEd.marks, makeView(sn, cr, paneAreas(s, styleId, layoutHd, nPanes)[0]), { font: font.body, logoImg: stampLogo });
 
   const fontReady = !font.css || fontState[font.id] === 'ok' || fontState[font.id] === 'failed';
   const drawOpts = { size, style, font, headline: head, subline: sub, legend: showLegend, list: showList, banner: bannerOn ? bannerValue.trim() : '', bannerRight, brand, logoImg, moves, header };
@@ -212,9 +227,9 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
       setVid({ status: 'working', msg: 'Drawing frames...' });
       const frames = videoFrames.current.map((f) => {
         const c = document.createElement('canvas');
-        const fc = cropFor(f.snap, size, styleId, layoutHd);
+        const fc = cropFor(f.snap, size, styleId, layoutHd, nPanes);
         const fv = alertsInView(f.alerts, f.snap, fc);
-        const fi = { ...base, ...fv, tz: zone, time: f.time, frame: { details: f.details }, warnings: arrange(fv.warnings) };
+        const fi = { ...base, ...fv, tz: zone, time: f.time, frame: { details: f.details }, warnings: arrange(fv.warnings), panes: withLegends(f.panes || base.panes) };
         drawPost(c, f.snap, fc, fi, { ...drawOpts, headline: headline ?? defaultHeadline(fi), subline: subline ?? defaultSubline(fi) }, legendImg);
         addMarks(c, size, f.snap, fc);
         return c;
@@ -307,9 +322,9 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
       const files = [];
       for (const s of [...SIZES, { ...VERTICAL, id: 'story' }]) {
         const c = document.createElement('canvas');
-        const sc = cropFor(snap, s, styleId, layoutHd);
+        const sc = cropFor(snap, s, styleId, layoutHd, nPanes);
         const sv = alertsInView(base.alerts, snap, sc);
-        const si = { ...base, ...sv, tz: zone, warnings: arrange(sv.warnings) };
+        const si = { ...base, ...sv, tz: zone, warnings: arrange(sv.warnings), panes: withLegends(base.panes) };
         drawPost(c, snap, sc, si, { ...drawOpts, size: s, headline: headline ?? defaultHeadline(si), subline: subline ?? defaultSubline(si) }, legendImg);
         addMarks(c, s, snap, sc);
         const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('empty'))), 'image/jpeg', 0.9));

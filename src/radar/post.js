@@ -56,9 +56,10 @@ export async function loadFont(font) {
 
 // ---------- what's in the picture
 
-export function cropFor(snap, size, styleId, header) {
+// panes: how many radar panels share the map area (dual / quad view): the crop fits one panel.
+export function cropFor(snap, size, styleId, header, panes = 1) {
   const { width: W, height: H } = snap.canvas;
-  const area = mapArea(size, styleId, header);
+  const area = paneAreas(size, styleId, header, panes)[0];
   const aspect = area.w / area.h;
   let cw = W;
   let ch = W / aspect;
@@ -249,9 +250,13 @@ function countList(items, name) {
   return [...counts].map(([k, n]) => plural(n, k)).join(', ');
 }
 
+const productNames = (info, key) => {
+  const list = (info.panes?.length ? info.panes.map((p) => p.product) : [info.product]).map((p) => (key === 'short' ? p.short.replace(/^Site /, '') : p.name));
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0];
+};
 function radarLine(info) {
   const where = info.station ? `${info.station.icao} (${info.station.name}, ${info.station.state})` : 'the national radar mosaic';
-  return `${info.product.name} from ${where}`;
+  return `${productNames(info, 'name')} from ${where}`;
 }
 
 export function hashtag(info) {
@@ -333,7 +338,8 @@ export function defaultHeadline(info) {
 
 export function defaultSubline(info) {
   setTz(info.tz);
-  const where = info.station ? `${info.station.icao} ${info.product.short.replace(/^Site /, '')}` : info.product.short;
+  const short = info.panes?.length ? info.panes.map((p) => p.product.short.replace(/^Site /, '')).join(' + ') : info.product.short.replace(/^Site /, '');
+  const where = info.station ? `${info.station.icao} ${short}` : info.product.short;
   return `${where}  |  ${info.past ? `${dateShort(info.time)}, ` : ''}${time(info.time)}`;
 }
 
@@ -351,6 +357,54 @@ export function mapArea(size, style, header) {
   if (hd.bg === 'glass') return { x: 0, y: 0, w: size.w, h: size.h - foot, head, foot, headY: bottom ? size.h - foot - head : 0, overlay: true, bottom };
   if (bottom) return { x: 0, y: 0, w: size.w, h: size.h - head - foot, head, foot, headY: size.h - foot - head, bottom };
   return { x: 0, y: head, w: size.w, h: size.h - head - foot, head, foot, headY: 0 };
+}
+
+// The map area split into panels (dual / quad view posts): two side by side in a
+// wide or square picture, one above the other in a tall one; four in a 2 x 2 grid.
+export const PANE_GAP = 4;
+export function paneAreas(size, style, header, n = 1) {
+  const a = mapArea(size, style, header);
+  if (n <= 1) return [a];
+  const g = PANE_GAP;
+  const rect = (x, y, w, h) => ({ ...a, x, y, w, h });
+  if (n >= 4) {
+    const w = (a.w - g) / 2;
+    const h = (a.h - g) / 2;
+    return [rect(a.x, a.y, w, h), rect(a.x + w + g, a.y, w, h), rect(a.x, a.y + h + g, w, h), rect(a.x + w + g, a.y + h + g, w, h)];
+  }
+  if (a.w >= a.h * 0.95) {
+    const w = (a.w - g) / 2;
+    return [rect(a.x, a.y, w, a.h), rect(a.x + w + g, a.y, w, a.h)];
+  }
+  const h = (a.h - g) / 2;
+  return [rect(a.x, a.y, a.w, h), rect(a.x, a.y + h + g, a.w, h)];
+}
+
+// A panel's name and scan time, in its top corner (dual / quad view posts).
+function drawPaneLabel(ctx, pane, x, y, font, scale) {
+  const name = pane.product.short.replace(/^Site /, '');
+  const when = pane.time ? time(pane.time) : '';
+  const fs = Math.round(20 * scale);
+  ctx.font = `700 ${fs}px ${font}`;
+  const w1 = ctx.measureText(name).width;
+  ctx.font = `500 ${Math.round(fs * 0.85)}px ${font}`;
+  const w2 = when ? ctx.measureText(when).width : 0;
+  const pad = Math.round(10 * scale);
+  const bw = w1 + (when ? w2 + pad : 0) + pad * 2;
+  const bh = Math.round(fs * 1.7);
+  ctx.fillStyle = 'rgba(11,18,32,0.86)';
+  roundRect(ctx, x, y, bw, bh, 8);
+  ctx.fill();
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 ${fs}px ${font}`;
+  ctx.fillText(name, x + pad, y + bh / 2);
+  if (when) {
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `500 ${Math.round(fs * 0.85)}px ${font}`;
+    ctx.fillText(when, x + pad * 2 + w1, y + bh / 2);
+  }
+  ctx.textBaseline = 'alphabetic';
 }
 
 const luminance = (hex) => {
@@ -551,7 +605,15 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
   ctx.fillStyle = '#0b1220';
   ctx.fillRect(0, 0, size.w, size.h);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(snap.canvas, crop.x, crop.y, crop.w, crop.h, area.x, area.y, area.w, area.h);
+  // Dual / quad view: each panel in its part of the map area, all cropped the same
+  // (the panels show the same place), with its own name, time and color scale.
+  const panes = info.panes?.length > 1 ? info.panes : null;
+  const paneRects = panes ? paneAreas(size, style.id, hd, panes.length) : null;
+  if (panes) {
+    ctx.fillStyle = 'rgba(148,163,184,0.55)';
+    ctx.fillRect(area.x, area.y, area.w, area.h); // the lines between panels
+    panes.forEach((p, i) => ctx.drawImage(p.snap.canvas, crop.x, crop.y, crop.w, crop.h, paneRects[i].x, paneRects[i].y, paneRects[i].w, paneRects[i].h));
+  } else ctx.drawImage(snap.canvas, crop.x, crop.y, crop.w, crop.h, area.x, area.y, area.w, area.h);
 
   const M = Math.round(size.w * 0.035);
   const bannerH = opts.banner ? Math.round(Math.max(46, size.h * 0.055)) : 0;
@@ -577,7 +639,30 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
   };
   const hasLegend = opts.legend && LEGENDS[info.product.legend];
   const legendW = Math.min(440, size.w * 0.5);
+  // Panels: each one's color scale at its bottom-left (in the free part of the map), its name and time just above.
+  const paneOverlays = (bottom) => {
+    if (!panes) return;
+    paneRects.forEach((r, i) => {
+      // Smaller panels, smaller overlays: they shouldn't hide the storm.
+      const sc = Math.max(0.55, Math.min(1, r.w / 760, r.h / 600));
+      const labelH = Math.round(20 * sc * 1.7);
+      const x = r.x + Math.round(10 * sc);
+      let b = Math.min(r.y + r.h, bottom) - Math.round(10 * sc);
+      if (opts.legend && LEGENDS[panes[i].product.legend]) {
+        const lw = Math.min(400 * sc, r.w - 20 * sc);
+        const k = lw / 400;
+        ctx.save();
+        ctx.translate(x, b - LEGEND_H * k);
+        ctx.scale(k, k);
+        drawLegend(ctx, { ...info, product: panes[i].product, frame: panes[i].frame }, 0, LEGEND_H, lw / k, font.body, panes[i].legendImg);
+        ctx.restore();
+        b -= LEGEND_H * k + Math.round(6 * sc);
+      }
+      drawPaneLabel(ctx, panes[i], x, b - labelH, font.body, sc);
+    });
+  };
   const legendBox = (bottom) => {
+    if (panes) return paneOverlays(bottom); // each panel has its own
     if (!hasLegend) return;
     place('legend', legendW, LEGEND_H, (w2, h2) => [M, bottom - h2]);
     drawLegend(ctx, info, 0, LEGEND_H, legendW, font.body, legendImg);
