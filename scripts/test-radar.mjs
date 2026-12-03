@@ -195,6 +195,11 @@ test('mesoscale: areas joined to their text; a failed text fetch keeps the areas
   assert.equal(discussionsAt(bare, 31.5, -94).length, 1);
   assert.equal(discussionsAt(bare, 35, -94).length, 0);
 });
+test("mesoscale: the service's placeholder when none are in effect isn't drawn", async () => {
+  const none = { features: [{ properties: { name: 'NoArea', folderpath: null, popupinfo: null }, geometry: { type: 'Polygon', coordinates: [[[-97.71, 39.922], [-97.711, 39.922], [-97.711, 39.923], [-97.71, 39.922]]] } }] };
+  const list = await fetchDiscussions(async () => ({ ok: true, json: async () => none, text: async () => '' }));
+  assert.deepEqual(list, []);
+});
 
 for (const [name, fn] of tests) {
   try {

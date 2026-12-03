@@ -42,7 +42,9 @@ export async function fetchDiscussions(fetchFn = (u) => fetch(u)) {
   if (!r.ok) throw new Error(`The mesoscale discussion service returned ${r.status}.`);
   const j = await r.json();
   if (j.error) throw new Error(j.error.message || 'The mesoscale discussion service had an error.');
-  const list = (j.features || []).filter((f) => f.geometry);
+  // Only real, numbered discussions: with none in effect the service returns a placeholder
+  // ("NoArea", a tiny square in Kansas).
+  const list = (j.features || []).filter((f) => f.geometry && /^MD\s*\d+/i.test(clean(f.properties?.name)));
   let texts = new Map();
   if (list.length) {
     try {
