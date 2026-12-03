@@ -1648,7 +1648,8 @@ export default function Studio() {
       ...over,
     };
   };
-  const startStatsTemplate = (id, over = {}) => {
+  // fresh: starting over (your colors go too); otherwise laid out again with them.
+  const startStatsTemplate = (id, over = {}, { fresh = false } = {}) => {
     const any = compRef.current.elements.some((e) => e.type !== 'template');
     const hadOwn = any && !compRef.current.statsTemplate;
     compEditor.state.sel = [];
@@ -1656,7 +1657,16 @@ export default function Studio() {
     const params = statsParams(over);
     // A preliminary year only where the template can show one (tornadoes, nothing compared): else the newest final year.
     if (params.year > statsApi.finalYear() && !PRELIM_TEMPLATES.includes(id)) params.year = statsApi.finalYear();
-    setComp(statsDocument(id, params, gFormat));
+    let next = statsDocument(id, params, gFormat);
+    // Laid out again (another year, state or dates): your own colors stay with the same map or chart
+    // (matched by kind and name), in this shape and the others.
+    const prev = compRef.current.statsTemplate;
+    if (prev?.id === id && !fresh) {
+      const keep = new Map();
+      for (const e of compRef.current.elements) if (prev.ids?.includes(e.id) && (e.style?.classColors || e.style?.ramp)) keep.set(`${e.type}|${e.name}`, { classColors: e.style.classColors || null, ramp: e.style.ramp });
+      if (keep.size) next = { ...next, elements: next.elements.map((e) => (keep.has(`${e.type}|${e.name}`) ? { ...e, style: { ...e.style, ...keep.get(`${e.type}|${e.name}`) } } : e)) };
+    }
+    setComp(next);
     if (hadOwn) setMessage("This template's layout took the place of your elements. Undo (Ctrl+Z) puts them back.");
   };
   // The words of a bound element: a map's credit names exactly what that map draws.
@@ -2886,7 +2896,7 @@ export default function Studio() {
       <p className="text-[11px] leading-snug text-slate-500">
         From the Storm Prediction Center's records (final through {finalYear}){PRELIM_TEMPLATES.includes(template) ? `; ${finalYear + 1} on is preliminary, from the NWS damage surveys entered so far` : ''}. Changing the {statsNeeds.length ? `${statsNeeds.map((n) => (n === 'dates' ? 'dates' : n)).join(' or ')} ` : ''}lays the template out again; Undo puts your changes back. Select any chart, map or card to change what it shows.
       </p>
-      <button type="button" className={chip(false)} onClick={() => startStatsTemplate(template)}>
+      <button type="button" className={chip(false)} onClick={() => startStatsTemplate(template, {}, { fresh: true })}>
         Start this template over
       </button>
     </div>
