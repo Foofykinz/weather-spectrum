@@ -31,32 +31,37 @@ function MediaThumb({ item }) {
 // as the canvas, so what you see is what you add.
 
 // A small picture of a preset, drawn by the composition renderer.
-function PresetPreview({ id, accent }) {
+// (Statistics draw their real values: resources are the editor's, and tick
+// changes as their records load.)
+function PresetPreview({ id, accent, stat = null }) {
   const ref = useRef(null);
+  const els0 = useMemo(() => presetElements(id, { w: 1080, h: 1350, accent, ...(stat ? { theme: stat.theme, year: stat.year } : {}) }), [id, accent, stat?.theme, stat?.year]);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    const els = presetElements(id, { w: 1080, h: 1350, accent });
+    const els = els0;
     const b = selectionBounds(els.filter((e) => e.type !== 'group')) || { x: 0, y: 0, w: 1, h: 1 };
     const pad = 24;
     const w = Math.max(40, b.w + pad * 2);
     const h = Math.max(40, b.h + pad * 2);
     const moved = els.map((e) => ({ ...e, box: { ...e.box, x: e.box.x - b.x + pad, y: e.box.y - b.y + pad } }));
-    const doc = { ...newComposition({ size: [Math.round(w), Math.round(h)] }), canvas: { w: Math.round(w), h: Math.round(h), format: 'custom', background: { type: 'solid', color: '#0b1220' } }, elements: moved };
+    const bg = stat?.bg || '#0b1220';
+    const doc = { ...newComposition({ size: [Math.round(w), Math.round(h)] }), canvas: { w: Math.round(w), h: Math.round(h), format: 'custom', background: { type: 'solid', color: bg } }, elements: moved };
     const k = Math.min(c.width / w, c.height / h);
     const off = document.createElement('canvas');
     off.width = Math.round(w);
     off.height = Math.round(h);
-    renderComposition(createRenderContext({ ctx: off.getContext('2d'), mode: 'export' }), doc);
+    renderComposition(createRenderContext({ ctx: off.getContext('2d'), mode: 'export', resources: stat?.resources || {} }), doc);
     const g = c.getContext('2d');
-    g.fillStyle = '#0b1220';
+    g.fillStyle = bg;
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(off, (c.width - w * k) / 2, (c.height - h * k) / 2, w * k, h * k);
-  }, [id, accent]);
+  }, [els0, stat?.tick, stat?.bg]); // eslint-disable-line react-hooks/exhaustive-deps
   return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
 }
 
-export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
+// stat: { theme, year, bg, resources, tick } for the statistics pieces' pictures.
+export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
   useEffect(() => {
     if (tab === 'media') onLoadMedia?.();
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -123,7 +128,7 @@ export function Library({ tab, setTab, templatesView, onAddPreset, accent, addBl
                   .filter((p) => p.group === g)
                   .map((p) => (
                     <button key={p.id} type="button" disabled={!!addBlocked || (p.needs === 'forecast' && !inForecast)} onClick={() => onAddPreset(p.id)} className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1 text-left hover:border-slate-700 hover:bg-slate-900 disabled:opacity-40" title={p.needs === 'forecast' && !inForecast ? `${p.label}: open Custom forecasts to use it` : `Add: ${p.label}`}>
-                      <PresetPreview id={p.id} accent={accent} />
+                      <PresetPreview id={p.id} accent={accent} stat={p.group === 'Statistics' ? stat : null} />
                       <span className="min-w-0">
                         <span className="block text-sm text-slate-200">{p.label}</span>
                         <span className="block text-[11px] leading-snug text-slate-500">{p.blurb}</span>

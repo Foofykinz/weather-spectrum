@@ -181,5 +181,7 @@ export function themeText(themeId, role = 'title') {
   const t = THEMES[themeId] || THEMES.broadcast;
   if (role === 'title') return { font: t.display, weight: t.displayWeight, color: t.text, case: t.displayCase === 'upper' ? 'upper' : 'none', letterSpacing: t.tracking, shadow: t.mode === 'dark' };
   if (role === 'kicker') return { font: t.body, weight: 800, color: t.accent, case: 'upper', letterSpacing: 3, shadow: false };
+  if (role === 'brand') return { font: t.body, weight: 800, color: t.text, case: 'none', letterSpacing: 0, shadow: false };
+  if (role === 'credit') return { font: t.body, weight: 500, color: t.faint, case: 'none', letterSpacing: 0, shadow: false };
   return { font: t.body, weight: 500, color: t.sub, case: 'none', letterSpacing: 0, shadow: false };
 }

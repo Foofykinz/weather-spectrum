@@ -314,14 +314,17 @@ function drawColumns(ctx, el, a, result, st, env, reveal, kind) {
   if (twoSeries) for (const r of rows) vals.push(r.compare?.value ?? 0);
   const rating = result.measure.what === 'rating';
   const vmax = rating ? 5 : Math.max(1e-9, ...vals);
-  const t = rating ? { min: 0, max: 5, ticks: [0, 1, 2, 3, 4, 5] } : niceTicks(vmax, 4);
-  // Axis label column width.
-  setFont(ctx, env, st.font, 500, tickPx);
-  const axisW = c.grid === false ? 0 : Math.max(...t.ticks.map((v) => ctx.measureText(tickText(v, result)).width)) + 14 * k;
   const unit = result.measure.unit;
   const axisTitle = c.axisTitle !== false && (unit || c.yTitle) ? c.yTitle || `${result.measure.label} (${unit})` : c.yTitle || '';
   const bottomH = labelPx * (many && q.group !== 'state' ? 2.4 : 1.8);
-  const plot = { x: a.x + axisW, y: top + valPx * 1.6 + (axisTitle ? tickPx * 1.4 : 0), w: a.w - axisW, h: 0 };
+  const plotY = top + valPx * 1.6 + (axisTitle ? tickPx * 1.4 : 0);
+  // As many ticks as the height holds without their labels touching (at most five lines).
+  const room = Math.max(1, Math.min(4, Math.floor((a.y + a.h - bottomH - plotY) / (tickPx * 2.2))));
+  const t = rating ? { min: 0, max: 5, ticks: room >= 4 ? [0, 1, 2, 3, 4, 5] : [0, 5] } : niceTicks(vmax, room);
+  // Axis label column width.
+  setFont(ctx, env, st.font, 500, tickPx);
+  const axisW = c.grid === false ? 0 : Math.max(...t.ticks.map((v) => ctx.measureText(tickText(v, result)).width)) + 14 * k;
+  const plot = { x: a.x + axisW, y: plotY, w: a.w - axisW, h: 0 };
   plot.h = a.y + a.h - bottomH - plot.y;
   if (plot.h < 40 * k || plot.w < 40 * k) return;
   const yOf = (v) => plot.y + plot.h - ((v - t.min) / (t.max - t.min)) * plot.h;
@@ -621,7 +624,11 @@ function drawPie(ctx, el, a, result, st, env, reveal, donut) {
   if (result.q.group !== 'class' && result.q.group !== 'month') rows = rows.slice().sort((x, y) => y.value - x.value);
   // Unrated or unknown last, as in the breakdown card: the scale reads in order from the top.
   else rows = rows.slice().sort((x, y) => (x.unknown ? 1 : 0) - (y.unknown ? 1 : 0));
-  if (rows.length > 6) {
+  // Unrated in one slice (both scales' unknowns together).
+  const unk = rows.filter((r) => r.unknown);
+  if (unk.length > 1) rows = [...rows.filter((r) => !r.unknown), { key: 'unk', label: 'Not rated', value: unk.reduce((s, r) => s + r.value, 0), unknown: true }];
+  // Past six, the rest fold into "Other" -- never for an ordered scale (an EF5 must keep its own slice).
+  if (rows.length > 6 && result.q.group !== 'class' && result.q.group !== 'month') {
     const rest = rows.slice(5);
     rows = [...rows.slice(0, 5), { key: 'other', label: `Other (${rest.length})`, value: rest.reduce((s, r) => s + r.value, 0) }];
   }
@@ -639,8 +646,14 @@ function drawPie(ctx, el, a, result, st, env, reveal, donut) {
     const da = (r.value / total) * sweep;
     const color = ordered ? partColor(st, i, rows.length, r) : seriesColor(st, i);
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, R, ang, ang + da);
+    if (donut) {
+      // A ring segment (not a wedge under a filled hole: a see-through page would show the wedges).
+      ctx.arc(cx, cy, R, ang, ang + da);
+      ctx.arc(cx, cy, R * 0.56, ang + da, ang, true);
+    } else {
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, ang, ang + da);
+    }
     ctx.closePath();
     ctx.fillStyle = color;
     ctx.fill();
@@ -660,10 +673,6 @@ function drawPie(ctx, el, a, result, st, env, reveal, donut) {
     ang += da;
   });
   if (donut) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * 0.56, 0, Math.PI * 2);
-    ctx.fillStyle = surface;
-    ctx.fill();
     setFont(ctx, env, st.titleFont || st.font, st.titleWeight || 800, R * 0.32);
     ctx.fillStyle = st.color || '#fff';
     ctx.textAlign = 'center';
@@ -788,7 +797,7 @@ export function mapScale(el, result) {
   const vals = rows.map((r) => r.unitValue);
   const whole = result?.measure.what === 'count' || result?.measure.what === 'avg' ? result.measure.what === 'count' : false;
   const n = Math.max(2, Math.min(7, sm.classes?.n || 5));
-  const method = sm.classes?.method || (result?.measure.what === 'size' || result?.measure.what === 'speed' ? 'preset' : 'natural');
+  const method = (sm.classes?.method !== 'auto' && sm.classes?.method) || (result?.measure.what === 'size' || result?.measure.what === 'speed' ? 'preset' : 'natural');
   let breaks;
   if (method === 'manual' && sm.classes?.breaks?.length) breaks = [...sm.classes.breaks].sort((a, b) => a - b);
   else if (method === 'preset' && result.measure.what === 'size') breaks = result.q.units.size === 'cm' ? [2.5, 4.4, 7, 10.2] : [1, 1.75, 2.75, 4];
@@ -802,7 +811,8 @@ export function mapScale(el, result) {
   const colors = rampColors(ramp.slice(mode === 'dark' ? 1 : 0), breaks.length + 1);
   const unit = result ? unitLabel(result.measure.what, result.q.units) : '';
   const fmt = (x) => (whole ? Math.round(x).toLocaleString('en-US') : `${+x.toFixed(2)}`);
-  const labels = classLabels(breaks, whole ? Math.max(1, Math.floor(lo)) : lo, hi, fmt, whole).map((l, i) => (unit && i === 0 ? `${l} ${unit}` : l));
+  const step = whole ? 1 : result?.measure.what === 'size' && result.q.units.size !== 'cm' ? 0.01 : 0;
+  const labels = classLabels(breaks, whole ? Math.max(1, Math.floor(lo)) : lo, hi, fmt, step).map((l, i) => (unit && i === 0 ? `${l} ${unit}` : l));
   const classes = colors.map((color, i) => ({ color, label: labels[i] || '' }));
   return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? colors[classOf(r.unitValue, breaks)] : statusColor(r, st)), breaks };
 }
@@ -1120,7 +1130,8 @@ function drawNumber(ctx, el, a, result, st, env, reveal, record) {
   // The value.
   const details = record && row.refs?.[0] ? env.details?.(row.refs[0], result.q) : null;
   const detailLines = record ? (details ? [details.place, details.date].filter(Boolean) : row.refs?.length ? ['…'] : []) : [];
-  const tieLine = row.ties > 1 ? `${row.ties.toLocaleString('en-US')} ${result.q.hazard === 'tornado' ? 'tornadoes' : 'reports'} share this` : '';
+  // With ties, the place and date are one of them (said so: they aren't all at that place and date).
+  const tieLine = row.ties > 1 ? `${row.ties.toLocaleString('en-US')} ${result.q.hazard === 'tornado' ? 'tornadoes' : 'reports'} share this${detailLines.length ? ', including' : ''}` : '';
   const reserve = (sub ? 1.5 : 0) + (detailLines.length + (tieLine ? 1 : 0)) * 1.4 + (row.compare ? 1.6 : 0);
   const smallPx = (st.subSize || 26) * k;
   const maxV = a.y + a.h - y - reserve * smallPx;
@@ -1198,7 +1209,11 @@ function drawCompare(ctx, el, a, result, st, env, reveal) {
   const ePx = (st.eyebrowSize || 24) * k;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  const fe = fitText(ctx, env, casing(label, 'upper'), a.w, st.font, 800, ePx, 2.5 * k);
+  // The change goes below the values; in a short card, beside the label instead (never over the values).
+  const chipPx = (st.subSize || 26) * k;
+  const topSpace = (h) => (a.h - h * 2 - 26 * k * 1.5) / 1.05;
+  const chipUp = topSpace(ePx) - chipPx * 1.45 - 14 * k < (st.valueSize || 110) * k * 0.6;
+  const fe = fitText(ctx, env, casing(label, 'upper'), chipUp ? a.w * 0.5 : a.w, st.font, 800, ePx, 2.5 * k);
   ctx.fillStyle = st.sub;
   ctx.fillText(fe.text, a.x, a.y);
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
@@ -1208,7 +1223,7 @@ function drawCompare(ctx, el, a, result, st, env, reveal) {
     { name: periodName(result), text: countUp(row, result, reveal), accent: true },
     { name: row.compare.label, text: row.compare.text, accent: false },
   ];
-  const vPx = Math.min((st.valueSize || 110) * k, (a.h - (top - a.y)) * 0.42);
+  const vPx = Math.max(8 * k, Math.min((st.valueSize || 110) * k, (a.h - (top - a.y) - 26 * k * 1.5 - (chipUp ? 0 : chipPx * 1.45 + 14 * k)) / 1.05));
   sides.forEach((s, i) => {
     const x = a.x + colW * i + (i ? 24 * k : 0);
     const f = fitText(ctx, env, s.name, colW - 30 * k, st.font, 700, 26 * k);
@@ -1221,7 +1236,8 @@ function drawCompare(ctx, el, a, result, st, env, reveal) {
   // The divider.
   ctx.fillStyle = st.grid || 'rgba(255,255,255,0.15)';
   ctx.fillRect(a.x + colW, top, Math.max(1, 1.5 * k), vPx * 1.4);
-  deltaChip(ctx, row.compare, a.x, a.y + a.h - (st.subSize || 26) * k * 1.45, 'left', st, env, k, (st.subSize || 26) * k, a.w);
+  if (chipUp) deltaChip(ctx, row.compare, a.x + a.w, a.y + fe.size / 2 - chipPx * 0.72, 'right', st, env, k, chipPx, a.w * 0.48);
+  else deltaChip(ctx, row.compare, a.x, a.y + a.h - chipPx * 1.45, 'left', st, env, k, chipPx, a.w);
 }
 function drawRanking(ctx, el, a, result, st, env, reveal, table) {
   const { k } = env;

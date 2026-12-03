@@ -31,6 +31,13 @@ export function withDescendants(doc, ids) {
   }
   return out;
 }
+// What a copy takes along: members of groups, and a statistics map's legend
+// (a map's colors are read by its legend: the copy gets its own, bound to it).
+export function withCompanions(doc, ids) {
+  const out = withDescendants(doc, ids);
+  for (const e of doc.elements) if (e.type === 'legend' && e.source?.stat && out.has(e.source.map)) out.add(e.id);
+  return out;
+}
 const mapEls = (doc, fn) => {
   let changed = false;
   const elements = doc.elements.map((e) => {
@@ -107,7 +114,7 @@ export function applyCommand(doc, cmd) {
       return { ...doc, elements: doc.elements.filter((e) => e.id !== g.id).map((e) => (e.parent === g.id ? { ...e, parent: g.parent } : e)) };
     }
     case 'duplicate': {
-      const ids = withDescendants(doc, cmd.ids);
+      const ids = withCompanions(doc, cmd.ids);
       const src = doc.elements.filter((e) => ids.has(e.id));
       if (!src.length) return doc;
       const copies = cloneElements(src, cmd.offset ?? 24);
@@ -192,13 +199,15 @@ const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in (o || {})).
 // Copies of protected elements become plain text, since the original stays.
 export function cloneElements(els, offset = 0) {
   const ids = new Map(els.map((e) => [e.id, newId(e.type === 'group' ? 'g' : 'e')]));
+  // A statistics map's legend copied with its map stays its legend (bound to the copy); other required pieces become plain text.
+  const keeps = (e) => e.type === 'legend' && e.source?.stat && ids.has(e.source.map);
   return els.map((e) => ({
     ...e,
     id: ids.get(e.id),
     parent: e.parent && ids.has(e.parent) ? ids.get(e.parent) : e.parent,
     box: moveBox(e.box, offset, offset),
     style: e.style ? { ...e.style } : e.style,
-    ...(PROTECTED_TYPES.has(e.type) ? { type: 'text', text: e.text || '', source: undefined } : {}),
+    ...(keeps(e) ? { source: { ...e.source, map: ids.get(e.source.map) } } : PROTECTED_TYPES.has(e.type) ? { type: 'text', text: e.text || '', source: undefined } : {}),
   }));
 }
 

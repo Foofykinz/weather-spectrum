@@ -10,9 +10,9 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 |---|---|
 | 1. Data and engine | Done December 2, 2026 |
 | 2. Drawing | Done December 2, 2026 |
-| 3. Studio | not started |
+| 3. Studio | Done December 3, 2026 |
 | 4. Event layers | not started |
-| 5. Starting compositions | not started |
+| 5. Starting compositions | Templates done December 3, 2026; tour and docs left |
 | 6. Current year | not started |
 | 7. Quality | not started |
 
@@ -29,6 +29,18 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 - `node scripts/e2e/stats-examples.mjs <out dir> [filter]` (dev server on 5199) renders 21 examples from the real records in all presets; reviewed at full size and phone size.
 - Tests: 30/30 (drawing math, map classes and statuses, charts that refuse misleading forms, projection).
 
+## Milestone 3 (with the templates of milestone 5)
+
+- Element types `chart`, `statmap`, `stat` (`src/studio/stats/defaults.js`, `elements.js`); a statistics map's legend is a protected legend bound to it (`source: {map, stat: true}`): required, deleted with it, copied and duplicated with it.
+- Rendering through render.js (`drawStatElement`, `drawStatLegend`); entrance "Draw in" (`pose.reveal`).
+- Library group "Statistics": 14 pieces with thumbnails drawn from the real records.
+- Inspector (`src/components/studio/composition/StatsSection.jsx`): the data explorer (what, measure, grouping, period, place, ratings and sizes, compare, order), provenance, Live or "Keep these" (pinned values with version and date, drawn without the records), chart and map form, words, design preset (one element or the whole piece), legend.
+- Data sources credit worded from the elements (final or kept values, versions); "Before saving" lists loading, refused forms and failed loads with "Try again".
+- Brand kit font and accent apply to statistics elements.
+- Ten templates (`src/studio/stats/templates.js`, Graphics > Statistics): strongest tornado and largest hail in each state, tornadoes by month, this year vs last, most active states, annual summary, how strong, state profile, event recap, blank. Each shape has its own layout (variants), settings: preset, year, state, event dates.
+- Reviewed at full size in all four shapes and three presets (`node scripts/e2e/stats-templates.mjs <out> [filter] [shapes] [preset]`); fixes from the review: donut drawn as ring segments, unrated tornadoes in one gray slice and an ordered scale never folded into "Other", comparison card fits short boxes, chart ticks follow the plot height, record ties worded "including".
+- Tests: test-stats 29/29, test-composition 76/76, `node scripts/e2e/stats-studio.mjs <out>` 35/35.
+
 ## Next step
 
-Milestone 3: Studio integration (element types chart, statmap, stat; the map legend bound to a map; render.js path; Library "Statistics"; inspector data and style; live and pinned; Data sources credit; export checks).
+Milestone 4: event layers on map panels (tracks, reports, warnings, honestly labeled). Then the milestone 5 tour and docs (docs/studio-stats.md user section, studio-composition docs), milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).

@@ -6,7 +6,8 @@
 //   list); its times are then counted from that scene's start, and it shows
 //   only while that scene plays. Elements without a scene follow the whole video.
 // el.anim: {
-//   in:  { kind, dur }   how it arrives (ENTRANCES), dur seconds
+//   in:  { kind, dur }   how it arrives (ENTRANCES), dur seconds ('draw': a
+//        statistic draws its data in; the pose's reveal runs 0 to 1)
 //   out: { kind, dur }   how it leaves (EXITS)
 //   keys: [{ t, dx, dy, sx, sy, rotation, opacity, view }]
 //     t: seconds (the element's own clock: the scene's, or the video's)
@@ -28,6 +29,8 @@ export const ENTRANCES = [
   ['left', 'From the left'],
   ['right', 'From the right'],
   ['pop', 'Pop'],
+  // Statistics draw their data in: bars grow, lines draw, numbers count up, maps fill.
+  ['draw', 'Draw in'],
 ];
 export const EXITS = [
   ['none', 'None'],
@@ -112,7 +115,7 @@ export function keyed(keys, prop, t) {
 export function poseAt(el, w) {
   const keys = el.anim?.keys;
   const t = w?.local;
-  const p = { dx: 0, dy: 0, sx: 1, sy: 1, rotation: el.rotation || 0, opacity: 1, view: null };
+  const p = { dx: 0, dy: 0, sx: 1, sy: 1, rotation: el.rotation || 0, opacity: 1, view: null, reveal: 1 };
   if (t == null || !el.anim) return p;
   if (keys?.length) {
     for (const prop of KEY_PROPS) {
@@ -126,6 +129,11 @@ export function poseAt(el, w) {
     const away = 1 - easeOut(f);
     const dist = 160;
     if (spec.kind === 'fade') p.opacity *= f;
+    else if (spec.kind === 'draw') {
+      // The element is there at once (faded in quickly); its data draws over the entrance's time.
+      p.reveal = f;
+      p.opacity *= Math.min(1, f * 5);
+    }
     else if (spec.kind === 'pop') {
       const s = 1 - 0.4 * away;
       p.sx *= s;

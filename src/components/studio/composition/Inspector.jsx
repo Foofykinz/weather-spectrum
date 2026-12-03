@@ -4,13 +4,14 @@ import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
+import { StatDataSection, StatWordsSection, StatFormSection, StatLookSection, StatLegendSection } from './StatsSection';
 
 // The properties of what's selected on the canvas, and the list of elements.
 // Every control changes the document through the composition editor
 // (src/studio/composition/editor.js), so each change is one undo step and is
 // drawn exactly as it will export.
 
-export const TYPE_NAMES = { callout: 'Callout', value: 'Weather value', table: 'Table', text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template' };
+export const TYPE_NAMES = { callout: 'Callout', value: 'Weather value', table: 'Table', text: 'Text', rect: 'Box', ellipse: 'Circle', line: 'Arrow', image: 'Image', clip: 'Clip', map: 'Map', legend: 'Legend', credit: 'Source credit', validity: 'Valid times', designation: 'Designation', group: 'Group', template: 'Template', chart: 'Chart', statmap: 'Statistics map', stat: 'Data card' };
 export const nameOf = (el) => el.name || (el.type === 'text' ? String(el.text || '').slice(0, 40) || 'Text' : TYPE_NAMES[el.type] || el.type);
 const pct = (v) => `${Math.round(v * 100)}%`;
 const sec = (v) => `${v.toFixed(1)} s`;
@@ -251,7 +252,7 @@ function DataSection({ el, set, data }) {
   );
 }
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, onBrand = null, motion = null }) {
+export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, stats = null, onBrand = null, motion = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -335,6 +336,15 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
       )}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
+      {(el.type === 'chart' || el.type === 'statmap' || el.type === 'stat') && stats && (
+        <>
+          <StatDataSection el={el} set={set} stats={stats} />
+          <StatFormSection el={el} set={set} stats={stats} />
+          <StatWordsSection el={el} set={set} />
+          <StatLookSection el={el} setStyle={setStyle} stats={stats} fonts={fonts} />
+        </>
+      )}
+      {el.type === 'legend' && el.source?.stat && <StatLegendSection el={el} setStyle={setStyle} />}
       {el.type === 'callout' && (
         <Group title="Callout">
           <textarea value={el.text || ''} rows={2} maxLength={200} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Callout text" />
@@ -344,7 +354,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           <p className="text-[11px] leading-snug text-slate-500">Its pointer stays on its place on the map as you move or zoom the map. Drag the box anywhere.</p>
         </Group>
       )}
-      {el.type === 'legend' && (
+      {el.type === 'legend' && !el.source?.stat && (
         <Group title="Legend">
           <Segmented label="Layout" value={st.layout || 'horizontal'} options={[['horizontal', 'In a row'], ['vertical', 'In a column']]} onChange={(v) => setStyle({ layout: v })} />
           <Segmented label="Align" value={st.align === 'left' ? 'left' : 'center'} options={[['left', 'Left'], ['center', 'Center']]} onChange={(v) => setStyle({ align: v })} />

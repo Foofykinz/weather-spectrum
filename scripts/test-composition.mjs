@@ -547,6 +547,12 @@ test('every preset gives valid, editable elements inside the canvas, in every sh
         assert.ok(maps.length >= 1 && maps.every((m) => els.some((e) => e.type === 'credit' && e.source?.map === m.id)), `${p.id}: a credit for every map`);
         continue;
       }
+      if (p.group === 'Statistics') {
+        // Each statistics map with its own legend (not grouped, as with a map's credit).
+        for (const m of els.filter((e) => e.type === 'statmap')) assert.ok(els.some((e) => e.type === 'legend' && e.source?.stat && e.source.map === m.id), `${p.id}: a legend for every statistics map`);
+        assert.ok(!els.some((e) => e.type === 'group'), `${p.id}: no group`);
+        continue;
+      }
       const g = els.find((e) => e.type === 'group');
       if (els.length > 1) assert.ok(g && els.filter((e) => e.parent === g.id).length === els.length - 1, `${p.id}: one group holding the rest`);
     }

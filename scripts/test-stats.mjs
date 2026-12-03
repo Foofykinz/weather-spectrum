@@ -17,6 +17,12 @@ import { createStatsStore } from '../src/studio/stats/store.js';
 import { niceTicks, naturalBreaks, quantileBreaks, roundBreaks, classOf, classLabels, RAMPS, contrastRatio, inkOn } from '../src/studio/stats/chartmath.js';
 import { mapScale, chartProblem } from '../src/studio/stats/draw.js';
 import { project, labelSpots } from '../src/studio/stats/geo.js';
+import { statPresetElements, STAT_PRESETS, themePatches, pinData, liveData, statCredit, statIssues, recordDetails, isStat } from '../src/studio/stats/elements.js';
+import { newElement, newComposition, checkComposition } from '../src/studio/composition/document.js';
+import { applyCommand, CommandRefused } from '../src/studio/composition/commands.js';
+import { poseAt } from '../src/studio/composition/animate.js';
+import { STAT_TEMPLATES, statsDocument, STAT_SHAPES } from '../src/studio/stats/templates.js';
+import { boxIn, sizeIn } from '../src/studio/composition/document.js';
 
 let passed = 0;
 const failures = [];
@@ -310,6 +316,143 @@ test('projection: the lower 48 about 1000 wide; small states labeled in a column
   assert.equal(s.RI.side, true);
   assert.equal(s.TX.side, false);
   assert.ok(s.DC.y > s.VT.y);
+});
+
+test('statistics elements: new ones are valid, every library piece in every shape', () => {
+  for (const t of ['chart', 'statmap', 'stat']) {
+    const e = newElement(t);
+    assert.ok(e.data?.q && e.style?.theme, t);
+    assert.deepEqual(checkComposition(applyCommand(newComposition(), { type: 'add', elements: [e] })), []);
+  }
+  for (const [w, h] of [[1080, 1920], [1920, 1080], [1080, 1080], [1080, 1350]])
+    for (const p of STAT_PRESETS) {
+      const els = statPresetElements(p.id, { w, h, theme: 'editorial', year: 2024 });
+      assert.ok(els?.length, p.id);
+      for (const e of els) assert.ok(e.box.x >= -1 && e.box.y >= -1 && e.box.x + e.box.w <= w + 1 && e.box.y + e.box.h <= h + 1, `${p.id} ${w}x${h} ${e.type} outside`);
+      assert.ok(els.filter(isStat).every((e) => e.style.theme === 'editorial'));
+    }
+});
+
+test("a statistics map's legend is required, goes with its map, and follows a copy", () => {
+  const [map, legend] = statPresetElements('statMap', { w: 1080, h: 1350 });
+  let d = applyCommand(newComposition(), { type: 'add', elements: [map, legend] });
+  assert.throws(() => applyCommand(d, { type: 'remove', ids: [legend.id] }), CommandRefused);
+  assert.throws(() => applyCommand(d, { type: 'update', id: legend.id, patch: { hidden: true } }), CommandRefused);
+  const gone = applyCommand(d, { type: 'remove', ids: [map.id] });
+  assert.equal(gone.elements.length, 0);
+  // A copy of the map brings its own legend, bound to the copy (still required).
+  const dup = applyCommand(d, { type: 'duplicate', ids: [map.id], offset: 10 });
+  const maps = dup.elements.filter((e) => e.type === 'statmap');
+  const legends = dup.elements.filter((e) => e.type === 'legend' && e.source?.stat);
+  assert.equal(maps.length, 2);
+  assert.deepEqual(legends.map((l) => l.source.map).sort(), maps.map((m) => m.id).sort());
+});
+
+test('kept values: the result and its data version travel in the element; live goes back', async () => {
+  const res = await runQuery({ hazard: 'tornado', group: 'state', from: '2007-01-01', to: '2007-12-31' }, fx);
+  const el = newElement('chart', { data: { q: res.q, qy: null, mode: 'live', pinned: null } });
+  const data = pinData(el.data, { status: 'ready', result: res, second: null }, 'fixture-1', Date.UTC(2026, 11, 2));
+  assert.equal(data.mode, 'pinned');
+  assert.equal(data.pinned.version, 'fixture-1');
+  assert.deepEqual(data.pinned.result.rows, JSON.parse(JSON.stringify(res.rows)));
+  assert.ok(JSON.stringify(data).length < 20000);
+  assert.equal(pinData(el.data, { status: 'loading' }, 'x'), null, 'nothing to keep while loading');
+  assert.deepEqual(liveData(data), { ...data, mode: 'live', pinned: null });
+  // The credit names the source once, and kept values with their version.
+  const live = statCredit([{ el, state: { status: 'ready', result: res } }, { el, state: { status: 'ready', result: res } }]);
+  assert.equal(live.length, 1);
+  assert.match(live[0], /Fixture records \(final, updated 2026-01-01\)/);
+  const kept = statCredit([{ el: { ...el, data }, state: { status: 'ready', result: data.pinned.result } }]);
+  assert.match(kept[0], /values kept 2026-12-02, data version fixture-1/);
+});
+
+test('a piece with loading, unavailable or misleading statistics is not saved', async () => {
+  const byState = await runQuery({ hazard: 'tornado', group: 'state', from: '2007-01-01', to: '2007-12-31' }, fx);
+  const els = [
+    newElement('chart', { id: 'a', name: 'Loading chart' }),
+    newElement('chart', { id: 'b' }),
+    newElement('chart', { id: 'c', chart: { kind: 'pie' } }),
+    newElement('stat', { id: 'd', hidden: true }),
+  ];
+  const states = { a: { status: 'loading' }, b: { status: 'unavailable', why: 'No records.' }, c: { status: 'ready', result: byState }, d: { status: 'loading' } };
+  const out = statIssues(els, (e) => states[e.id], (e, s) => chartProblem(e.chart.kind, s.result));
+  assert.deepEqual(out.map((x) => x.id), ['a', 'b', 'c']);
+  assert.match(out[0].message, /^Loading chart is still loading/);
+  assert.match(out[2].message, /more than the whole/);
+});
+
+test('a design preset over a piece: colors and type change, sizes stay, words made in a role follow', () => {
+  const [map, legend] = statPresetElements('statMap', { w: 1080, h: 1350, theme: 'broadcast' });
+  const card = statPresetElements('statNumber', { theme: 'broadcast' })[0];
+  card.style.valueSize = 200;
+  const title = newElement('text', { text: 'Title', statRole: 'title' });
+  const other = newElement('text', { text: 'Mine' });
+  const doc = { ...newComposition(), elements: [map, legend, card, title, other] };
+  const { patches, background } = themePatches(doc, 'editorial');
+  const byId = Object.fromEntries(patches);
+  assert.equal(byId[card.id].style.titleFont, 'playfair');
+  assert.equal(byId[card.id].style.mode, 'light');
+  assert.equal(byId[card.id].style.valueSize, 200, 'a size you set stays');
+  assert.equal(byId[map.id].style.ramp, 'ember');
+  assert.equal(byId[legend.id].style.mode, 'light');
+  assert.equal(byId[title.id].style.font, 'playfair');
+  assert.ok(!byId[other.id], 'your own text is left alone');
+  assert.deepEqual(background, { type: 'solid', color: '#f5efe4' });
+  assert.equal(themePatches(doc, 'editorial', { background: false }).background, null);
+});
+
+test("a record's where and when", () => {
+  const names = { OK027: 'Cleveland', OK087: 'McClain', LA019: 'Calcasieu' };
+  const t = [5, 20, 1236, 3, 5, 0, 0, 24, 35.3, -97.6, 35.34, -97.4, 13.85, 1300, [['OK', 5, 13.85, 0, 24, 1300, [87, 27]]]];
+  assert.deepEqual(recordDetails('tornado', 2013, t, names), { place: 'McClain County and 1 more, Oklahoma', date: 'May 20, 2013' });
+  const multi = [4, 27, 0, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, [['MS', 4, 1, 0, 0, 1, [1]], ['AL', 4, 1, 0, 0, 1, [1]]]];
+  assert.equal(recordDetails('tornado', 2011, multi, names).place, 'Mississippi and Alabama');
+  assert.deepEqual(recordDetails('hail', 2024, [1, 8, 'LA', 19, 2, 30.13, -93.22], names), { place: 'Calcasieu Parish, Louisiana', date: 'January 8, 2024' });
+  assert.equal(recordDetails('hail', 2024, [1, 8, 'TX', 999, 2, 0, 0], names).place, 'Texas', 'a county not in the outlines: the state');
+});
+
+test('"Draw in": the data draws over the entrance; still pictures are whole', () => {
+  const el = { anim: { in: { kind: 'draw', dur: 2 } } };
+  assert.equal(poseAt(el, { local: null, from: 0, to: null }).reveal, 1);
+  assert.equal(poseAt(el, { local: 1, from: 0, to: 4 }).reveal, 0.5);
+  assert.equal(poseAt(el, { local: 3, from: 0, to: 4 }).reveal, 1);
+  assert.equal(poseAt({}, { local: 1, from: 0, to: 4 }).reveal, 1);
+});
+
+test('statistics templates: valid in every shape, the same pieces placed for each, nothing off the canvas', () => {
+  for (const tp of STAT_TEMPLATES)
+    for (const f of STAT_SHAPES) {
+      const doc = statsDocument(tp.id, { theme: 'cinematic', year: 2024 }, f);
+      assert.deepEqual(checkComposition(doc), [], `${tp.id} ${f}`);
+      assert.equal(doc.elements.find((e) => e.type === 'template').hidden, true);
+      assert.ok(doc.elements.some((e) => e.type === 'credit' && e.source?.data), `${tp.id}: the Data sources credit`);
+      for (const m of doc.elements.filter((e) => e.type === 'statmap')) assert.ok(doc.elements.some((e) => e.type === 'legend' && e.source?.map === m.id), `${tp.id}: a legend for its map`);
+      for (const g of STAT_SHAPES) {
+        assert.ok(g === f || doc.variants[g], `${tp.id} ${f}: its own layout in ${g}`);
+        const [w, h] = sizeIn(doc, g);
+        for (const e of doc.elements.filter((x) => x.type !== 'template')) {
+          const b = boxIn(doc, e, g);
+          assert.ok(b.x >= -1 && b.y >= -1 && b.x + b.w <= w + 1 && b.y + b.h <= h + 1, `${tp.id} made in ${f}, shown in ${g}: ${e.name || e.type} outside ${JSON.stringify(b)}`);
+        }
+      }
+      // Pieces don't overlap (apart from a legend's own place under its map).
+      const boxes = doc.elements.filter((e) => e.type !== 'template').map((e) => ({ e, b: e.box }));
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [a, c] = [boxes[i].b, boxes[j].b];
+          const ov = Math.max(0, Math.min(a.x + a.w, c.x + c.w) - Math.max(a.x, c.x)) * Math.max(0, Math.min(a.y + a.h, c.y + c.h) - Math.max(a.y, c.y));
+          assert.ok(ov < 4, `${tp.id} ${f}: ${boxes[i].e.name} and ${boxes[j].e.name} overlap`);
+        }
+    }
+});
+test('a state profile is about its state; an event recap about its dates', () => {
+  const st = statsDocument('sState', { state: 'KS', year: 2025 }, '4x5');
+  const qs = st.elements.filter(isStat).map((e) => e.data.q);
+  assert.ok(qs.every((q) => q.states?.[0] === 'KS'));
+  assert.ok(st.elements.some((e) => e.type === 'text' && /Kansas/.test(e.text)));
+  const ev = statsDocument('sEvent', { from: '2013-05-18', to: '2013-05-21' }, '4x5');
+  assert.ok(ev.elements.filter(isStat).every((e) => e.data.q.from === '2013-05-18' && e.data.q.to === '2013-05-21'));
+  assert.ok(ev.elements.some((e) => e.text === 'May 18-21, 2013'));
 });
 
 // ---- the built records against SPC's own files

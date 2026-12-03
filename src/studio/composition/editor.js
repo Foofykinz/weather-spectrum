@@ -20,7 +20,7 @@
 //
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
-import { applyCommand, cloneElements, CommandRefused, withDescendants } from './commands.js';
+import { applyCommand, cloneElements, CommandRefused, withDescendants, withCompanions } from './commands.js';
 import { boxIn } from './document.js';
 import { poseFor } from './animate.js';
 import { corners, hitTest, inMarquee, resizeBox, rotationTo, selectionBounds, snapMove, toLocal, lockedUp, alignMoves, distributeMoves } from './geometry.js';
@@ -275,7 +275,7 @@ export function createCompositionEditor(host) {
       }),
     copy: () => {
       const doc = host.getDoc();
-      const ids = withDescendants(doc, st.sel);
+      const ids = withCompanions(doc, st.sel);
       const els = view(doc).filter((e) => ids.has(e.id));
       if (els.length) host.clipboard?.set(JSON.parse(JSON.stringify(els)));
       return els.length;

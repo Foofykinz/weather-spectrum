@@ -104,15 +104,21 @@ export const classOf = (v, breaks) => {
   return i;
 };
 // Labels for each class: "1-4", "5-12", "13+" (counts), or "Up to 1.75", "1.76 to 2.75"...
-export function classLabels(breaks, lo, hi, fmt = (x) => x.toLocaleString('en-US'), whole = true) {
+// step: the values' resolution (1: whole numbers; 0.01: hail sizes in inches),
+// so each class starts just above the last one's top ("1.01-1.75" after "Up
+// to 1"); 0 for continuous values (each class runs from over the last break).
+// (true and false: 1 and 0.)
+export function classLabels(breaks, lo, hi, fmt = (x) => x.toLocaleString('en-US'), step = 1) {
+  const st = step === true ? 1 : step === false ? 0 : step;
+  const whole = st === 1;
   const out = [];
   const edges = [lo, ...breaks, hi];
   for (let i = 0; i < edges.length - 1; i++) {
-    const a = i === 0 ? edges[0] : whole ? edges[i] + 1 : edges[i];
+    const a = i === 0 ? edges[0] : st ? Math.round((edges[i] + st) / st) * st : edges[i];
     const b = edges[i + 1];
     if (i === edges.length - 2 && i > 0) out.push(whole ? `${fmt(a)}+` : `Over ${fmt(edges[i])}`);
     else if (whole) out.push(a >= b ? fmt(b) : `${fmt(a)}–${fmt(b)}`);
-    else out.push(i === 0 ? `Up to ${fmt(b)}` : `${fmt(edges[i])}–${fmt(b)}`);
+    else out.push(i === 0 ? `Up to ${fmt(b)}` : `${fmt(st ? a : edges[i])}–${fmt(b)}`);
   }
   return out;
 }

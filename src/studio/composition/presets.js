@@ -9,6 +9,7 @@
 import { newElement, newId } from './document.js';
 import { selectionBounds } from './geometry.js';
 import { REGIONS } from '../forecast/model.js';
+import { STAT_PRESETS, statPresetElements } from '../stats/elements.js';
 
 export const PRESETS = [
   { id: 'headline', group: 'Text', label: 'Headline', blurb: 'Big, bold title' },
@@ -36,6 +37,8 @@ export const PRESETS = [
   { id: 'mapPair', group: 'Maps', label: 'Two maps side by side', blurb: 'Compare two regions or products' },
   { id: 'mapFour', group: 'Maps', label: 'Four maps', blurb: 'Four panels in a grid' },
   { id: 'mapInset', group: 'Maps', label: 'Region with a local inset', blurb: 'A big map and a close-up' },
+  // Statistics from the historical records (stats/elements.js): in the piece's design preset.
+  ...STAT_PRESETS,
 ];
 export const MAP_REGIONS = REGIONS;
 
@@ -53,7 +56,8 @@ const grouped = (name, members) => {
 };
 
 // view: a starting lon/lat box for maps that follow something (your forecast's own view).
-export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', view = null } = {}) {
+// theme, year: a statistics piece's design preset and the year it starts on.
+export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', view = null, theme = 'broadcast', year } = {}) {
   const u = w / 1080; // sizes follow the canvas width
   const cx = (bw) => Math.round(w / 2 - bw / 2);
   const cy = (bh) => Math.round(h / 2 - bh / 2);
@@ -212,7 +216,10 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', vie
       inset[0].style = { ...inset[0].style, stroke: '#ffffff', strokeW: 4 * u };
       return [...big, ...inset];
     }
-    default:
+    default: {
+      const stat = statPresetElements(id, { w, h, theme, ...(year ? { year } : {}) });
+      if (stat) return stat;
       throw new Error(`Unknown preset ${id}`);
+    }
   }
 }

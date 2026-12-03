@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
-import { FONTS, loadFont } from '../radar/post';
+import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
 import { fetchOutlook, outlookUnreachable } from '../broadcast/spc';
@@ -43,6 +43,13 @@ import InlineText, { inlineEditable } from '../components/studio/composition/Inl
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
 import { presetElements } from '../studio/composition/presets';
+import { createStatsStore } from '../studio/stats/store';
+import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
+import { chartProblem } from '../studio/stats/draw';
+import { STAT_FONTS } from '../studio/stats/fonts';
+import { THEMES, THEME_IDS } from '../studio/stats/themes';
+import { statsDocument, isStatTemplate, STAT_TEMPLATES, DEFAULT_EVENT, DEFAULT_STATE } from '../studio/stats/templates';
+import { STATE_NAMES } from '../studio/stats/catalog';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -91,6 +98,9 @@ import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 // outlook, Storm reports. Content: On this day, Top 3 tornado-warned states,
 // Busiest tornado warning day, Where tornadoes happen in a month, Season month
 // by month, This year vs last year.
+
+// Fonts: the standard ones and the statistics presets' (loaded only when used).
+const FONTS = [...POST_FONTS, ...STAT_FONTS];
 
 const NO_ITEMS = [];
 // A saved project's warning that can't be found: shown as unavailable, never replaced by another.
@@ -401,7 +411,9 @@ export default function Studio() {
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
                     ? ['f']
-                    : ['c', hazard]
+                    : uses === 'stats'
+                      ? ['s']
+                      : ['c', hazard]
   );
   // Custom forecasts are graphics too (shapes, export), drawn from your own forecast.
   const isForecast = tplGroup === 'forecast';
@@ -435,6 +447,8 @@ export default function Studio() {
     const job =
       uses === 'forecast'
         ? loadCities().then(() => ({ asOf: new Date() })) // your own forecast: nothing official to load
+        : uses === 'stats'
+        ? Promise.resolve({ asOf: new Date() }) // statistics load their own records, element by element
         : uses === 'radarLoop'
         ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: warn ? await loadRadarLoop(warn, radarProd) : null, asOf: new Date() }))
         : uses === 'live'
@@ -518,6 +532,31 @@ export default function Studio() {
         if (!fcReady) return null;
         return buildForecastGraphic({ getDoc: () => typingGetDoc(), refs: fx.refData, opts: { ...o, logo: T.logo, states: data.states, brandName: kit?.brandName || '' }, look: JSON.parse(fcLook) });
       }
+      // A statistics graphic: the composition is the piece (the template only lays it out); this draws its background.
+      if (uses === 'stats')
+        return {
+          still: true,
+          duration: 0,
+          fileBase: `statistics-${(TEMPLATES.find((x) => x.id === template)?.label || 'graphic').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
+          title: TEMPLATES.find((x) => x.id === template)?.label || '',
+          parts: { kind: 'stats' },
+          draw: (ctx) => {
+            const bg = compRef.current.canvas.background;
+            const W = ctx.canvas.width;
+            const H = ctx.canvas.height;
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            if (bg?.type === 'gradient') {
+              const a = ((bg.angle || 0) * Math.PI) / 180;
+              const r = (Math.abs(Math.cos(a)) * W + Math.abs(Math.sin(a)) * H) / 2;
+              const g = ctx.createLinearGradient(W / 2 - Math.cos(a) * r, H / 2 - Math.sin(a) * r, W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r);
+              for (const [at, c] of bg.stops) g.addColorStop(at, c);
+              ctx.fillStyle = g;
+            } else ctx.fillStyle = bg?.type === 'solid' ? bg.color : '#0b1220';
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          },
+        };
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => typingBrief() }; // (read at each draw: typing over a title draws it blank)
         if (template === 'bRadar') {
@@ -796,6 +835,20 @@ export default function Studio() {
   }, [video]);
   // A new template or topic starts the preview from the beginning.
   useEffect(() => setTime(0), [template, loadKey, month]);
+  // A statistics template lays itself out when chosen (not when a saved project of it opens);
+  // leaving one for another template shows that template again under your elements.
+  useEffect(() => {
+    const cur = compRef.current;
+    if (isStatTemplate(template)) {
+      if (cur.statsTemplate?.id !== template) startStatsTemplate(template);
+      return;
+    }
+    if (cur.statsTemplate) {
+      const { statsTemplate, ...rest } = cur;
+      void statsTemplate;
+      setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
+    }
+  }, [template]); // eslint-disable-line react-hooks/exhaustive-deps
   // Tornado tracks start on the newest surveyed storm day.
   useEffect(() => {
     if ((template !== 'bTracks' && template !== 'tracksReel') || trackDay) return undefined;
@@ -852,12 +905,12 @@ export default function Studio() {
       compRef.current = d;
     }
     // Weather values and tables come with one shared, required "Data sources" credit.
-    const bound = list.some((e) => e.type === 'value' || e.type === 'table');
+    const bound = list.some((e) => e.type === 'value' || e.type === 'table' || isStat(e));
     if (bound && !compRef.current.elements.some((e) => e.type === 'credit' && e.source?.data)) {
       const [fw, fh] = sizeIn(compRef.current, compRef.current.canvas.format);
       const u = fw / 1080;
       // Above the template's own credit (never on it).
-      const tc = video?.draw && !video.forecast && !thumbMode ? creditBox() : null;
+      const tc = video?.draw && !video.forecast && !thumbMode && templateShown() ? creditBox() : null;
       const y = Math.max(20 * u, Math.min(fh - 64 * u, (tc ? tc.y : fh) - 56 * u));
       list = [...list, newElement('credit', { name: 'Data sources', source: { data: true }, box: { x: 40 * u, y, w: fw - 80 * u, h: 44 * u }, style: { size: 20 * u, color: '#ffffff', fill: 'rgba(0,0,0,0.55)', align: 'center', padding: 10 * u, fit: 'shrink', weight: 500, radius: 8 * u } })];
     }
@@ -1225,13 +1278,13 @@ export default function Studio() {
   };
   // Every font your elements use, loaded (before a file is made). -> the names of any that failed.
   const elementFontsReady = async () => {
-    const ids = [...new Set(compRef.current.elements.filter((e) => e.style?.font).map((e) => e.style.font))];
+    const ids = [...new Set(compRef.current.elements.flatMap((e) => [e.style?.font, e.style?.titleFont]).filter(Boolean))];
     ids.forEach(fontFamilyOf);
     const ok = await Promise.all(ids.map((id) => fontsLoading.current.get(id) || true));
     return ids.filter((id, i) => ok[i] === false).map((id) => FONTS.find((f) => f.id === id)?.label || id);
   };
   // Map panels' official products (mapData.js): shared, budgeted, with states.
-  const [, setMapTick] = useState(0);
+  const [mapTick, setMapTick] = useState(0);
   const mapData = useRef(null);
   mapData.current ||= createMapData({
     // A pinned product ("pin:<id>") loads the version you kept, never the newest.
@@ -1348,6 +1401,130 @@ export default function Studio() {
       compEditor.actions.update(el.id, { bind: { ...el.bind, mode: 'live', pinned: null } });
     },
   };
+  // ---------- Statistics from the historical records (src/studio/stats): one
+  // store (bounded caches; nothing loads until a statistic asks), each
+  // element's state by its query, outlines and a record's where and when.
+  const statsChanged = () => {
+    setMapTick((n) => n + 1);
+    requestAnimationFrame(() => redrawNow.current?.());
+  };
+  const statsStore = useRef(null);
+  statsStore.current ||= createStatsStore();
+  const statStates = useRef(new Map()); // query key -> { status, result, second, why }
+  const statIndex = useRef(null); // the records' index, once loaded (version, coverage)
+  const statKey = (d) => JSON.stringify([d?.q || null, d?.qy || null]);
+  // An element's statistic now: { status: 'ready' | 'loading' | 'unavailable', result, second, why }.
+  const statState = (el) => {
+    const d = el.data || {};
+    if (d.mode === 'pinned' && d.pinned?.result) return { status: 'ready', result: d.pinned.result, second: d.pinned.second || null, pinned: d.pinned };
+    const key = statKey(d);
+    const hit = statStates.current.get(key);
+    if (hit) return hit;
+    const s0 = { status: 'loading' };
+    statStates.current.set(key, s0);
+    const store = statsStore.current;
+    Promise.all([store.query(d.q || {}), d.qy ? store.query({ ...d.q, ...d.qy }) : null, store.index().catch(() => null)]).then(([r, r2, ix]) => {
+      if (ix) statIndex.current = ix;
+      const err = r?.error || r2?.error;
+      statStates.current.set(key, err ? { status: 'unavailable', why: /[.!?]$/.test(err) ? err : `${err}.`, failed: !!(r?.failed || r2?.failed) } : { status: 'ready', result: r, second: r2 || null });
+      // Results the store keeps (64): states for the queries in use stay, the oldest others go.
+      while (statStates.current.size > 96) statStates.current.delete(statStates.current.keys().next().value);
+      statsChanged();
+    });
+    return s0;
+  };
+  // Outlines: the states for any statistics map; the counties only for a county map.
+  const statGeoRef = useRef({ states: null, counties: null, asked: new Set() });
+  const statGeo = (el) => {
+    const g = statGeoRef.current;
+    const want = (kind) => {
+      if (g[kind] || g.asked.has(kind)) return;
+      g.asked.add(kind);
+      statsStore.current
+        .outlines(kind)
+        .then((x) => {
+          g[kind] = x;
+          statsChanged();
+        })
+        .catch(() => g.asked.delete(kind));
+    };
+    if (el?.type === 'statmap' || isStatLegend(el)) want('states');
+    if (el?.type === 'statmap' && el.smap?.level === 'county') want('counties');
+    return g;
+  };
+  const statDetailsRef = useRef(new Map());
+  const statDetails = (ref, q) => {
+    const key = `${q.hazard}|${ref[0]}|${ref[1]}`;
+    const m = statDetailsRef.current;
+    if (m.has(key)) return m.get(key);
+    m.set(key, null);
+    const store = statsStore.current;
+    Promise.all([store.year(q.hazard, ref[0]), store.countyNames()])
+      .then(([rows, names]) => {
+        m.set(key, recordDetails(q.hazard, ref[0], rows[ref[1]], names));
+        if (m.size > 200) m.delete(m.keys().next().value);
+        statsChanged();
+      })
+      .catch(() => m.delete(key));
+    return null;
+  };
+  // A drawing's own refusal (a pie of a maximum, say), for the export checks.
+  const statProblem = (el, s) => (el.type === 'chart' && s.status === 'ready' ? chartProblem(el.chart?.kind || 'column', s.result) : null);
+  const statsApi = {
+    state: statState,
+    problem: statProblem,
+    index: () => statIndex.current,
+    finalYear: () => statIndex.current?.coverage?.tornado?.last || FINAL_YEAR,
+    // Ask again after a failed load (the network was down, say).
+    retry: (el) => {
+      statStates.current.delete(statKey(el.data));
+      statsChanged();
+    },
+    pin: (el) => {
+      const s0 = statState(el);
+      const data = pinData(el.data, s0, s0.result?.provenance?.version || statIndex.current?.version || 'unknown');
+      if (!data) return;
+      markUser();
+      compEditor.actions.update(el.id, { data });
+    },
+    live: (el) => {
+      markUser();
+      compEditor.actions.update(el.id, { data: liveData(el.data) });
+    },
+    // A design preset over the whole piece (statistics, their legends, words made in a preset's roles, the background).
+    theme: (themeId, withBackground) => {
+      const { patches, background } = themePatches(compRef.current, themeId, { background: withBackground });
+      if (!patches.length && !background) return;
+      markUser();
+      let doc = applyCommand(compRef.current, { type: 'updateMany', patches: Object.fromEntries(patches) });
+      if (background) doc = { ...doc, canvas: { ...doc.canvas, background } };
+      setComp(doc);
+    },
+    themes: THEMES,
+  };
+  // ---------- Statistics templates (stats/templates.js): the composition is the
+  // piece. Choosing one lays it out (in every shape); its settings rebuild it.
+  // Either replaces your elements as one step: Undo puts them back.
+  const statsParams = (over = {}) => {
+    const prev = compRef.current.statsTemplate || {};
+    return {
+      theme: pieceTheme(compRef.current) || prev.theme || 'broadcast',
+      year: prev.year || statsApi.finalYear(),
+      state: prev.state || DEFAULT_STATE,
+      from: prev.from || DEFAULT_EVENT.from,
+      to: prev.to || DEFAULT_EVENT.to,
+      logo: !!T.logo,
+      ...over,
+    };
+  };
+  const startStatsTemplate = (id, over = {}) => {
+    const any = compRef.current.elements.some((e) => e.type !== 'template');
+    const hadOwn = any && !compRef.current.statsTemplate;
+    compEditor.state.sel = [];
+    if (any) markUser(); // (a first layout on an empty piece isn't a change to undo)
+    setComp(statsDocument(id, statsParams(over), gFormat));
+    if (hadOwn) setMessage("This template's layout took the place of your elements. Undo (Ctrl+Z) puts them back.");
+  };
   // The words of a bound element: a map's credit names exactly what that map draws.
   // Is the template drawing itself? (Not once you've customized its layout into elements.)
   const templateShown = () => compRef.current.elements.some((e) => e.type === 'template' && !e.hidden);
@@ -1398,14 +1575,16 @@ export default function Studio() {
       const s0 = bindingState(el);
       return s0.status === 'ready' ? s0.resolved.text : s0.status === 'loading' ? '…' : 'Unavailable';
     }
+    if (isStatLegend(el)) return compRef.current.elements.some((e) => e.id === el.source.map) ? 'legend' : null;
     if (el.type === 'credit' && el.source?.data) {
-      // Every weather value and table in this piece, with its source and time.
+      // Every weather value and table in this piece, with its source and time; every statistic's source, once, with its data version.
+      const stats = statCredit(compRef.current.elements.filter((x) => isStat(x) && !x.hidden).map((x) => ({ el: x, state: statState(x) })));
       const credits = [];
       for (const e of compRef.current.elements.filter((x) => (x.type === 'value' || x.type === 'table') && !x.hidden)) {
         const s0 = bindingState(e);
         if (s0.status === 'ready' && s0.resolved.credit) credits.push(`${s0.resolved.credit}${e.bind.mode === 'pinned' ? ` (kept from ${new Date(s0.resolved.pinnedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })})` : ''}`);
       }
-      return credits.length ? `Data: ${[...new Set(credits)].join('; ')}.` : null;
+      return credits.length || stats.length ? `Data: ${[...new Set([...credits, ...stats])].join('; ')}.` : null;
     }
     if (el.type !== 'credit' || !el.source?.map) return el.text ?? null;
     const panel = compRef.current.elements.find((e) => e.id === el.source.map);
@@ -1444,7 +1623,8 @@ export default function Studio() {
         if (s0.status === 'loading') return [{ id: e.id, message: `${name} is still loading.` }];
         if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} is unavailable: ${s0.why} Pin an earlier value, choose another, or remove it.` }];
         return [];
-      });
+      })
+      .concat(statIssues(compRef.current.elements, statState, statProblem));
   const wordingIssues = () => {
     const texts = [];
     const add = (where, text, id = null) => text && texts.push({ where, text: String(text), id });
@@ -1492,6 +1672,9 @@ export default function Studio() {
         fontFamily: fontFamilyOf,
         text: boundText,
         table: tableOf,
+        stat: statState,
+        statGeo,
+        statDetails,
         // A forecast's legend: its categories and fronts, laid out in the element's box.
         legend: (c, el, b, rc) => {
           if (el.source?.template) {
@@ -1657,7 +1840,7 @@ export default function Studio() {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: () => { const c = compRef.current.elements.find((e) => e.type === 'credit' && e.source?.data); return c ? boundText(c) : null; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -2409,7 +2592,7 @@ export default function Studio() {
     setPostView(null);
     testLayers.current = [];
     compEditor.state.sel = [];
-    setComp(blankComposition(shapeNow.current));
+    setComp(uses === 'stats' ? statsDocument(template, statsParams(), gFormat) : blankComposition(shapeNow.current));
     setBrief((b) => ({ ...b, title: '', subtitle: '' }));
     if (isForecast) fx.reset();
     setThumb(thumbMode ? { ...THUMB_DEFAULTS, headline: video?.title || '', stat: '', sub: '', edited: false } : null);
@@ -2466,6 +2649,66 @@ export default function Studio() {
   const isVideo = !!(video?.draw && !video.still);
 
   // Date, days and area for the tornado tracks post and Reel.
+  // A statistics template's settings: its look, and what it's about (a year, a state, an event's dates).
+  const statsNeeds = STAT_TEMPLATES.find((x) => x.id === template)?.needs || [];
+  const statsP = cdoc.statsTemplate || {};
+  const finalYear = statsApi.finalYear();
+  const statsControls = (
+    <div className="space-y-2">
+      <div>
+        <span className={label}>Design preset</span>
+        <select value={pieceTheme(cdoc) || 'broadcast'} onChange={(e) => statsApi.theme(e.target.value, true)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Design preset for the piece">
+          {THEME_IDS.map((id) => (
+            <option key={id} value={id}>
+              {THEMES[id].label}: {THEMES[id].note.toLowerCase()}
+            </option>
+          ))}
+        </select>
+      </div>
+      {statsNeeds.includes('year') && (
+        <div>
+          <span className={label}>Year</span>
+          <select value={statsP.year || finalYear} onChange={(e) => startStatsTemplate(template, { year: Number(e.target.value) })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Year">
+            {Array.from({ length: finalYear - 1950 + 1 }, (_, i) => finalYear - i).map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {statsNeeds.includes('state') && (
+        <div>
+          <span className={label}>State</span>
+          <select value={statsP.state || DEFAULT_STATE} onChange={(e) => startStatsTemplate(template, { state: e.target.value })} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="State">
+            {Object.entries(STATE_NAMES)
+              .filter(([st]) => st !== 'VI')
+              .map(([st, n]) => (
+                <option key={st} value={st}>
+                  {n}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+      {statsNeeds.includes('dates') && (
+        <div>
+          <span className={label}>Event dates</span>
+          <div className="flex items-center gap-1.5">
+            <input type="date" value={statsP.from || DEFAULT_EVENT.from} min="1950-01-01" max={`${finalYear}-12-31`} onChange={(e) => e.target.value && startStatsTemplate(template, { from: e.target.value, to: e.target.value > (statsP.to || DEFAULT_EVENT.to) ? e.target.value : statsP.to || DEFAULT_EVENT.to })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Event from" />
+            <span className="text-xs text-slate-400">to</span>
+            <input type="date" value={statsP.to || DEFAULT_EVENT.to} min={statsP.from || DEFAULT_EVENT.from} max={`${finalYear}-12-31`} onChange={(e) => e.target.value && startStatsTemplate(template, { to: e.target.value })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Event to" />
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] leading-snug text-slate-500">
+        From the Storm Prediction Center's records (final through {finalYear}). Changing the {statsNeeds.length ? `${statsNeeds.map((n) => (n === 'dates' ? 'dates' : n)).join(' or ')} ` : ''}lays the template out again; Undo puts your changes back. Select any chart, map or card to change what it shows.
+      </p>
+      <button type="button" className={chip(false)} onClick={() => startStatsTemplate(template)}>
+        Start this template over
+      </button>
+    </div>
+  );
   const trackControls = (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -2716,7 +2959,8 @@ export default function Studio() {
           ))}
         </div>
       )}
-      {isPost && refreshRow(asOfText ? `Loaded ${asOfText}` : '')}
+      {isPost && uses !== 'stats' && refreshRow(asOfText ? `Loaded ${asOfText}` : '')}
+      {uses === 'stats' && statsControls}
       {uses === 'outlook' && (
         <div>
           <span className={label}>Outlook</span>
@@ -4178,7 +4422,7 @@ export default function Studio() {
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
-    const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null });
+    const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null, theme: pieceTheme(compRef.current) || 'broadcast', year: statsApi.finalYear() });
     if (id === 'forecastMap') {
       if (!isForecast || !fx.doc) return setMessage('Your forecast on a map is added from Custom forecasts.');
       // An independent forecast always says what it is and when it's valid: once in the piece, wherever you put them.
@@ -4277,6 +4521,8 @@ export default function Studio() {
       else if (e.type === 'rect' || e.type === 'ellipse') patches[e.id] = { style: { stroke: accent } };
       else if (e.type === 'line') patches[e.id] = { style: { stroke: accent } };
       else if (e.type === 'callout') patches[e.id] = { style: { accent } };
+      else if (isStat(e)) patches[e.id] = { style: { ...(font ? { font, titleFont: font } : {}), accent } };
+      else if (isStatLegend(e) && font) patches[e.id] = { style: { font } };
     }
     if (!Object.keys(patches).length) return;
     markUser();
@@ -4457,7 +4703,7 @@ export default function Studio() {
       )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
       <PaletteContext.Provider value={brandPalette}>
-        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
+        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} stats={statsApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
       </PaletteContext.Provider>
       <p className="text-[11px] leading-snug text-slate-500">
         Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
@@ -4867,6 +5113,11 @@ export default function Studio() {
                 tab={libTab}
                 setTab={setLibTab}
                 accent={style.accent || T.accentSolid}
+                stat={(() => {
+                  const theme = pieceTheme(cdoc) || 'broadcast';
+                  const bg = THEMES[theme].bg;
+                  return { theme, year: statsApi.finalYear(), bg: bg.type === 'solid' ? bg.color : bg.stops[1][1], tick: mapTick, resources: { stat: statState, statGeo, statDetails, fontFamily: fontFamilyOf } };
+                })()}
                 addBlocked={addBlocked}
                 onAddPreset={addPreset}
                 inForecast={isForecast && !!fx.doc}

@@ -13,6 +13,8 @@
 //
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
+import { statDefaults } from '../stats/defaults.js';
+
 export const COMPOSITION_SCHEMA = 1;
 
 let seq = 0;
@@ -41,7 +43,7 @@ export function validSize(w, h) {
   return null;
 }
 
-export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template'];
+export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template', 'chart', 'statmap', 'stat'];
 
 // Protected elements: required information that can be moved and restyled
 // but not deleted, hidden, covered, shrunk or pushed off (integrity checks
@@ -76,6 +78,10 @@ export function newElement(type, props = {}) {
     designation: { box: { x: 340, y: 30, w: 400, h: 56 }, source: null, style: { size: 26, color: '#ffffff', fill: null, align: 'center' } },
     group: { box: { x: 0, y: 0, w: 0, h: 0 } },
     template: { box: { x: 0, y: 0, w: 1080, h: 1920 }, template: null },
+    // Statistics from the historical records (src/studio/stats): a chart, a map colored by state or county, a data card.
+    chart: statDefaults('chart'),
+    statmap: statDefaults('statmap'),
+    stat: statDefaults('stat'),
   }[type];
   const el = { ...BASE, ...d, ...props, id: props.id || newId(), type };
   el.style = { ...(d.style || {}), ...(props.style || {}) };

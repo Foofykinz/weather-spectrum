@@ -14,6 +14,9 @@
 //   maps: createMapPanels(...) (below); template(ctx, el, rc): draws a template element (compatibility)
 //   text(el) -> the words of a bound element (credit, validity, legend), or null while loading
 //   fontFamily(id) -> a CSS font family for a font id
+//   Statistics (src/studio/stats): stat(el) -> { status, result, second, why } of a chart,
+//   statmap or stat element; statGeo(el) -> { states, counties } outlines loaded so far;
+//   statDetails(ref, q) -> { place, date } of a record, or null while loading
 //   Videos (animate.js): duration (seconds); scene(uid) -> { start, len } of a
 //   scene in the scene list; onlyScene: draw only that scene's elements (a
 //   scene draws its own, inside the scene list's transitions). Without it,
@@ -25,6 +28,7 @@ import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
 import { hiddenSet } from './geometry.js';
 import { overBudget } from '../budget.js';
 import { windowAt, poseAt, posedBox } from './animate.js';
+import { drawStatElement, drawStatLegend } from '../stats/draw.js';
 
 export function createRenderContext({ ctx, mode = 'preview', time = null, format = null, resources = {} }) {
   return { ctx, mode, time, format, resources, width: ctx.canvas.width, height: ctx.canvas.height };
@@ -277,7 +281,21 @@ function drawElement(rc, el, b, report, used) {
       drawTable(ctx, el, b, t, st, R.fontFamily, k, sk, rc.mode);
       return;
     }
+    case 'chart':
+    case 'statmap':
+    case 'stat': {
+      const s = R.stat?.(el) || { status: 'unavailable', why: 'No statistics here.' };
+      if (s.status !== 'ready') report.missing.push({ id: el.id, what: 'statistic' });
+      drawStatElement(ctx, el, b, s, statEnv(rc, el));
+      return;
+    }
     case 'legend':
+      // A statistics map's legend: its classes and statuses, from its map's values.
+      if (el.source?.stat) {
+        const mapEl = rc.doc?.elements.find((e) => e.id === el.source.map && e.type === 'statmap');
+        drawStatLegend(ctx, el, b, mapEl, (mapEl && R.stat?.(mapEl)) || { status: 'loading' }, statEnv(rc, el));
+        return;
+      }
       // A legend bound to data draws itself (a forecast's categories and fronts); otherwise as text.
       if (R.legend?.(ctx, el, b, rc)) return;
     // falls through
@@ -296,6 +314,12 @@ function drawElement(rc, el, b, report, used) {
     }
     default:
   }
+}
+
+// What the statistics drawing needs from this draw.
+function statEnv(rc, el) {
+  const R = rc.resources;
+  return { k: rc.k || 1, sk: rc.frameK || 1, mode: rc.mode, fontFamily: R.fontFamily, reveal: rc.posed?.get(el.id)?.p.reveal ?? 1, geo: R.statGeo?.(el) || null, details: R.statDetails || null };
 }
 
 function placeholder(ctx, b) {

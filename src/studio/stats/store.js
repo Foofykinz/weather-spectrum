@@ -22,7 +22,9 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u) => fetch(
   const getJSON = async (url) => {
     inflight++;
     try {
-      const r = await fetchFn(url);
+      const r = await fetchFn(url).catch(() => {
+        throw new Error("The statistics records couldn't be reached. Check the connection, then try again.");
+      });
       if (!r.ok) throw new Error(`The statistics file ${url.split('/').slice(-2).join('/')} couldn't be loaded (${r.status}).`);
       const text = await r.text();
       return { json: JSON.parse(text), bytes: text.length };

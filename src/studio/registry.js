@@ -1,4 +1,5 @@
 import { FORECAST_TEMPLATES } from './forecast/model.js';
+import { STAT_TEMPLATES } from './stats/templates.js';
 
 // Studio's templates and how the library groups them. uses: the data a
 // template loads; group: live / content (videos), posts (graphics) or
@@ -28,6 +29,8 @@ export const TEMPLATES = [
   { id: 'pSnow', label: 'Snow and ice chances', blurb: 'WPC winter weather probabilities', uses: 'post', group: 'posts' },
   { id: 'pTemps', label: 'Highs and lows', blurb: 'NWS forecast highs and lows', uses: 'post', group: 'posts' },
   ...FORECAST_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'forecast', group: 'forecast' })),
+  // Statistics graphics (stats/templates.js): compositions of charts, maps and cards from the historical records.
+  ...STAT_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'stats', group: 'posts' })),
 ];
 // The YouTube thumbnail is a graphic made from one of the videos.
 export const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '1280 x 720, from any video' };
@@ -41,6 +44,7 @@ export const CATEGORIES = {
     { id: 'now', label: 'Current and breaking', ids: ['bRadar', 'bAlerts', 'bSat'] },
     { id: 'forecast', label: 'Forecasts and outlooks', ids: ['bThreat', 'pSevere', 'pRain', 'pFlood', 'pSnow', 'pTemps'] },
     { id: 'history', label: 'History and engagement', ids: ['bTracks'] },
+    { id: 'stats', label: 'Statistics', ids: STAT_TEMPLATES.map((t) => t.id) },
     { id: 'youtube', label: 'YouTube', ids: ['thumb'] },
   ],
   forecast: [
