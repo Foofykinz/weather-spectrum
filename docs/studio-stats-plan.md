@@ -32,3 +32,19 @@ Not available and not offered: hail and wind "events" (only reports exist), surv
 - Wind speeds are stored in knots as SPC records them and shown in mph by default; "highest measured gust" uses measured gusts only.
 - Hail of every recorded size is counted (sizes under 1 inch were severe before 2010); a size filter is offered.
 - Exact duplicate reports (same date, time, place, state and size or speed) are removed; how many is stated in the dataset notes.
+
+## Current year (milestone 6): not built; what it needs
+
+Surveyed December 3, 2026, against the source Studio already uses for storm reports (`src/studio/reports.js`):
+
+- `https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=&ets=` returns at most 10,000 reports and says nothing when it stops (May 2026 returned exactly 10,000, of every report type: rain, snow, marine and flood reports were over half). It ignores type filters (`type`, `types`, `typetext`). A complete year from it means many short windows, each checked against the cap and split again when it's reached: tens of megabytes, mostly reports Studio doesn't count.
+- `https://mesonet.agron.iastate.edu/cgi-bin/request/gis/lsr.py?fmt=csv` is about a quarter of the size, but every type filter tried returned no rows, and for the same storm day it returned 1,106 reports where the GeoJSON returned 1,168 (unexplained).
+- Local storm reports are reports, not events: tornado reports are not tornadoes (several reports per tornado; no ratings), so they can't be counted as tornadoes or compared with the final record's tornado counts. Surveyed tornadoes with ratings come from the NWS Damage Assessment Toolkit (an ArcGIS service), which is incomplete during the year.
+
+What a correct version needs (left for a decision, since it adds a scheduled job or server work):
+
+1. A build-time or scheduled job (like `scripts/build-stats.mjs`) that fetches the year's reports in windows small enough never to reach the cap (checking every window), keeps tornado, hail and wind reports, removes exact duplicates, and writes `public/data/stats/prelim-<year>.json` in the same row format as the final records, with the time it ran.
+2. The engine (`query.js`) reading that file for the current year with status `preliminary` (the `provenance.status` already carries `final`), and the credit saying "preliminary, reports as of <time>".
+3. Year-to-date comparisons only like with like: preliminary hail and wind reports against final reports for the same dates (stated as reports), and tornado *reports* against earlier years' preliminary reports, never against final tornado counts. Surveyed tornadoes (the Damage Assessment Toolkit) shown separately and called incomplete.
+4. Tornado warning counts by year from the warnings archive Studio already uses (`src/warnings/history.js`), counted per warning as issued.
+

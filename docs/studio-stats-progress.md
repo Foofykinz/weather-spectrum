@@ -13,7 +13,7 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 | 3. Studio | Done December 3, 2026 |
 | 4. Event layers | Done December 3, 2026 |
 | 5. Starting compositions | Done December 3, 2026 |
-| 6. Current year | not started |
+| 6. Current year | Not built (source can't give complete counts); integration written down December 3, 2026 |
 | 7. Quality | not started |
 
 ## Milestone 1
@@ -55,6 +55,10 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 - Tour: the history card also names Graphics > Statistics (still seven cards; studio-tour 27/27, phone included).
 - Docs: "Using statistics in Studio" and "Storm records on maps" in docs/studio-stats.md; a Statistics section, limits and tests in docs/studio-composition.md (its "charts are not built" limitation corrected).
 
+## Milestone 6
+
+Not built. The storm-report source Studio already uses stops at 10,000 reports without saying so and can't be filtered by type; the CSV service's filters return nothing and its counts differ. Counts from it would be silently wrong. What a correct version needs is in docs/studio-stats-plan.md ("Current year").
+
 ## Next step
 
-Milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
+Milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
