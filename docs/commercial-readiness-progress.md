@@ -14,7 +14,7 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 | Milestone | State |
 |---|---|
 | 1. Statistical correctness | Done December 3, 2026 |
-| 2. Reliability and security | Done December 3, 2026 (memory measurement of the statistics store: see finding 10) |
+| 2. Reliability and security | Done December 3, 2026 |
 | 3. Shared Spectrum data | Design done (docs/spectrum-data-integration.md); the API needs a Hail Spectrum change: not made |
 | 4. Accounts and cloud projects | Design done (docs/accounts-and-cloud.md); local revisions built |
 | 5. Subscriptions and entitlements | Module built and tested, wired to nothing (docs/entitlements.md) |
@@ -62,11 +62,14 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 ### Memory (Milestone 2)
 
 - Backups: 100 MB clip, JS heap peak while making the backup: about 220 MB (format 1, the old way) vs about 0 MB (format 2); restoring format 2: about 0 MB (Chrome, `Runtime.getHeapUsage` sampled every 20 ms; Blob storage is outside the JS heap and not counted).
+- Statistics store (finding 10), wind years from 1955, budget 48 MB: through 2000 the store's estimate was 13.9 MB vs 14.1 MB measured heap growth; through 2025 it kept 57 of 71 years, 47.9 MB estimated vs 46.0 MB measured. The estimate is within about 4%, and the budget holds.
+- Build: Studio chunk 747.8 KB (252.7 KB gzipped; baseline 737.6 / 249.1), index 447.1 KB (444.6), 24 s.
+- Render parity with the final code against 62229e0: 48 of 48 frames, 0.000%.
 
 ### Milestone 2 tests
 
 - Unit (`npm test`, scripts/test-all.mjs): test-stats 58 (with SPC files), test-composition 82, test-studio 13, test-forecast 37, test-radar 12, test-entitlements 9, worker 10.
-- Browser: admin-auth 11/11, radar-smoke 3/3, forecast-m6 34/34, studio-audit 15/15, composition-f 29/29 (backups, revisions, other tabs), composition-d (media library).
+- Browser: admin-auth 11/11, radar-smoke 3/3, forecast-m6 34/34, studio-audit 15/15, composition-f 29/29 (backups, revisions, other tabs), composition-d 95/96 (the one failure a timing wait for a preview picture, fixed in the test; that section 9/9 twice).
 
 ## Decisions made without the owner
 
@@ -84,4 +87,4 @@ How to resume: read this file, then docs/commercial-readiness-plan.md. The SPC s
 
 ## Next step
 
-The final report (docs/commercial-readiness-report.md). What is left needs the owner: see its "Decisions needing approval".
+Done: the final report is docs/commercial-readiness-report.md. What is left needs the owner (its section 19), then its launch checklist (section 22).
