@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { readLogo } from '../../brand/brand';
-import { FONTS } from '../../radar/post';
+import { FONTS as POST_FONTS } from '../../radar/post';
+import { STAT_FONTS, MORE_FONTS } from '../../studio/stats/fonts';
 import { BACKDROPS, DEFAULT_STYLE } from '../../studio/canvas';
 import { SOCIALS, readFont, kitFontId } from '../../studio/brandKits';
+
+// Every typeface Studio offers (the same list as its text elements).
+const FONTS = [...POST_FONTS, ...STAT_FONTS, ...MORE_FONTS];
 
 // Edits a copy of a brand kit; nothing changes until Save.
 export default function BrandKitEditor({ kit: start, isNew, onSave, onDelete, onDuplicate, onClose }) {

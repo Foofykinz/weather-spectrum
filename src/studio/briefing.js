@@ -1,3 +1,4 @@
+import { hatchFor } from './hatch';
 import { STATES } from '../warnings/history';
 import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
@@ -86,6 +87,11 @@ export function factsStrip(ctx, legend = [], lines = []) {
         ctx.roundRect(x, y - 21, 26, 26, 5);
         ctx.fill();
         if (it.hatch) {
+          // The hatching itself, on a light swatch, as on the map.
+          ctx.fillStyle = '#e5e7eb';
+          ctx.fill();
+          ctx.fillStyle = hatchFor(+it.hatch || 1);
+          ctx.fill();
           ctx.strokeStyle = 'rgba(0,0,0,0.7)';
           ctx.lineWidth = 2;
           ctx.stroke();
@@ -484,37 +490,44 @@ export const THREATS = [
   { id: 'torn', label: 'Tornado', word: 'tornado', callout: 'Tornadoes possible' },
   { id: 'wind', label: 'Damaging wind', word: 'damaging wind', callout: 'Damaging winds possible' },
   { id: 'hail', label: 'Large hail', word: 'large hail', callout: 'Large hail possible' },
+  // Day 3 has one combined outlook: the chance of any severe storm.
+  { id: 'prob', label: 'Any severe (day 3)', word: 'severe storm', callout: 'Severe storms possible' },
 ];
-export async function loadThreat(day, kind) {
-  const r = await fetchBuffered(`${SPC}/day${day}otlk_${kind}.lyr.geojson`);
-  if (!r.ok) throw new Error(`SPC returned ${r.status}`);
-  return { geo: await r.json(), day, kind };
-}
-let hatchPattern = null;
-const hatch = (ctx) => {
-  if (!hatchPattern) {
-    const c = document.createElement('canvas');
-    c.width = 16;
-    c.height = 16;
-    const g = c.getContext('2d');
-    g.strokeStyle = 'rgba(0,0,0,0.75)';
-    g.lineWidth = 2.5;
-    g.beginPath();
-    g.moveTo(0, 16);
-    g.lineTo(16, 0);
-    g.stroke();
-    hatchPattern = ctx.createPattern(c, 'repeat');
-  }
-  return hatchPattern;
+// Which days SPC issues each: tornado, wind and hail on days 1-2; any severe on day 3.
+export const threatDays = (kind) => (kind === 'prob' ? [3] : [1, 2]);
+
+// SPC's hatched areas. Since March 2026 they're Conditional Intensity Groups (CIG1-3: how strong
+// storms could be if they happen), in their own file next to the probabilities; before that, a
+// "SIGN" area inside the probability file. Both come back as features of the one outlook.
+export { hatchFor };
+export const hatchLevel = (f) => {
+  const l = String(f.properties?.LABEL || '');
+  if (l === 'SIGN') return 1;
+  const m = /^CIG(\d)$/.exec(l);
+  return m ? +m[1] : 0;
 };
+export async function loadThreat(day, kind) {
+  const [r, cig] = await Promise.all([
+    fetchBuffered(`${SPC}/day${day}otlk_${kind}.lyr.geojson`),
+    fetchBuffered(`${SPC}/day${day}otlk_cig${kind}.lyr.geojson`).then((x) => (x.ok ? x.json() : null)).catch(() => null),
+  ]);
+  if (!r.ok) throw new Error(`SPC returned ${r.status}`);
+  const geo = await r.json();
+  // The intensity groups for this same issuance (an older file left on SPC's site is not used).
+  const issue = geo.features?.[0]?.properties?.ISSUE;
+  const groups = (cig?.features || []).filter((f) => f.geometry && hatchLevel(f) && (!issue || f.properties.ISSUE === issue));
+  return { geo: { ...geo, features: [...(geo.features || []), ...groups] }, day, kind };
+}
+const hatch = () => hatchFor(1);
 
 export function buildThreatBriefing({ geo, day, kind }, opts) {
   const t = THREATS.find((x) => x.id === kind);
   const feats = (geo.features || []).filter((f) => f.geometry && (f.geometry.coordinates?.length || 0) > 0);
   const probs = feats.filter((f) => /^0?\.\d+$/.test(String(f.properties.LABEL)));
-  const sig = feats.filter((f) => f.properties.LABEL === 'SIGN');
-  const when = day === 1 ? 'Today' : 'Tomorrow';
-  if (!probs.length) throw new Error(`SPC shows no ${t.word} threat area for ${when.toLowerCase()}.`);
+  const sig = feats.filter((f) => hatchLevel(f)).sort((a, b) => hatchLevel(a) - hatchLevel(b));
+  const p00 = feats[0]?.properties || {};
+  const when = day === 1 ? 'Today' : day === 2 ? 'Tomorrow' : p00.VALID_ISO ? new Date(p00.VALID_ISO).toLocaleDateString('en-US', { timeZone: 'America/Chicago', weekday: 'long' }) : `Day ${day}`;
+  if (!probs.length) throw new Error(`SPC shows no ${t.word} threat area for ${day <= 2 ? when.toLowerCase() : when}.`);
   const pct = (f) => Math.round(parseFloat(f.properties.LABEL) * 100);
   probs.sort((a, b) => pct(a) - pct(b));
   const p0 = geo.features[0].properties;
@@ -529,7 +542,9 @@ export function buildThreatBriefing({ geo, day, kind }, opts) {
   const b = boxOf(topRings, 0, 0, [0, 0]);
   let at = [(b.w + b.e) / 2, (b.s + b.n) / 2];
   if (!inside(topRings, at[0], at[1])) at = topRings[0][Math.floor(topRings[0].length / 2)];
-  const sigLayer = sig.length ? [{ id: 'sig', key: 'sig', items: worldItems(sig, () => ({})), fill: () => hatchPattern || 'rgba(0,0,0,0.25)', stroke: () => '#000000', lineWidth: 2 }] : [];
+  const sigLayer = sig.length ? [{ id: 'sig', key: 'sig', items: worldItems(sig, (f) => ({ level: hatchLevel(f) })), fill: (it) => hatchFor(it.level), stroke: () => '#000000', lineWidth: 2 }] : [];
+  const cig = sig.some((f) => /^CIG/.test(f.properties.LABEL));
+  const levels = [...new Set(sig.map(hatchLevel))];
   const spec = {
     title: `${when}'s ${t.word === 'tornado' ? 'tornado' : t.word} threat`,
     subtitle: valid ? valid.toLocaleDateString('en-US', { timeZone: 'America/Chicago', weekday: 'long', month: 'long', day: 'numeric' }) : '',
@@ -540,10 +555,14 @@ export function buildThreatBriefing({ geo, day, kind }, opts) {
     callouts: [{ text: `${t.callout}\nup to ${pct(top)}% chance`, at, color: accent }],
     legend: [
       ...[...new Set(probs.map(pct))].map((v) => ({ color: colorOf(probs.find((f) => pct(f) === v)), label: `${v}%` })),
-      ...(sig.length ? [{ color: '#1f2937', label: kind === 'torn' ? 'EF2+ possible' : kind === 'hail' ? '2 in+ possible' : '75 mph+ possible', hatch: true }] : []),
+      ...(cig
+        ? levels.map((n) => ({ color: '#1f2937', label: `Intensity group ${n}`, hatch: n }))
+        : sig.length
+          ? [{ color: '#1f2937', label: kind === 'torn' ? 'EF2+ possible' : kind === 'hail' ? '2 in+ possible' : kind === 'wind' ? '75 mph+ possible' : 'Significant severe', hatch: 1 }]
+          : []),
     ],
     lines: [
-      `Chance of ${t.word} within 25 miles of a point`,
+      cig ? `Chance of ${t.word === 'severe storm' ? 'a severe storm' : t.word} within 25 miles; hatched: stronger storms possible` : `Chance of ${t.word === 'severe storm' ? 'a severe storm' : t.word} within 25 miles of a point`,
       cities.length ? `Highest: ${listNames(cities.slice(0, 4).map((c) => c.name))}` : null,
     ],
     credit: `Data: NOAA/NWS Storm Prediction Center day ${day} outlook.${p0.ISSUE_ISO ? ` Issued ${new Date(p0.ISSUE_ISO).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}.` : ''}`,

@@ -1,3 +1,4 @@
+import { hatchFor } from './hatch';
 import { STATES } from '../warnings/history';
 import { CATEGORIES, DEFAULT_FILL, fetchOutlook } from '../broadcast/spc';
 import {
@@ -84,13 +85,28 @@ function postHeader(ctx, title, subtitle) {
 }
 
 // items: [{ color, label }] in one or two centered rows under the map.
-function legend(ctx, items, y = BELOW_Y + 46) {
+function legendRows(ctx, items, maxW = 1000) {
   ctx.font = font(600, 28);
   const widths = items.map((it) => 36 + ctx.measureText(it.label).width + 26);
   const rows = [[]];
   let w = 0;
   items.forEach((it, i) => {
-    if (w + widths[i] > 1000 && rows[rows.length - 1].length) {
+    if (w + widths[i] > maxW && rows[rows.length - 1].length) {
+      rows.push([]);
+      w = 0;
+    }
+    rows[rows.length - 1].push(i);
+    w += widths[i];
+  });
+  return rows.length;
+}
+function legend(ctx, items, y = BELOW_Y + 46, maxW = 1000) {
+  ctx.font = font(600, 28);
+  const widths = items.map((it) => 36 + ctx.measureText(it.label).width + 26);
+  const rows = [[]];
+  let w = 0;
+  items.forEach((it, i) => {
+    if (w + widths[i] > maxW && rows[rows.length - 1].length) {
       rows.push([]);
       w = 0;
     }
@@ -102,10 +118,15 @@ function legend(ctx, items, y = BELOW_Y + 46) {
     let x = W / 2 - total / 2;
     const yy = y + r * 44;
     for (const i of row) {
-      ctx.fillStyle = items[i].color;
+      ctx.fillStyle = items[i].hatch ? '#e5e7eb' : items[i].color;
       ctx.beginPath();
       ctx.roundRect(x, yy - 22, 28, 28, 6);
       ctx.fill();
+      if (items[i].hatch) {
+        // An SPC hatched area: the hatching itself.
+        ctx.fillStyle = hatchFor(items[i].hatch);
+        ctx.fill();
+      }
       ctx.strokeStyle = 'rgba(0,0,0,0.35)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
@@ -164,10 +185,16 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
 }
 // The post legend (rows of swatches, centered) drawn in a box (canvas pixels): for a customized layout.
 export function drawPostLegend(ctx, items, box, scale = 1) {
+  // A key that wraps to more rows than its box holds comes down in size to fit (one row: as set).
+  ctx.save();
+  // The rows are as wide as the box: a smaller key fits more on each row.
+  const fits = (k) => (8 + legendRows(ctx, items, Math.max(1000, box.w / k)) * 44) * k <= box.h;
+  if (box.h > 0 && box.w > 0) while (scale > 0.3 && !fits(scale)) scale *= 0.95;
+  ctx.restore();
   ctx.save();
   ctx.translate(box.x + box.w / 2 - (W / 2) * scale, box.y + 22 * scale);
   ctx.scale(scale, scale);
-  legend(ctx, items, 0);
+  legend(ctx, items, 0, Math.max(1000, box.w / scale));
   ctx.restore();
 }
 

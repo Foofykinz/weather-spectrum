@@ -10,7 +10,7 @@
 
 import { toWorld, ringsOf, registerBackdrop, BACKDROPS } from '../canvas';
 import { fetchOutlook, DEFAULT_FILL, CATEGORIES, outlookUnreachable } from '../../broadcast/spc';
-import { loadThreat, loadSatellite } from '../briefing';
+import { loadThreat, loadSatellite, hatchLevel } from '../briefing';
 import { loadRain, loadFlood, loadSnow, rainColor, eroOf, chanceOf, utc, issuedAt, RAIN_PERIODS } from '../posts';
 import { fetchLiveWarnings } from '../../radar/providers/warnings';
 import { nearestStation } from '../../radar/stations';
@@ -27,6 +27,7 @@ export const REFERENCES = [
   { id: 'spc-torn-2', group: 'Storm Prediction Center', label: 'Tornado probabilities, day 2' },
   { id: 'spc-hail-2', group: 'Storm Prediction Center', label: 'Hail probabilities, day 2' },
   { id: 'spc-wind-2', group: 'Storm Prediction Center', label: 'Wind probabilities, day 2' },
+  { id: 'spc-prob-3', group: 'Storm Prediction Center', label: 'Any severe probabilities, day 3' },
   { id: 'wpc-qpf-1', group: 'Weather Prediction Center', label: 'Rainfall forecast, day 1' },
   { id: 'wpc-qpf-9', group: 'Weather Prediction Center', label: 'Rainfall forecast, days 1-3' },
   { id: 'wpc-qpf-10', group: 'Weather Prediction Center', label: 'Rainfall forecast, days 1-5' },
@@ -80,26 +81,28 @@ export async function loadReference(id, { view } = {}) {
       cite: `NWS Storm Prediction Center day ${day} convective outlook issued ${at(o.issued)}`,
     };
   }
-  m = /^spc-(torn|hail|wind)-(\d)$/.exec(id);
+  m = /^spc-(torn|hail|wind|prob)-(\d)$/.exec(id);
   if (m) {
     const [, kind, d] = m;
     const { geo } = await loadThreat(+d, kind);
     const feats = (geo.features || []).filter((f) => f.geometry && (f.geometry.coordinates?.length || 0) > 0);
-    if (!feats.length) throw new Error(`SPC shows no ${kind === 'torn' ? 'tornado' : kind} areas for day ${d}.`);
+    const name = { torn: 'tornado', prob: 'severe' }[kind] || kind;
+    if (!feats.length) throw new Error(`SPC shows no ${name} areas for day ${d}.`);
     const p = geo.features[0]?.properties || {};
-    const name = kind === 'torn' ? 'tornado' : kind;
     const Name = name[0].toUpperCase() + name.slice(1);
-    const probs = feats.filter((f) => f.properties.LABEL !== 'SIGN').sort((a, b) => parseFloat(a.properties.LABEL) - parseFloat(b.properties.LABEL));
+    // Probabilities under, SPC's hatched areas (intensity groups) over.
+    feats.sort((a, b) => hatchLevel(a) - hatchLevel(b) || parseFloat(a.properties.LABEL) - parseFloat(b.properties.LABEL));
+    const probs = feats.filter((f) => !hatchLevel(f));
     const legend = keyOf([
       ...probs.map((f) => ({ color: f.properties.fill || '#888888', label: `${Name} ${Math.round(parseFloat(f.properties.LABEL) * 100)}%` })),
-      feats.some((f) => f.properties.LABEL === 'SIGN') && { color: 'rgba(0,0,0,0.35)', label: `Significant ${name}` },
+      ...feats.filter(hatchLevel).map((f) => ({ color: 'rgba(0,0,0,0.35)', hatch: hatchLevel(f), label: f.properties.LABEL === 'SIGN' ? `Significant ${name}` : `${Name} intensity group ${hatchLevel(f)}` })),
     ]);
     return {
       id,
       label: ref.label,
       short: `SPC day ${d} ${name} probabilities`,
       legend,
-      items: items(feats, (f) => (f.properties.LABEL === 'SIGN' ? 'rgba(0,0,0,0.35)' : f.properties.fill || '#888888'), (f) => f.properties.stroke || '#000000'),
+      items: items(feats, (f) => (hatchLevel(f) ? 'rgba(0,0,0,0.35)' : f.properties.fill || '#888888'), (f) => f.properties.stroke || '#000000').map((it, i) => (hatchLevel(feats[i]) ? { ...it, hatch: hatchLevel(feats[i]) } : it)),
       credit: official(`NOAA/NWS Storm Prediction Center day ${d} ${name} probabilities, issued ${at(p.ISSUE_ISO ? new Date(p.ISSUE_ISO) : null)}`),
       cite: `NWS Storm Prediction Center day ${d} ${name} probabilities issued ${at(p.ISSUE_ISO ? new Date(p.ISSUE_ISO) : null)}`,
     };

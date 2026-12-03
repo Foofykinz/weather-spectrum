@@ -15,6 +15,7 @@
 // the map (projection.js), computed from the forecast's own framing (a
 // lon/lat box) for whatever shape is being drawn.
 
+import { hatchFor } from '../hatch';
 import {
   W, MAP, HEAD_H, BELOW_Y, BELOW_H, S, createMapRenderer, worldStates, drawBackground, absolute, inColumn,
   preloadBackdrop, loadCities, wrapText, BACKDROPS,
@@ -387,7 +388,7 @@ export function buildForecastGraphic({ getDoc, refs = [], opts, look }) {
         id: `ref-${pref.id}`,
         key: `${pref.id}|${idOf(data)}`,
         items: data.items,
-        fill: (it) => it.fill,
+        fill: (it) => (it.hatch ? hatchFor(it.hatch) : it.fill),
         stroke: (it) => it.stroke || 'rgba(255,255,255,0.7)',
         lineWidth: 2,
         alpha: Math.max(0.05, Math.min(1, pref.opacity ?? 0.6)),

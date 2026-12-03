@@ -80,9 +80,12 @@ async function layer(day, kind, at) {
 }
 
 // Highest probability in a Day 1 probability layer: { pct, significant }
-function maxProb(j) {
+// significant: a hatched area, SPC's "SIGN" before March 2026 or an intensity group (CIG1-3,
+// from the same issuance, in their own file: cig) since.
+function maxProb(j, cig) {
   let pct = 0;
-  let significant = false;
+  const issue = j?.features?.[0]?.properties?.ISSUE;
+  let significant = (cig?.features || []).some((f) => f.geometry && /^CIG\d$/.test(String(f.properties.LABEL || '')) && (!issue || f.properties.ISSUE === issue));
   for (const f of j?.features || []) {
     const l = String(f.properties.LABEL || '');
     if (l === 'SIGN') significant = true;
@@ -126,8 +129,9 @@ export async function fetchOutlook(day, at, cities = []) {
   const topCat = top ? CAT[top.properties.LABEL] : null;
   let probs = null;
   if (day === 1) {
-    const [torn, wind, hail] = await Promise.all(['torn', 'wind', 'hail'].map((k) => layer(1, k, at)));
-    probs = { tornado: maxProb(torn), wind: maxProb(wind), hail: maxProb(hail) };
+    // Each hazard's probabilities, and its intensity groups (SPC's hatched areas since March 2026).
+    const [torn, wind, hail, cTorn, cWind, cHail] = await Promise.all(['torn', 'wind', 'hail', 'cigtorn', 'cigwind', 'cighail'].map((k) => layer(1, k, at)));
+    probs = { tornado: maxProb(torn, cTorn), wind: maxProb(wind, cWind), hail: maxProb(hail, cHail) };
   }
   // Tour cities inside the highest-risk area (only when it's an actual severe risk).
   const inTop = topCat && topCat.level >= 1 ? cities.filter((c) => features.some((f) => f.properties.LABEL === topCat.id && inside(f.geometry, c.lon, c.lat))) : [];

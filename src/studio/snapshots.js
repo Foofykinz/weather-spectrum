@@ -18,7 +18,7 @@ import { inUseElsewhere } from './inUse.js';
 export function snapshotOf(refId, data) {
   if (!data) throw new Error('There is nothing loaded to keep yet.');
   const base = { id: newId(), refId, savedAt: Date.now(), label: data.label, short: data.short, credit: data.credit, cite: data.cite };
-  if (data.items) return { ...base, items: data.items.map((it) => ({ rings: it.rings, fill: it.fill, stroke: it.stroke })) };
+  if (data.items) return { ...base, items: data.items.map((it) => ({ rings: it.rings, fill: it.fill, stroke: it.stroke, ...(it.hatch ? { hatch: it.hatch } : {}) })) };
   if (data.radar) {
     if (!data.scanKey) throw new Error("This radar scan can't be kept (its archive key is unknown).");
     return { ...base, site: data.site, scanKey: data.scanKey };

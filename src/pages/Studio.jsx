@@ -1,3 +1,4 @@
+import { hatchFor } from '../studio/hatch';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
@@ -20,7 +21,7 @@ import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
 } from '../studio/posts';
 import {
-  buildTracksBriefing, loadAlerts, alertShapes, buildAlertsBriefing, loadThreat, buildThreatBriefing, THREATS, loadSatellite, buildSatelliteBriefing, SAT_REGIONS, hitCallout, lonLatAt,
+  buildTracksBriefing, loadAlerts, alertShapes, buildAlertsBriefing, loadThreat, buildThreatBriefing, THREATS, threatDays, loadSatellite, buildSatelliteBriefing, SAT_REGIONS, hitCallout, lonLatAt,
 } from '../studio/briefing';
 import { buildTopThree } from '../studio/topThree';
 import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RADAR_ARCHIVE_START } from '../studio/radarWarning';
@@ -47,7 +48,7 @@ import { createStatsStore } from '../studio/stats/store';
 import { loadEvents, paintEvents, drawEventKeys, eventWords, eventProblem } from '../studio/stats/events';
 import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
 import { chartProblem } from '../studio/stats/draw';
-import { STAT_FONTS } from '../studio/stats/fonts';
+import { STAT_FONTS, MORE_FONTS } from '../studio/stats/fonts';
 import { THEMES, THEME_IDS } from '../studio/stats/themes';
 import { statsDocument, isStatTemplate, STAT_TEMPLATES, DEFAULT_EVENT, DEFAULT_STATE } from '../studio/stats/templates';
 import { STATE_NAMES } from '../studio/stats/catalog';
@@ -103,7 +104,7 @@ import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 // by month, This year vs last year.
 
 // Fonts: the standard ones and the statistics presets' (loaded only when used).
-const FONTS = [...POST_FONTS, ...STAT_FONTS];
+const FONTS = [...POST_FONTS, ...STAT_FONTS, ...MORE_FONTS];
 
 const NO_ITEMS = [];
 // A saved project's warning that can't be found: shown as unavailable, never replaced by another.
@@ -1417,7 +1418,8 @@ export default function Studio() {
       // The template's own weather areas (an outlook's rings): their opacity is the panel's to set.
       const tl = el.map.layers.find((l) => l.template);
       const op = Math.max(0.05, Math.min(1, tl.opacity ?? 1));
-      out.layers.push(...(tp.layers || []).map((L) => (op === 1 ? L : { ...L, alpha: (L.alpha ?? 1) * op })));
+      // (Keyed by the data too: another day's rings are painted afresh, never the last day's.)
+      out.layers.push(...(tp.layers || []).map((L) => ({ ...L, key: `${L.key ?? L.id}|${idOfData(L.items || L)}`, ...(op === 1 ? {} : { alpha: (L.alpha ?? 1) * op }) })));
       out.points = tp.points || [];
       out.paths = tp.paths || [];
       if (tp.extra) out.after = (ctx, cam, box) => tp.extra(ctx, cam, box);
@@ -1431,7 +1433,7 @@ export default function Studio() {
     for (const p of panelProducts(el)) {
       if (p.status !== 'ready' || !p.data) continue;
       const a = Math.max(0.05, Math.min(1, p.ref.opacity ?? 0.6));
-      if (p.data.items) out.layers.push({ id: `ref-${p.refId}`, key: `${p.refId}|${idOfData(p.data)}|${a}`, items: p.data.items, fill: (it) => it.fill, stroke: (it) => it.stroke || 'rgba(255,255,255,0.7)', lineWidth: 2, alpha: a });
+      if (p.data.items) out.layers.push({ id: `ref-${p.refId}`, key: `${p.refId}|${idOfData(p.data)}|${a}`, items: p.data.items, fill: (it) => (it.hatch ? hatchFor(it.hatch) : it.fill), stroke: (it) => it.stroke || 'rgba(255,255,255,0.7)', lineWidth: 2, alpha: a });
       if (p.data.radar && !out.radar) out.radar = { details: p.data.radar.details, alpha: a };
       if (p.data.satellite && !out.backdrop) out.backdrop = satelliteBackdrop(p.data.satellite, a);
     }
@@ -1657,6 +1659,29 @@ export default function Studio() {
   // The words of a bound element: a map's credit names exactly what that map draws.
   // Is the template drawing itself? (Not once you've customized its layout into elements.)
   const templateShown = () => compRef.current.elements.some((e) => e.type === 'template' && !e.hidden);
+  // A customized post's map follows the data as the template's does: when the data's framing
+  // changes (another day, another hazard), a map you haven't moved is framed on the new areas.
+  // A map you've moved or zoomed stays where you put it.
+  const autoViews = useRef({}); // map id -> the view (JSON) it was last framed to for you
+  const lastCam = useRef(null);
+  useEffect(() => {
+    const tp = video?.parts;
+    const cam = tp?.cam ? JSON.stringify(tp.cam) : null;
+    if (!cam || cam === lastCam.current) return;
+    const had = lastCam.current;
+    lastCam.current = cam;
+    if (!had) return;
+    const doc = compRef.current;
+    const patches = {};
+    for (const m of doc?.elements || []) {
+      if (m.type !== 'map' || !(m.map.layers || []).some((l) => l.template && l.pane == null)) continue;
+      if (autoViews.current[m.id] !== JSON.stringify(m.map.view)) continue;
+      const view = boxOfCam(tp.cam, m.box);
+      autoViews.current[m.id] = JSON.stringify(view);
+      patches[m.id] = { map: { ...m.map, view } };
+    }
+    if (Object.keys(patches).length) setComp(applyCommand(doc, { type: 'updateMany', patches }));
+  }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
   const videoNow = useRef(null);
   videoNow.current = video;
   const boundText = (el) => {
@@ -1669,7 +1694,7 @@ export default function Studio() {
       // (A briefing's title and second line: yours when you've typed them, as in the template.)
       if (el.source.template === 'title') return briefRef.current.title || tp.title || null;
       if (el.source.template === 'subtitle') return briefRef.current.subtitle || tp.subtitle || null;
-      if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || null;
+      if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || ''; // (none for this data: blank, not "Your text")
       if (el.source.template === 'credit') {
         const panel = compRef.current.elements.find((e) => e.id === el.source.map);
         return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${addedCredit(panel)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
@@ -3021,7 +3046,16 @@ export default function Studio() {
       {template === 'bThreat' && (
         <div className="flex flex-wrap gap-1.5">
           {THREATS.map((t) => (
-            <button key={t.id} type="button" className={chip(threatKind === t.id)} onClick={() => setThreatKind(t.id)}>
+            <button
+              key={t.id}
+              type="button"
+              className={chip(threatKind === t.id)}
+              onClick={() => {
+                // SPC issues tornado, wind and hail for days 1-2 and any severe for day 3: the day follows.
+                setThreatKind(t.id);
+                if (!threatDays(t.id).includes(threatDay)) setThreatDay(threatDays(t.id)[0]);
+              }}
+            >
               {t.label}
             </button>
           ))}
@@ -3029,8 +3063,17 @@ export default function Studio() {
           {[
             [1, 'Today'],
             [2, 'Tomorrow'],
+            [3, 'Day 3'],
           ].map(([d, l]) => (
-            <button key={d} type="button" className={chip(threatDay === d)} onClick={() => setThreatDay(d)}>
+            <button
+              key={d}
+              type="button"
+              className={chip(threatDay === d)}
+              onClick={() => {
+                setThreatDay(d);
+                if (!threatDays(threatKind).includes(d)) setThreatKind(d === 3 ? 'prob' : 'torn');
+              }}
+            >
               {l}
             </button>
           ))}
@@ -4524,6 +4567,7 @@ export default function Studio() {
     const make = (Lf, v) => postParts({ parts: tp, layout: Lf, view: v, style, backdrop, logo: !!T.logo });
     const parts = make(L, view);
     const mapId = parts.find((e) => e.type === 'map').id;
+    autoViews.current[mapId] = JSON.stringify(view);
     const variants = {};
     for (const f of Object.keys(FORMATS)) {
       if (f === gFormat) continue;
@@ -4563,6 +4607,7 @@ export default function Studio() {
     const common = { parts: tp, base: L, style: { ...style, backdrop }, headerStyle: brief.headerStyle, logo: !!T.logo, title: brief.title || null, subtitle: brief.subtitle || null };
     const parts = briefingParts({ ...common, layout: L, view });
     const mapIds = parts.filter((e) => e.type === 'map').map((e) => e.id);
+    if (!Array.isArray(view)) autoViews.current[mapIds[0]] = JSON.stringify(view);
     const variants = {};
     for (const f of Object.keys(FORMATS)) {
       if (f === gFormat) continue;
