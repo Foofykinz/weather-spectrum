@@ -4,6 +4,7 @@ import { HAZARDS, MEASURES, GROUPS, REGIONS, STATE_NAMES, MONTH_SHORT, measuresF
 import { HAIL_EDGES, WIND_EDGES } from '../../../studio/stats/agg';
 import { normalizeQuery } from '../../../studio/stats/query';
 import { RAMPS } from '../../../studio/stats/chartmath';
+import { mapScale } from '../../../studio/stats/draw';
 import { THEMES, THEME_IDS, themeStyle } from '../../../studio/stats/themes';
 
 // The inspector for statistics (src/studio/stats): what a chart, map or card
@@ -532,6 +533,31 @@ export function StatFormSection({ el, set, stats }) {
 }
 
 // ---- the look: a design preset, then each color, typeface and size
+// Each class's own color on a statistics map (an EF rating, a size or a range): the map and its
+// legend both use it. Reset goes back to the color scale.
+function ClassColors({ el, st, setStyle, stats }) {
+  const result = stats.state(el)?.result;
+  if (!result) return null;
+  const { classes } = mapScale(el, result);
+  if (!classes?.length) return null;
+  const own = st.classColors || {};
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <span className={labelCls}>Each color (map and legend)</span>
+        {Object.keys(own).length > 0 && (
+          <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => setStyle({ classColors: null })}>
+            Reset to the color scale
+          </button>
+        )}
+      </div>
+      {classes.map((c) => (
+        <ColorField key={c.key} label={c.label} value={c.color} alpha={false} onChange={(v) => setStyle({ classColors: { ...own, [c.key]: v }, theme: null })} />
+      ))}
+    </div>
+  );
+}
+
 export function StatLookSection({ el, setStyle, stats, fonts = [] }) {
   const st = el.style || {};
   const [withBg, setWithBg] = useState(true);
@@ -578,7 +604,7 @@ export function StatLookSection({ el, setStyle, stats, fonts = [] }) {
       <ColorField label="Accent" value={st.accent || '#ff7a18'} alpha={false} onChange={(v) => setStyle({ accent: v, theme: null })} />
       {el.type !== 'stat' && (
         <Row label="Colors">
-          <select value={st.ramp || 'ember'} onChange={(e) => setStyle({ ramp: e.target.value, theme: null })} className={selCls} aria-label="Color scale">
+          <select value={st.ramp || 'ember'} onChange={(e) => setStyle({ ramp: e.target.value, classColors: null, theme: null })} className={selCls} aria-label="Color scale">
             {Object.entries(RAMPS).map(([id, r]) => (
               <option key={id} value={id}>
                 {r.label}
@@ -587,6 +613,7 @@ export function StatLookSection({ el, setStyle, stats, fonts = [] }) {
           </select>
         </Row>
       )}
+      {el.type === 'statmap' && <ClassColors el={el} st={st} setStyle={setStyle} stats={stats} />}
       {el.type === 'statmap' && (
         <>
           <ColorField label="No records" value={st.zero || '#1a2a4d'} onChange={(v) => setStyle({ zero: v, theme: null })} />

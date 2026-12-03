@@ -115,17 +115,18 @@ export async function loadEvents(spec, store, finalYear = 2025) {
 }
 
 // Colors and key rows for a layer, on a dark or light map.
-export function eventClasses(hazard, mode = 'dark') {
+// own: your colors, by class (0, 1, ... from the lowest) and 'unknown'; the rest from the scale.
+export function eventClasses(hazard, mode = 'dark', own = null) {
   const ramp = RAMPS.ember[mode === 'light' ? 'light' : 'dark'];
   const sub = mode === 'light' ? ramp.slice(1) : ramp.slice(2);
-  const unknown = mode === 'light' ? '#8a8a8a' : '#94a3b8';
+  const unknown = own?.unknown || (mode === 'light' ? '#8a8a8a' : '#94a3b8');
   if (hazard === 'tornado') {
     const c = rampColors(sub, 6);
-    return { unknown, rows: c.map((color, i) => ({ lo: i, label: `${i}`, color })) };
+    return { unknown, rows: c.map((color, i) => ({ lo: i, label: `${i}`, color: own?.[i] || color })) };
   }
   const key = hazard === 'hail' ? HAIL_KEY : WIND_KEY;
   const c = rampColors(sub, key.length);
-  return { unknown, rows: key.map((k, i) => ({ ...k, color: c[i] })) };
+  return { unknown, rows: key.map((k, i) => ({ ...k, color: own?.[i] || c[i] })) };
 }
 const classColor = (cls, v) => {
   if (v == null || v < 0) return cls.unknown;
@@ -191,7 +192,7 @@ export function paintEvents(c, px, data, opts = {}) {
   const W = c.canvas.width;
   const H = c.canvas.height;
   const s = Math.min(W, H) / 1000; // sizes follow the panel
-  const cls = eventClasses(data.hazard, opts.mode);
+  const cls = eventClasses(data.hazard, opts.mode, opts.colors);
   const inView = ([x, y], pad) => x > -pad && x < W + pad && y > -pad && y < H + pad;
   const at = (ll) => px(lonLatToWorld(ll));
   const halo = opts.mode === 'light' ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.55)';
@@ -246,7 +247,7 @@ export function paintEvents(c, px, data, opts = {}) {
 export function drawEventKeys(ctx, box, list, opts = {}) {
   const s = Math.min(box.w, box.h) / 1000;
   let y = box.y + 14 * s;
-  for (const { data, spec } of list) y = drawEventKey(ctx, box, y, data, spec, eventClasses(data.hazard, opts.mode), opts) + 10 * s;
+  for (const { data, spec, colors } of list) y = drawEventKey(ctx, box, y, data, spec, eventClasses(data.hazard, opts.mode, colors), opts) + 10 * s;
 }
 
 // The key in the panel's upper left (the panel's credit runs along its bottom): what's drawn, what a mark is, the classes.

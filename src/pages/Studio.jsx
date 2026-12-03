@@ -1442,8 +1442,8 @@ export default function Studio() {
     if (evs.length) {
       // The marks under the map's labels (painted once per view); the keys over the panel, stacked.
       const mode = el.map.basemap === 'terrain' ? 'light' : 'dark';
-      evs.forEach(({ l, s }, i) => out.layers.push({ id: `ev-${i}`, key: `${idOfData(s.data)}|${mode}`, alpha: Math.max(0.05, Math.min(1, l.opacity ?? 0.9)), paint: (c, px) => paintEvents(c, px, s.data, { mode }) }));
-      const keyed = evs.filter(({ l }) => l.key !== false).map(({ l, s }) => ({ data: s.data, spec: l.events }));
+      evs.forEach(({ l, s }, i) => out.layers.push({ id: `ev-${i}`, key: `${idOfData(s.data)}|${mode}|${JSON.stringify(l.colors || {})}`, alpha: Math.max(0.05, Math.min(1, l.opacity ?? 0.9)), paint: (c, px) => paintEvents(c, px, s.data, { mode, colors: l.colors }) }));
+      const keyed = evs.filter(({ l }) => l.key !== false).map(({ l, s }) => ({ data: s.data, spec: l.events, colors: l.colors }));
       const before = out.after;
       if (keyed.length)
         out.after = (ctx, cam, box) => {

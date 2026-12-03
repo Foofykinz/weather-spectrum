@@ -1,6 +1,6 @@
 import React from 'react';
-import { Slider, Toggle, chipCls } from './fields';
-import { EVENT_HAZARDS, eventDefaults } from '../../../studio/stats/events';
+import { Slider, Toggle, ColorField, chipCls } from './fields';
+import { EVENT_HAZARDS, eventDefaults, eventClasses } from '../../../studio/stats/events';
 import { STATE_NAMES } from '../../../studio/stats/catalog';
 
 // Storm records on a map panel (stats/events.js): tornado tracks, hail and
@@ -26,6 +26,28 @@ const MINS = {
   ],
 };
 const sel = 'min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs';
+
+// The records' colors (each rating, size or speed class, and unrated): the marks and the key both use them.
+function EventColors({ hazard, mode, own, set }) {
+  const cls = eventClasses(hazard, mode, own);
+  const name = (r) => (hazard === 'tornado' ? `EF${r.label}` : r.label);
+  return (
+    <details className="text-xs text-slate-300">
+      <summary className="cursor-pointer text-[11px] text-slate-400">Colors</summary>
+      <div className="mt-1 space-y-1">
+        {cls.rows.map((r, i) => (
+          <ColorField key={i} label={name(r)} value={r.color} alpha={false} onChange={(v) => set({ ...(own || {}), [i]: v })} />
+        ))}
+        <ColorField label={hazard === 'tornado' ? 'Unrated' : 'Not given'} value={cls.unknown} alpha={false} onChange={(v) => set({ ...(own || {}), unknown: v })} />
+        {own && Object.keys(own).length > 0 && (
+          <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => set(null)}>
+            Reset colors
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
 
 export function EventLayers({ el, setMap, map }) {
   const m = el.map;
@@ -79,6 +101,7 @@ export function EventLayers({ el, setMap, map }) {
             {e.hazard === 'wind' && <Toggle label="Measured gusts only" checked={!!e.measured} onChange={(v) => setSpec(at, { measured: v })} />}
             <Toggle label="Key on the map" checked={layer.key !== false} onChange={(v) => patch(at, (l) => ({ ...l, key: v }))} />
             <Slider label="Opacity" value={layer.opacity ?? 0.9} min={0.1} max={1} step={0.05} onChange={(v) => patch(at, (l) => ({ ...l, opacity: v }))} show={(v) => `${Math.round(v * 100)}%`} />
+            <EventColors hazard={e.hazard} mode={m.basemap === 'terrain' ? 'light' : 'dark'} own={layer.colors} set={(colors) => patch(at, (l) => ({ ...l, colors }))} />
             <p className={`text-[11px] leading-snug ${status === 'unavailable' ? 'text-amber-200' : 'text-slate-500'}`} role="status">
               {status === 'loading' ? 'Loading the records...' : status === 'unavailable' ? `Not shown: ${why}` : `${words.title}. ${words.what}.`}
             </p>

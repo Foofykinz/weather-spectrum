@@ -792,10 +792,11 @@ export function mapScale(el, result) {
     // One class per rating (ordinal).
     const present = [...new Set(rows.map((r) => r.value))].sort((a, b) => a - b);
     const all = [0, 1, 2, 3, 4, 5];
-    const colors = rampColors(ramp.slice(1), 6);
+    // Your own color for a rating (style.classColors: { r0..r5 }), else the color scale's.
+    const colors = rampColors(ramp.slice(1), 6).map((c, m) => st.classColors?.[`r${m}`] || c);
     const scale = rows.find((r) => r.scale)?.scale;
     const lab = (m) => (result.q.scale === 'both' ? (rows.some((r) => r.scale && r.scale !== scale) || scale === '(E)F' ? combinedLabel(m) : ratingLabel(scale || 'EF', m)) : ratingLabel(result.q.scale, m));
-    const classes = all.filter((m) => present.includes(m) || sm.allClasses).map((m) => ({ color: colors[m], label: lab(m), value: m }));
+    const classes = all.filter((m) => present.includes(m) || sm.allClasses).map((m) => ({ color: colors[m], label: lab(m), value: m, key: `r${m}` }));
     return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? colors[r.value] : statusColor(r, st)) };
   }
   const vals = rows.map((r) => r.unitValue);
@@ -812,12 +813,13 @@ export function mapScale(el, result) {
   const lo = vals.length ? Math.min(...vals) : 0;
   const hi = vals.length ? Math.max(...vals) : 0;
   breaks = breaks.filter((x) => x >= lo && x < hi);
-  const colors = rampColors(ramp.slice(mode === 'dark' ? 1 : 0), breaks.length + 1);
+  // Your own color for a class, by its place from lowest (style.classColors: { c0, c1, ... }), else the scale's.
+  const colors = rampColors(ramp.slice(mode === 'dark' ? 1 : 0), breaks.length + 1).map((c, i) => st.classColors?.[`c${i}`] || c);
   const unit = result ? unitLabel(result.measure.what, result.q.units) : '';
   const fmt = (x) => (whole ? Math.round(x).toLocaleString('en-US') : `${+x.toFixed(2)}`);
   const step = whole ? 1 : result?.measure.what === 'size' && result.q.units.size !== 'cm' ? 0.01 : 0;
   const labels = classLabels(breaks, whole ? Math.max(1, Math.floor(lo)) : lo, hi, fmt, step).map((l, i) => (unit && i === 0 ? `${l} ${unit}` : l));
-  const classes = colors.map((color, i) => ({ color, label: labels[i] || '' }));
+  const classes = colors.map((color, i) => ({ color, label: labels[i] || '', key: `c${i}` }));
   return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? colors[classOf(r.unitValue, breaks)] : statusColor(r, st)), breaks };
 }
 const textUnknown = (result) => unknownText({ ...result.q, measure: 'max' });
