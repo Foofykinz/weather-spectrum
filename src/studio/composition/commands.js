@@ -11,7 +11,7 @@
 //
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
-import { newId, PROTECTED_TYPES } from './document.js';
+import { newId, PROTECTED_TYPES, REQUIRED_TYPES } from './document.js';
 import { selectionBounds } from './geometry.js';
 import { animatable, withKey, KEY_SNAP } from './animate.js';
 
@@ -50,8 +50,8 @@ const mapEls = (doc, fn) => {
 const samePatch = (e, patch) => Object.entries(patch).every(([k, v]) => (k === 'style' || k === 'box' ? Object.entries(v || {}).every(([kk, vv]) => e[k]?.[kk] === vv) : e[k] === v));
 function patched(e, patch) {
   if (samePatch(e, patch)) return e;
-  if (PROTECTED_TYPES.has(e.type) && patch.hidden) throw new CommandRefused(`${e.name || 'This information'} is required and can't be hidden.`);
-  if (PROTECTED_TYPES.has(e.type) && patch.opacity != null && patch.opacity < 0.6) throw new CommandRefused(`${e.name || 'This information'} has to stay readable (at least 60% opacity).`);
+  if (REQUIRED_TYPES.has(e.type) && patch.hidden) throw new CommandRefused(`${e.name || 'This information'} is required and can't be hidden.`);
+  if (REQUIRED_TYPES.has(e.type) && patch.opacity != null && patch.opacity < 0.6) throw new CommandRefused(`${e.name || 'This information'} has to stay readable (at least 60% opacity).`);
   const n = { ...e, ...patch };
   if (patch.style) n.style = { ...e.style, ...patch.style };
   if (patch.box) n.box = { ...e.box, ...patch.box };
@@ -76,7 +76,7 @@ export function applyCommand(doc, cmd) {
       const ids = withDescendants(doc, cmd.ids);
       // A map's own credit goes with the map (it has nothing left to credit).
       for (const e of doc.elements) if (PROTECTED_TYPES.has(e.type) && e.source?.map && ids.has(e.source.map)) ids.add(e.id);
-      const prot = doc.elements.find((e) => ids.has(e.id) && PROTECTED_TYPES.has(e.type) && !(e.source?.map && ids.has(e.source.map)));
+      const prot = doc.elements.find((e) => ids.has(e.id) && REQUIRED_TYPES.has(e.type) && !(e.source?.map && ids.has(e.source.map)));
       if (prot) throw new CommandRefused(`${prot.name || 'This information'} is required and can't be deleted. You can move it or restyle it.`);
       if (!doc.elements.some((e) => ids.has(e.id))) return doc;
       const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !ids.has(id))) }]));

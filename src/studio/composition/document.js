@@ -50,6 +50,9 @@ export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'elli
 // run on the final frame, Milestone C).
 // A legend is required too: it's how the colors on the map are read.
 export const PROTECTED_TYPES = new Set(['credit', 'validity', 'designation', 'legend']);
+// Of those, the ones the rules above are enforced on. A source credit isn't: it can be
+// hidden, deleted, faded, covered or made small, and never stops a save.
+export const REQUIRED_TYPES = new Set(['validity', 'designation', 'legend']);
 
 const BASE = { rotation: 0, opacity: 1, locked: false, hidden: false, parent: null, name: '' };
 

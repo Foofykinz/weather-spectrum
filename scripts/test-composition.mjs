@@ -90,14 +90,20 @@ test('a command that changes nothing returns the same document', () => {
   assert.equal(applyCommand(d, { type: 'move', ids: ['a'], dx: 0, dy: 0 }), d);
   assert.equal(applyCommand(d, { type: 'order', ids: ['cr'], to: 'front' }), d);
 });
-test('protected information can be moved and restyled, never deleted, hidden or faded out', () => {
+test('required information can be moved and restyled, never deleted, hidden or faded out', () => {
+  const d = applyCommand(doc0(), { type: 'add', elements: [newElement('validity', { id: 'v', text: 'Valid Tue' })] });
+  const moved = applyCommand(d, { type: 'move', ids: ['v'], dx: 10, dy: -20 });
+  assert.equal(moved.elements.find((e) => e.id === 'v').box.x, d.elements.find((e) => e.id === 'v').box.x + 10);
+  assert.ok(applyCommand(d, { type: 'update', id: 'v', patch: { style: { color: '#000000' } } }));
+  assert.throws(() => applyCommand(d, { type: 'remove', ids: ['v'] }), CommandRefused);
+  assert.throws(() => applyCommand(d, { type: 'update', id: 'v', patch: { hidden: true } }), CommandRefused);
+  assert.throws(() => applyCommand(d, { type: 'update', id: 'v', patch: { opacity: 0.1 } }), CommandRefused);
+});
+test('a source credit is yours to hide, fade or delete', () => {
   const d = doc0();
-  const moved = applyCommand(d, { type: 'move', ids: ['cr'], dx: 10, dy: -20 });
-  assert.equal(moved.elements.find((e) => e.id === 'cr').box.x, d.elements.find((e) => e.id === 'cr').box.x + 10);
-  assert.ok(applyCommand(d, { type: 'update', id: 'cr', patch: { style: { color: '#000000' } } }));
-  assert.throws(() => applyCommand(d, { type: 'remove', ids: ['cr'] }), CommandRefused);
-  assert.throws(() => applyCommand(d, { type: 'update', id: 'cr', patch: { hidden: true } }), CommandRefused);
-  assert.throws(() => applyCommand(d, { type: 'update', id: 'cr', patch: { opacity: 0.1 } }), CommandRefused);
+  assert.ok(applyCommand(d, { type: 'update', id: 'cr', patch: { hidden: true } }).elements.find((e) => e.id === 'cr').hidden);
+  assert.equal(applyCommand(d, { type: 'update', id: 'cr', patch: { opacity: 0.1 } }).elements.find((e) => e.id === 'cr').opacity, 0.1);
+  assert.ok(!applyCommand(d, { type: 'remove', ids: ['cr'] }).elements.some((e) => e.id === 'cr'));
 });
 test('group: members follow the group in order; moving the group moves them; ungroup restores', () => {
   let d = doc0();
@@ -475,8 +481,7 @@ test('editor: keys nudge, duplicate, group, order, copy and paste, delete', () =
   assert.equal(h.doc.elements.filter((e) => e.type === 'group').length, 1);
   h.ed.actions.select(['cr']);
   h.ed.key({ key: 'Delete' });
-  assert.ok(elOf(h, 'cr'));
-  assert.ok(h.notes.some((n) => n.includes("can't be deleted")));
+  assert.ok(!elOf(h, 'cr')); // a source credit can be deleted
 });
 test('editor: clicking a group member selects the group; Ctrl-click the member', () => {
   let d = applyCommand(doc0(), { type: 'group', ids: ['a', 'b'], id: 'g1' });
@@ -559,11 +564,11 @@ test('every preset gives valid, editable elements inside the canvas, in every sh
     }
   }
 });
-test("a map's credit can't be deleted on its own, and goes with its map", () => {
+test("a map's credit can be deleted on its own, and goes with its map", () => {
   let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: presetElements('mapPair', { w: 1080, h: 1350 }) });
   const [m1, m2] = d.elements.filter((e) => e.type === 'map');
   const c1 = d.elements.find((e) => e.source?.map === m1.id);
-  assert.throws(() => applyCommand(d, { type: 'remove', ids: [c1.id] }), CommandRefused);
+  assert.ok(!applyCommand(d, { type: 'remove', ids: [c1.id] }).elements.some((e) => e.id === c1.id));
   const r = applyCommand(d, { type: 'remove', ids: [m1.id] });
   assert.ok(!r.elements.some((e) => e.id === m1.id || e.id === c1.id));
   assert.ok(r.elements.some((e) => e.id === m2.id) && r.elements.some((e) => e.source?.map === m2.id));
@@ -614,13 +619,20 @@ const probs = (d, opts = {}) => frameProblems({ doc: d, size: [1080, 1350], elem
 test('frame checks: a readable credit on the canvas passes', () => {
   assert.deepEqual(probs(credited()), []);
 });
-test('frame checks: a credit off the edge, too small, too faint or too low in contrast is refused, with the reason', () => {
-  assert.match(probs(credited({ box: { x: 40, y: 1320, w: 1000, h: 60 } }))[0].message, /off the edge/);
-  assert.match(probs(credited({ style: { size: 10, color: '#ffffff' } }))[0].message, /too small/);
-  assert.match(probs(credited({ opacity: 0.3 }))[0].message, /too faint/);
-  assert.match(probs(credited({ style: { size: 24, color: '#1e293b' } }))[0].message, /contrast/);
+test('frame checks: required times off the edge, too small, too faint or too low in contrast are refused, with the reason', () => {
+  const timed = (patch) => {
+    const d = newComposition({ format: '4x5' });
+    return applyCommand(d, { type: 'add', elements: [newElement('validity', { id: 'v', text: 'Valid Tue', box: { x: 40, y: 1260, w: 1000, h: 60 }, style: { size: 24, color: '#ffffff' }, ...patch })] });
+  };
+  assert.match(probs(timed({ box: { x: 40, y: 1320, w: 1000, h: 60 } }))[0].message, /off the edge/);
+  assert.match(probs(timed({ style: { size: 10, color: '#ffffff' } }))[0].message, /too small/);
+  assert.match(probs(timed({ opacity: 0.3 }))[0].message, /too faint/);
+  assert.match(probs(timed({ style: { size: 24, color: '#1e293b' } }))[0].message, /contrast/);
   // A background of its own fixes the contrast.
-  assert.deepEqual(probs(credited({ style: { size: 24, color: '#1e293b', fill: '#ffffff' } })), []);
+  assert.deepEqual(probs(timed({ style: { size: 24, color: '#1e293b', fill: '#ffffff' } })), []);
+});
+test('frame checks: a source credit never stops a save (off the edge, tiny, faint, covered)', () => {
+  assert.deepEqual(probs(credited({ box: { x: 40, y: 1320, w: 1000, h: 60 }, style: { size: 8, color: '#1e293b' }, opacity: 0.2 })), []);
 });
 test('frame checks: sizes count in the shape being exported', () => {
   const d = credited({ style: { size: 18, color: '#ffffff' } });
@@ -629,18 +641,15 @@ test('frame checks: sizes count in the shape being exported', () => {
   const small = frameProblems({ doc: d, size: [540, 675], elements: half, background: () => [0, 0, 0] });
   assert.deepEqual(small, []); // half size, half the minimum: still fine
 });
-test("frame checks: nothing you add may cover a template's credit", () => {
+test("frame checks: anything may cover a template's credit", () => {
   const d = credited({}, [newElement('rect', { id: 'cover', name: 'Big box', box: { x: 0, y: 1100, w: 1080, h: 120 } })]);
-  const p = probs(d, { templateCredit: { x: 140, y: 1200, w: 800, h: 120 } });
-  assert.ok(p.some((x) => x.id === 'cover' && /covers the source credit/.test(x.message)));
-  const hidden = applyCommand(d, { type: 'update', id: 'cover', patch: { hidden: true } });
-  assert.ok(!probs(hidden, { templateCredit: { x: 140, y: 1200, w: 800, h: 120 } }).some((x) => x.id === 'cover'));
+  assert.deepEqual(probs(d, { templateCredit: { x: 140, y: 1200, w: 800, h: 120 } }), []);
 });
 test('frame checks: a credit with nothing to say (a map with no products) is not checked', () => {
   assert.deepEqual(probs(credited({ opacity: 0.6, box: { x: 40, y: 1400, w: 10, h: 10 } }), { hasWords: () => false }), []);
 });
 test('frame checks: required pieces may not cover one another', () => {
-  const d = credited({}, [newElement('validity', { id: 'v', text: 'Valid Tue 9 AM to Wed 9 AM CST', box: { x: 100, y: 1270, w: 800, h: 40 }, style: { size: 24, color: '#ffffff' } })]);
+  const d = credited({}, [newElement('designation', { id: 'ds', text: 'Independent forecast', box: { x: 40, y: 1260, w: 1000, h: 60 }, style: { size: 24, color: '#ffffff' } }), newElement('validity', { id: 'v', text: 'Valid Tue 9 AM to Wed 9 AM CST', box: { x: 100, y: 1270, w: 800, h: 40 }, style: { size: 24, color: '#ffffff' } })]);
   assert.ok(probs(d).some((p) => p.id === 'v' && /overlaps/.test(p.message)));
   const apart = applyCommand(d, { type: 'setBox', id: 'v', box: { x: 100, y: 1180, w: 800, h: 40 } });
   assert.deepEqual(probs(apart), []);

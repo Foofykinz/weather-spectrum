@@ -1,6 +1,6 @@
 import React from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
-import { boxIn, PROTECTED_TYPES } from '../../../studio/composition/document';
+import { boxIn, PROTECTED_TYPES, REQUIRED_TYPES } from '../../../studio/composition/document';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
@@ -313,7 +313,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
   const set = (patch) => A.update(el.id, patch);
   const setStyle = (patch) => A.update(el.id, { style: patch });
   const box = boxIn(doc, el, format);
-  const isProtected = PROTECTED_TYPES.has(el.type);
+  const isProtected = REQUIRED_TYPES.has(el.type);
   const over = overflow.find((o) => o.id === el.id);
   return (
     <div className="space-y-3 rounded-lg border border-slate-800 p-2.5" aria-label={`${TYPE_NAMES[el.type] || 'Element'} properties`}>
@@ -376,7 +376,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           <p className="text-[11px] leading-snug text-slate-500">It lists the categories and fronts on its map, in their colors; change those in the forecast and the legend follows.</p>
         </Group>
       )}
-      {(el.type === 'text' || el.type === 'value' || (isProtected && el.type !== 'legend')) && (
+      {(el.type === 'text' || el.type === 'value' || el.type === 'credit' || (isProtected && el.type !== 'legend')) && (
         <Group title="Text">
           {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
           {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}
@@ -484,7 +484,7 @@ function Actions({ editor, sel, onBrand }) {
   const locked = sel.every((e) => e.locked);
   const hidden = sel.every((e) => e.hidden);
   const isGroup = sel.length === 1 && sel[0].type === 'group';
-  const prot = sel.some((e) => PROTECTED_TYPES.has(e.type));
+  const prot = sel.some((e) => REQUIRED_TYPES.has(e.type));
   return (
     <Group title="Arrange">
       <div className="flex flex-wrap gap-1">
@@ -556,7 +556,7 @@ export function LayerList({ editor, doc, selIds }) {
         .reverse()
         .map((e) => {
           const on = selIds.includes(e.id);
-          const prot = PROTECTED_TYPES.has(e.type);
+          const prot = REQUIRED_TYPES.has(e.type);
           return (
             <li key={e.id} className={`flex items-center gap-1 rounded-md border px-1.5 py-1 ${on ? 'border-sky-400/60 bg-sky-400/10' : 'border-transparent hover:bg-slate-900'}`} style={{ marginLeft: depth(e) * 14 }}>
               <button
