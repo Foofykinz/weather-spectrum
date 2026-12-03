@@ -91,7 +91,19 @@ export async function runAll(stores, mode, fn) {
   const db = await open();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, mode);
-    const out = fn(Object.fromEntries(stores.map((s) => [s, tx.objectStore(s)])));
+    let out;
+    try {
+      out = fn(Object.fromEntries(stores.map((s) => [s, tx.objectStore(s)])));
+    } catch (err) {
+      // Nothing already asked for in this transaction is kept.
+      try {
+        tx.abort();
+      } catch {
+        // already finished
+      }
+      reject(err);
+      return;
+    }
     tx.oncomplete = () => resolve(out?.result ?? out);
     tx.onerror = () => failed(tx.error, "That couldn't be saved.").then(reject);
     tx.onabort = () => failed(tx.error, 'Storage is full. Delete a few projects and try again.').then(reject);

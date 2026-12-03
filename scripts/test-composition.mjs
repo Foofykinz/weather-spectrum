@@ -17,7 +17,7 @@ import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
 import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
-import { checkBackup, BACKUP_FORMAT, BACKUP_VERSION } from '../src/studio/backup.js';
+import { checkBackup, packBackup, readBackup, crc32, BACKUP_FORMAT, BACKUP_VERSION } from '../src/studio/backup.js';
 import { projectIndexOf } from '../src/studio/db.js';
 import { windowAt, poseAt, posedBox, poseFor, keyed, mixView, withKey } from '../src/studio/composition/animate.js';
 
@@ -945,7 +945,7 @@ test('backups: only a Studio backup of a known version is used; damaged parts ar
   const broken = { ...comp, elements: [{ id: 'x', type: 'nope', box: {} }] };
   const r = checkBackup({
     format: BACKUP_FORMAT,
-    version: BACKUP_VERSION,
+    version: 1,
     projects: [
       { id: 'a', name: 'Good', state: { v: 3, composition: comp } },
       { id: 'b', name: 'Broken design', state: { v: 3, composition: broken } },
@@ -963,6 +963,65 @@ test('backups: only a Studio backup of a known version is used; damaged parts ar
   assert.equal(r.skipped.length, 5);
   assert.ok(r.skipped.some((x) => x.startsWith('Broken design: its design is damaged')));
   assert.match(checkBackup({ format: BACKUP_FORMAT, version: BACKUP_VERSION, projects: 'x', designs: [], brandKits: [], media: [] }).problems[0], /projects are damaged/);
+});
+
+// ---------- Backups, format 2 (binary): files copied as they are, every part checked, old files still read.
+const fileOf = (n, seed) => new Blob([Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 255)], { type: 'image/png' });
+const goodProject = () => ({ id: 'p1', name: 'Graphic', state: { v: 3, composition: newComposition({ format: '9x16' }) } });
+atest('backups v2: a backup reads back exactly (projects, fonts as bytes, files byte for byte)', async () => {
+  const font = new Uint8Array([0, 1, 2, 250, 255]).buffer;
+  const media = [{ id: 'm1', name: 'a.png', type: 'image/png', created: 5, blob: fileOf(70000, 1) }, { id: 'm2', name: 'b.png', created: 6, blob: fileOf(10, 2) }];
+  const file = await packBackup({ projects: [goodProject()], brandKits: [{ id: 'k', font }], snapshots: [{ id: 's', refId: 'r' }], media });
+  assert.equal(file.size > 70010, true);
+  const r = await readBackup(file);
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual(r.ok.projects.map((p) => p.id), ['p1']);
+  assert.deepEqual(r.ok.brandKits[0].font, { $bytes: 'AAEC+v8=' }, 'a font stays bytes (decoded when saved)');
+  assert.equal(r.ok.snapshots.length, 1);
+  for (const [i, m] of r.ok.media.entries()) {
+    assert.equal(m.id, media[i].id);
+    assert.deepEqual(new Uint8Array(await m.blob.arrayBuffer()), new Uint8Array(await media[i].blob.arrayBuffer()));
+  }
+  assert.equal(r.ok.media[0].blob.type, 'image/png');
+});
+atest('backups v2: a file cut short is refused whole, saying nothing was restored', async () => {
+  const file = await packBackup({ projects: [goodProject()], media: [{ id: 'm', name: 'clip', blob: fileOf(5000, 3) }] });
+  await assert.rejects(readBackup(file.slice(0, file.size - 1)), /incomplete.*Nothing was restored/);
+  await assert.rejects(readBackup(file.slice(0, 40)), /incomplete.*Nothing was restored/);
+});
+atest('backups v2: a damaged file inside is left out and named; a damaged list of contents refuses the backup', async () => {
+  const file = await packBackup({ projects: [goodProject()], media: [{ id: 'm', name: 'clip.mp4', blob: fileOf(5000, 4) }, { id: 'n', name: 'ok.png', blob: fileOf(50, 5) }] });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const flip = (at) => {
+    const c = bytes.slice();
+    c[at] ^= 0x40;
+    return new Blob([c]);
+  };
+  const r = await readBackup(flip(bytes.length - 60)); // inside clip.mp4's bytes
+  assert.deepEqual(r.ok.media.map((m) => m.id), ['n']);
+  assert.match(r.skipped[0], /^clip\.mp4: damaged/);
+  assert.equal(r.ok.projects.length, 1);
+  await assert.rejects(readBackup(flip(40)), /damaged.*Nothing was restored/);
+});
+atest('backups: format 1 files (JSON, made before) still restore; a newer format is refused', async () => {
+  const old = { format: BACKUP_FORMAT, version: 1, created: 1, projects: [goodProject()], designs: [], brandKits: [], snapshots: [], media: [{ id: 'm', name: 'x.png', type: 'image/png', created: 1, data: 'AAEC' }] };
+  const r = await readBackup(new Blob([JSON.stringify(old)]));
+  assert.deepEqual([...new Uint8Array(await r.ok.media[0].blob.arrayBuffer())], [0, 1, 2]);
+  assert.equal(r.ok.projects.length, 1);
+  await assert.rejects(readBackup(new Blob([JSON.stringify({ ...old, version: 3 })])), /newer Studio/);
+  await assert.rejects(readBackup(new Blob(['not json'])), /can't be read as a Studio backup/);
+  const v2 = new Uint8Array(await (await packBackup({ projects: [] })).arrayBuffer());
+  new DataView(v2.buffer).setUint32(16, 9, true);
+  await assert.rejects(readBackup(new Blob([v2])), /newer Studio \(format 9\)/);
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926, 'the standard CRC-32 check value');
+});
+atest('backups v2: making one references the files instead of copying them into text', async () => {
+  const big = fileOf(3_000_000, 6);
+  const before = process.memoryUsage().heapUsed;
+  const file = await packBackup({ projects: [], media: [{ id: 'big', name: 'clip', blob: big }] });
+  const grew = process.memoryUsage().heapUsed - before;
+  assert.ok(file.size < big.size + 2000, `${file.size} bytes: no base64 (would be ${Math.round(big.size * 1.34)})`);
+  assert.ok(grew < 2_000_000, `heap grew ${grew} bytes`);
 });
 
 for (const [name, fn] of asyncTests) {

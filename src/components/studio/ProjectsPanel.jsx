@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { listProjects, deleteProject } from '../../studio/projects';
-import { makeBackup, restoreBackup } from '../../studio/backup';
+import { makeBackup, restoreBackup, BACKUP_EXT } from '../../studio/backup';
 import { saveFile } from '../../utils/saveFile';
 
 const mb = (n) => `${Math.max(0.1, Math.round(n / 104857.6) / 10)} MB`;
@@ -22,8 +22,8 @@ function Storage({ onRestored }) {
     setNote(null);
     setBusy('Making the backup...');
     try {
-      const { blob, counts } = await makeBackup({ media: withFiles, onProgress: (d, t) => t && setBusy(`Making the backup: file ${Math.min(d + 1, t)} of ${t}...`) });
-      saveFile(blob, `studio-backup-${new Date().toISOString().slice(0, 10)}.json`);
+      const { blob, counts, name } = await makeBackup({ media: withFiles, onProgress: (d, t) => t && setBusy(`Making the backup: file ${Math.min(d + 1, t)} of ${t}...`) });
+      saveFile(blob, name);
       setNote(`Backup saved: ${counts.projects} projects, ${counts.designs} designs, ${counts.brandKits} brand kits${withFiles ? `, ${counts.media} files` : ' (your files left out)'}, ${mb(blob.size)}.`);
     } catch (err) {
       setNote(err.message);
@@ -38,7 +38,7 @@ function Storage({ onRestored }) {
     setNote(null);
     setBusy('Checking the backup...');
     try {
-      const r = await restoreBackup(f, { onProgress: (d, t) => setBusy(`Restoring ${d} of ${t}...`) });
+      const r = await restoreBackup(f, { onProgress: (d, t, phase) => setBusy(phase === 'checking' ? `Checking file ${Math.min(d + 1, t)} of ${t}...` : `Saving ${t} items...`) });
       const a = r.added;
       setNote(
         `Restored ${a.projects} projects, ${a.designs} designs, ${a.brandKits} brand kits and ${a.media} files.${r.kept ? ` ${r.kept} already here were left as they are.` : ''}${r.skipped.length ? ` Left out: ${r.skipped.slice(0, 3).join('; ')}${r.skipped.length > 3 ? ` and ${r.skipped.length - 3} more` : ''}.` : ''}`
@@ -70,7 +70,7 @@ function Storage({ onRestored }) {
         <button type="button" className={btn} disabled={!!busy} onClick={() => file.current?.click()}>
           Restore from a backup
         </button>
-        <input ref={file} type="file" accept="application/json,.json" className="hidden" onChange={restore} aria-label="Backup file" />
+        <input ref={file} type="file" accept={`${BACKUP_EXT},.json,application/json,application/octet-stream`} className="hidden" onChange={restore} aria-label="Backup file" />
         {kept === false && navigator.storage?.persist && (
           <button type="button" className={btn} onClick={() => navigator.storage.persist().then(setKept).catch(() => {})} title="Ask the browser not to clear Studio's storage when space runs low">
             Keep my work in this browser

@@ -89,7 +89,32 @@ try {
   ok('restoring brings back what was deleted (projects and files)', r1.back.added.projects === 2 && r1.back.added.media === 1 && r1.mediaBack && r1.names.includes('Old graphic'), JSON.stringify(r1.back));
   ok('restoring again replaces nothing: projects already here come back as copies, files are left as they are', r1.again.added.media === 0 && r1.again.kept >= 1 && r1.names.filter((n) => n.endsWith('(restored)')).length === 3, r1.names.join(', '));
   const bad = await b.eval(`import('/src/studio/backup.js').then(B => B.restoreBackup(new Blob(['{"format":"something else"}']))).then(() => 'restored', (e) => e.message)`);
-  ok('a file that is not a Studio backup is refused, saying why', /isn't a Weather Spectrum Studio backup/.test(bad), bad);
+  ok('a file that is not a Studio backup is refused, saying why', /isn't a Weather Spectrum Studio backup|can't be read as a Studio backup/.test(bad), bad);
+
+  // Format 2 in the browser: binary, an old format 1 file still restores, and a restore that fails half way adds nothing.
+  const r1b = await b.eval(`(async () => {
+    const B = await import('/src/studio/backup.js');
+    const P = await import('/src/studio/projects.js');
+    const head = new TextDecoder().decode(await window.__backup.slice(0, 16).arrayBuffer());
+    const comp = (await P.getProject('old-b')).state;
+    const old = { format: B.BACKUP_FORMAT, version: 1, created: 1, projects: [{ id: 'from-v1', name: 'From an old backup', state: comp }], designs: [], brandKits: [], snapshots: [], media: [{ id: 'v1-file', name: 'v1.png', type: 'image/png', created: 1, data: 'AAEC' }] };
+    const v1 = await B.restoreBackup(new Blob([JSON.stringify(old)]));
+    const A = await import('/src/studio/audio.js');
+    const v1media = await A.getMedia('v1-file');
+    // Fail on the third write inside the restore's transaction.
+    const before = (await P.listProjects()).length;
+    const proto = IDBObjectStore.prototype;
+    const put = proto.put;
+    let n = 0;
+    proto.put = function (...a) { if (++n === 3) throw new DOMException('simulated', 'DataCloneError'); return put.apply(this, a); };
+    let err = '';
+    try { await B.restoreBackup(window.__backup); } catch (e) { err = e.message; } finally { proto.put = put; }
+    const after = (await P.listProjects()).length;
+    return { head, v1: v1.added, v1media: v1media && v1media.blob.size, err, before, after };
+  })()`);
+  ok('backups are saved in format 2 (binary)', r1b.head === 'WS-STUDIO-BACKUP', r1b.head);
+  ok('a format 1 backup made before still restores, files included', r1b.v1.projects === 1 && r1b.v1.media === 1 && r1b.v1media === 3, JSON.stringify(r1b));
+  ok('a restore that fails half way adds nothing', !!r1b.err && r1b.before === r1b.after, JSON.stringify(r1b));
 
   // ---------- Files open in another tab.
   const r2 = await b.eval(`(async () => {
