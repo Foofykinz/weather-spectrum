@@ -154,12 +154,23 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 - **Batches** ("This graphic in every shape", every forecast, every shape of a video): Studio is locked while they're made (a dialog with progress), so nothing can change between files; Cancel stops it and nothing is saved; the summary says how many of how many were made and what was skipped and why. **Saving a video** can be cancelled too (`record.js` stops encoding and keeps nothing).
 - Not done: high-resolution and custom-size exports, and making a batch's files off screen (the editor shows each shape as it's made, locked). The map renderer draws labels, lines and cached layers at the frame's own pixel size; a sharp larger map needs a pixel ratio in `createMapRenderer`, and making files off screen needs each template built and drawn outside the editor's shared drawing state. Both are written down in docs/studio-platform-progress.md.
 
+## Statistics (src/studio/stats; docs/studio-stats.md, docs/studio-stats-plan.md)
+
+- **Element types** `chart`, `statmap` and `stat` (data card) keep their statistic in `el.data = { q, qy, mode: 'live' | 'pinned', pinned }`: `q` is a query for the engine (`query.js`), `qy` a second one (the scatter's other measure). "Keep these" pins the result with its data version and date (`elements.js pinData`), so the element draws without the records and its credit says the values were kept. Drawing is `draw.js drawStatElement`, called from `render.js` with `R.stat(el)` (the element's state) and `R.statGeo(el)` (outlines, loaded only when a map needs them).
+- **A statistics map's legend** is a protected legend with `source: { map, stat: true }`: required while its map is there, deleted with it, copied and duplicated with it (`commands.js withCompanions`, `cloneElements`).
+- **Data sources credit** (`source: { data: true }`): one for the piece, added with the first weather value, table or statistic; it lists each statistic's source once with its status and update date (`statCredit`).
+- **Design presets** (`themes.js`): six looks; "Use on the whole piece" restyles every statistic, its legends and the words made in a role (`statRole`), keeping sizes (`themePatches`).
+- **Templates** (`templates.js`, Graphics > Statistics): the composition is the piece; its template element is hidden; `doc.statsTemplate` holds the settings (preset, year, state, event dates) and each shape has its own layout as a variant. Leaving the template keeps your elements and shows the template layer again.
+- **Storm records on map panels** (`events.js`): a layer `{ events: { hazard, from, to, states, min, measured }, opacity, key }` in `el.map.layers`, painted as one of the map renderer's own layers (under its labels, cached per view) with keys over the panel; the panel's credit gives the scope and source.
+- **Before saving**: statistics still loading, unavailable (with the reason and "Try again"), or drawn in a misleading form (`chartProblem`: a pie of a maximum, a pie of tornadoes by state, a pie of years) hold the save, as do storm-record layers loading or refused.
+
 ## Resource management (all limits in one place)
 
 - Map panels (`render.js createMapPanels`): 160 MB of panel canvases per composition being drawn; panels not drawn this frame are let go least recently used first; panels removed from the document go at once. Radar views: 24 per map renderer.
 - Official products on maps (`mapData.js`): 96 MB, shared by every panel; products on screen are always kept.
 - Undo (`undoHistory.js`): 48 MB and 100 steps (at least 5 kept), elements stored once per change; 160 MB hard ceiling.
 - Decoded sound: 96 MB (two songs typical). Clip players and picture files are let go when nothing uses them.
+- Statistics (`stats/store.js`): summaries (one per hazard, about 1 to 1.5 MB each) and outlines stay once loaded; a year's records 48 MB (least recently used first); 64 results cached by query; Studio keeps 96 element states and 48 storm-record layers. Storm-record layers: 30 years of tornadoes or 5 years of reports at once.
 - Files in this browser: unsaved files are deleted an hour after they were added, unless a saved project, a design or an open Studio tab uses them; kept product versions a day after, on the same rules.
 
 ## Browser support
@@ -171,7 +182,7 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 
 ## Known limitations
 
-- Data-bound charts (C asked for values, tables and charts): weather values and tables are done; charts are not built.
+- Charts are built from the historical records (statistics); charts of live weather values are not.
 - No high-resolution or custom-size export: the map renderer draws labels, lines and cached layers at the frame's own pixel size, so a larger file would need a pixel ratio in `canvas.js createMapRenderer` to stay sharp and correctly sized.
 - Batches of files are made one after another in the editor (locked, cancellable), not off screen: templates draw through shared drawing state (`canvas.js` frame, style, camera), so drawing one outside the editor needs that state passed in per draw.
 - A video scene can't be made from a custom forecast (its map, legend and times need that forecast's data in the video); a saved image of it can go in a scene.
@@ -198,3 +209,7 @@ Existing templates still draw through the shared layout (`setFrame`); `canvas.js
 - `node scripts/e2e/composition-e.mjs <scratch>`: entrances and exits drawn and edited at a moment, keyframes recorded by moving, your scenes (added, its elements, its clock, copy, remove, from a design), narration timing, and a saved MP4 as long as the timeline.
 - `node scripts/e2e/composition-f.mjs <scratch>`: projects of the previous storage version indexed on upgrade, the list without bodies, backup and restore (and restoring twice), another tab's files kept, JPEG and transparent PNG, a batch locked, cancelled and summarized, a product kept and back to live, a video cancelled.
 - `node scripts/e2e/render-parity.mjs <scratch> compare <refDir>`: existing templates unchanged.
+- `node scripts/test-stats.mjs [SPC csv folder]`: the statistics engine against hand-made records and (with the folder) SPC's own files; drawing math; elements, legends, pinning, credit, presets, templates; storm-record layers against the summaries.
+- `node scripts/e2e/stats-studio.mjs <scratch>`: statistics in Studio (library, inspector, provenance, presets, pinning, undo, legend rules, refusals, shapes, a failed load, saving and reopening offline).
+- `node scripts/e2e/stats-events.mjs <scratch>`: storm records on a map (tracks drawn, key and credit words, filters, refusals, undo, two layers, saving).
+- `node scripts/e2e/stats-templates.mjs <scratch> [filter] [shapes] [preset]`: renders the ten statistics templates for review.

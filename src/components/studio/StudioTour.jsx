@@ -43,7 +43,7 @@ const STEPS = [
     target: '[data-tour="library"]',
     kicker: 'Historical content',
     title: 'Turn weather history into posts people share',
-    body: 'The History and engagement templates turn decades of NOAA storm records into ready-to-post pieces: this day in history, the busiest days, top states, season sweeps and tornado tracks.',
+    body: 'The History and engagement templates turn decades of NOAA storm records into ready-to-post pieces: this day in history, the busiest days, top states, season sweeps and tornado tracks. In Graphics, Statistics builds charts, maps by state or county and data cards from the same records, each with its source and method.',
   },
   {
     icon: Clapperboard,

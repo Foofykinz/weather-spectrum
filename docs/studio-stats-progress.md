@@ -12,7 +12,7 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 | 2. Drawing | Done December 2, 2026 |
 | 3. Studio | Done December 3, 2026 |
 | 4. Event layers | Done December 3, 2026 |
-| 5. Starting compositions | Templates done December 3, 2026; tour and docs left |
+| 5. Starting compositions | Done December 3, 2026 |
 | 6. Current year | not started |
 | 7. Quality | not started |
 
@@ -50,6 +50,11 @@ The SPC csv files used to build `public/data/stats/` were downloaded to the sess
 - Tests: test-stats 32/32 (filters, refusals, wording, and the map's counts against the summaries for real dates), `node scripts/e2e/stats-events.mjs <out>` 15/15, stats-studio 35/35, composition-c 39/39, composition-f 25/25, test-composition 76/76.
 - Not done (decided): warning outlines as a layer. The warnings archive Studio already uses can draw them, but county-based warnings before 2008 have no polygons; left for later rather than drawn wrongly.
 
+## Milestone 5 (rest)
+
+- Tour: the history card also names Graphics > Statistics (still seven cards; studio-tour 27/27, phone included).
+- Docs: "Using statistics in Studio" and "Storm records on maps" in docs/studio-stats.md; a Statistics section, limits and tests in docs/studio-composition.md (its "charts are not built" limitation corrected).
+
 ## Next step
 
-The milestone 5 tour and docs (docs/studio-stats.md user section, studio-composition docs), milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).
+Milestone 6 (current year, preliminary), milestone 7 (visual QA at phone size, performance and memory, full regression, `npm run build`, final report).

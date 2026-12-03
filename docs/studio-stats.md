@@ -2,6 +2,16 @@
 
 How Studio's historical statistics are computed, from which records, and what they can't tell you. Code: `src/studio/stats/`; data: `public/data/stats/` (built by `scripts/build-stats.mjs`); tests: `scripts/test-stats.mjs`.
 
+## Using statistics in Studio
+
+- **Start from a template**: Graphics > Statistics has ten (strongest tornado and largest hail in each state, tornadoes by month, this year vs last year, most active states, annual summary, how strong, state profile, event recap, and a blank one). Choose the design preset, year, state or event dates under the template; every shape has its own layout.
+- **Add a piece**: Elements > Statistics adds a map by state or county, a chart (columns, bars, line, year over year, donut, histogram, ...) or a data card (a number, a comparison, a record, a ranking, a table, a breakdown). Each comes with what it needs: a map with its legend, and the piece with its Data sources credit.
+- **Change what it shows**: select it; the Data section asks in plain words: which records, which measure, grouped how, for which dates and where, which ratings or sizes, and compared with what. Under it, Source and method says where the numbers come from and how they were counted.
+- **Keep the numbers**: "Keep these" stores the values in the project, so a post stays as published even after the records are updated; the credit says when they were kept.
+- **Look**: a design preset for one piece, or "Use on the whole piece" (background too, if you like). Colors, fonts and sizes stay yours to change; Apply my brand uses your kit's font and accent.
+- **Storm records on a map**: select a map, then "Add storm records" under Map for tornado tracks or hail and wind reports for the dates you choose.
+- **Before saving** lists anything still loading, a statistic that can't be shown (and why), or a chart form that would mislead (Studio suggests the right one).
+
 ## Sources
 
 | Records | Source | Years | Status |
