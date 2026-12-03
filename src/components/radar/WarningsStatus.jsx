@@ -25,7 +25,7 @@ export default function WarningsStatus({ status, now, compact = false }) {
       title="National Weather Service warnings and watches in effect (whole US). Click a spot on the map for details."
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-400">
-        <span className="font-semibold text-slate-200">Warnings</span>
+        <span className="font-semibold text-slate-200">{s?.warnings?.length || !s?.watches?.length ? (s?.watches?.length ? 'Warnings and watches' : 'Warnings') : 'Watches'}</span>
         {looping && <span className="tabular-nums">at {hhmmz(s.at)}</span>}
         {!ready && !s?.error && <span>loading</span>}
         {ready && emergencies > 0 && <span className="font-semibold text-red-400">{emergencies} emergency</span>}

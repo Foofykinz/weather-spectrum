@@ -509,8 +509,9 @@ function ValueProbe({ product, details }) {
   useMapEvents({
     click(e) {
       const ws = map._wsWarnings || {};
-      const warns = warningsAt(ws.warnings || [], e.latlng.lat, e.latlng.lng);
-      const watches = watchesAtPoint(ws.watches || [], ws.shapes, e.latlng.lat, e.latlng.lng);
+      const on = map._wsShow || { warnings: true, watches: true };
+      const warns = on.warnings ? warningsAt(ws.warnings || [], e.latlng.lat, e.latlng.lng) : [];
+      const watches = on.watches ? watchesAtPoint(ws.watches || [], ws.shapes, e.latlng.lat, e.latlng.lng) : [];
       const zones = zoneAlertsAt(map._wsZoneAlerts || [], e.latlng.lat, e.latlng.lng);
       const mds = discussionsAt(map._wsMDs || [], e.latlng.lat, e.latlng.lng);
       const r = product.probe && details ? product.probe(details, e.latlng.lat, e.latlng.lng) : null;
@@ -657,6 +658,7 @@ export default function RadarMap({
   lightning,
   onLightningStatus,
   warnings = false,
+  watches = warnings, // watch areas (their own overlay; on with warnings unless said)
   warningsFrame, // undefined = live; loop frame state otherwise
   onWarningsStatus,
   animation, // { specs, index, onLoaded } while a loop is playing
@@ -729,7 +731,7 @@ export default function RadarMap({
       {showStations && primary && flyToStation && <FlyToStation station={station} keepInitialView={keepInitialView} />}
       <ValueProbe product={product} details={layer ? details : null} />
       {lightning && <GlmLayer onStatus={onLightningStatus} />}
-      {warnings && <WarningsLayer frame={warningsFrame} onStatus={onWarningsStatus} live={liveOverlays} />}
+      {(warnings || watches) && <WarningsLayer frame={warningsFrame} onStatus={onWarningsStatus} live={liveOverlays} warnings={warnings} watches={watches} />}
       {storms && <StormsLayer time={stormsTime} times={stormsTimes} radar={stormsRadar} live={liveOverlays} />}
       {overlay?.length > 0 && <GeoOverlay features={overlay} />}
       <MapSync group={syncGroup} />

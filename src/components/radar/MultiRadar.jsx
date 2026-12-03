@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Zap, Play, ChevronDown, AlertTriangle, Image as ImageIcon } from 'lucide-react';
+import { ArrowLeft, Zap, Play, ChevronDown, AlertTriangle, Shield, Image as ImageIcon } from 'lucide-react';
 import RadarMap from './RadarMap';
 import RadarLegend from './RadarLegend';
 import ProductMenu from './ProductMenu';
@@ -95,6 +95,7 @@ function RadarPanel({ index, product, tilt, station, onPick, onSelectStation, sh
         lightning={shared.lightningOn}
         onLightningStatus={index === 0 ? shared.onLightningStatus : undefined}
         warnings={shared.warningsOn}
+        watches={shared.watchesOn}
         warningsFrame={shared.warningsFrame}
         onWarningsStatus={index === 0 ? shared.onWarningsStatus : undefined}
         animation={looping ? { specs: loop.specs, index: loop.index, onLoaded: loop.onLoaded, holdUntilLoaded: true } : null}
@@ -177,6 +178,8 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
   const lightningOn = params.get('ltg') === '1';
   const [lightningStatus, setLightningStatus] = useState(null);
   const warningsOn = params.get('warn') !== '0';
+  const watchesOn = params.get('watch') !== '0';
+  const alertsOn = warningsOn || watchesOn;
   const [warningsStatus, setWarningsStatus] = useState(null);
   const syncGroup = useMemo(() => ({ maps: new Set(), syncing: false }), []);
 
@@ -184,7 +187,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
   const [anim, setAnim] = useState(null); // { ref: [Date], perPanel: [{ times, specs } | null], index, playing, loaded, hold }
   const [loopError, setLoopError] = useState(null);
   const req = useRef(null);
-  const warningsAtTime = useWarningsHistory(anim?.ref, warningsOn && !!anim);
+  const warningsAtTime = useWarningsHistory(anim?.ref, alertsOn && !!anim);
   const panelKey = panels.map((p) => p.id).join(',');
   const stopLoop = useCallback(() => {
     req.current?.abort();
@@ -255,7 +258,10 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
   animRef.current = anim;
   const [post, setPost] = useState(null); // { busy } | { error } | { snap, base }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const postAlerts = (map) => (warningsOn && map?._wsWarnings ? { ...map._wsWarnings, zones: [] } : null);
+  const postAlerts = (map) => {
+    const ws = alertsOn ? map?._wsWarnings : null;
+    return ws ? { ...ws, warnings: warningsOn ? ws.warnings || [] : [], watches: watchesOn ? ws.watches || [] : [], zones: [] } : null;
+  };
   const snapAll = async (scale) => {
     const maps = panels.map((_, i) => mapRefs.current[i].current);
     if (maps.some((m) => !m)) throw new Error('The radar panels are still loading.');
@@ -313,7 +319,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
       await wait(() => animRef.current?.index === k, 3000);
       await wait(() => {
         const w = mapRefs.current[0].current?._wsWarnings;
-        return !warningsOn || (w && !w.loading && w.at?.getTime?.() === t);
+        return !alertsOn || (w && !w.loading && w.at?.getTime?.() === t);
       }, 15000);
       await sleep(500); // the frame fades in
       const { maps, snaps } = await snapAll(scale);
@@ -323,7 +329,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
     return out;
   };
 
-  const shared = { now, opacity, basemap, initialView, onViewChange, lightningOn, onLightningStatus: setLightningStatus, warningsOn, onWarningsStatus: setWarningsStatus, warningsFrame: anim ? warningsAtTime(anim.ref[anim.index]) : undefined, syncGroup, keepInitialView };
+  const shared = { now, opacity, basemap, initialView, onViewChange, lightningOn, onLightningStatus: setLightningStatus, warningsOn, watchesOn, onWarningsStatus: setWarningsStatus, warningsFrame: anim ? warningsAtTime(anim.ref[anim.index]) : undefined, syncGroup, keepInitialView };
   const pickPanel = (i, id, t) => updateParams({ [PANEL_KEYS[i]]: id, [TILT_KEYS[i]]: t });
   const canLoop = panels.some((p) => p.frames);
 
@@ -368,6 +374,16 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
         </button>
         <button
           type="button"
+          onClick={() => updateParams({ watch: watchesOn ? '0' : null })}
+          aria-pressed={watchesOn}
+          title="Tornado and severe thunderstorm watches"
+          className={`flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-xs font-semibold ${watchesOn ? 'ws-glass-active border-sky-400/70 bg-sky-400/15 text-sky-200' : 'border-slate-700/80 hover:bg-slate-800'}`}
+        >
+          <Shield className="w-4 h-4" />
+          <span className="hidden sm:inline">Watches</span>
+        </button>
+        <button
+          type="button"
           onClick={openPost}
           disabled={post?.busy}
           title="Make a post with every panel side by side"
@@ -404,7 +420,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
 
       {/* Loop and lightning status sit in a strip under the panels instead of over them. */}
       {post?.snap && <PostMaker snap={post.snap} base={post.base} makeVideoFrames={makeVideoFrames} onClose={() => setPost(null)} />}
-      {(anim || loopError || post?.error || lightningOn || warningsOn) && (
+      {(anim || loopError || post?.error || lightningOn || alertsOn) && (
         <div className="flex flex-col gap-1.5 border-t border-white/10 bg-slate-950 p-1.5 sm:flex-row sm:items-start">
           {anim && (
             <div className="sm:flex-1 sm:max-w-xl">
@@ -418,7 +434,7 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
           )}
           {post?.error && <p className="rounded-lg border border-amber-700/60 bg-slate-900/90 px-3 py-1.5 text-xs text-amber-300">Post: {post.error}</p>}
           {loopError && !anim && <p className="rounded-lg border border-amber-700/60 bg-slate-900/90 px-3 py-1.5 text-xs text-amber-300">Loop unavailable: {loopError}</p>}
-          {warningsOn && (
+          {alertsOn && (
             <div className="sm:w-80">
               <WarningsStatus status={warningsStatus} now={now} compact />
             </div>

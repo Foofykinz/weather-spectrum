@@ -13,10 +13,16 @@ import { subscribeAlertStyle, alertFill } from '../../radar/alertStyle';
 // frame: undefined = live (NWS, refreshed each minute); { loading: true } =
 // a loop frame still loading (draw nothing rather than the wrong time);
 // otherwise the state for the loop frame on screen.
-export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) {
+// warnings / watches: which of the two are shown (separate overlays). The whole
+// state stays on the map (map._wsWarnings); map._wsShow says what's shown, for
+// the tap details and posts.
+export default function WarningsLayer({ frame, onStatus, live: liveOn = true, warnings: showWarnings = true, watches: showWatches = true }) {
   const map = useMap();
   const statusCb = useRef(onStatus);
   statusCb.current = onStatus;
+  const show = useRef({ warnings: showWarnings, watches: showWatches });
+  show.current = { warnings: showWarnings, watches: showWatches };
+  map._wsShow = show.current;
   const draw = useRef(null);
   const live = useRef(null);
   const frameRef = useRef(frame);
@@ -41,7 +47,7 @@ export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) 
       // Outlines stay strong until the low end; watches fill less than warnings.
       const f = alertFill('warn');
       const line = f == null ? 1 : Math.min(1, 0.04 + f * 10);
-      if (s.shapes) {
+      if (s.shapes && show.current.watches) {
         for (const w of s.watches || []) {
           for (const ugc of w.ugcs) {
             const rings = s.shapes.get(ugc);
@@ -50,7 +56,7 @@ export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) 
           }
         }
       }
-      for (const w of s.warnings || []) {
+      for (const w of show.current.warnings ? s.warnings || [] : []) {
         const heavy = w.danger === 'emergency' ? 1 : w.danger === 'high' ? 0.5 : 0;
         L.geoJSON(w.geometry, { style: { ...base, fill: false, color: '#000', weight: 5 + heavy * 3, opacity: 0.75 * line } }).addTo(group);
         L.geoJSON(w.geometry, {
@@ -65,7 +71,7 @@ export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) 
           },
         }).addTo(group);
       }
-      statusCb.current?.(s);
+      statusCb.current?.({ ...s, warnings: show.current.warnings ? s.warnings : [], watches: show.current.watches ? s.watches : [] });
     };
 
     // The viewer changed alert colors or opacity: redraw what's shown.
@@ -77,6 +83,7 @@ export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) 
       group.remove();
       renderer.remove();
       delete map._wsWarnings;
+      delete map._wsShow;
       map.attributionControl?.removeAttribution(WARNINGS_ATTRIBUTION);
     };
   }, [map]);
@@ -93,6 +100,11 @@ export default function WarningsLayer({ frame, onStatus, live: liveOn = true }) 
         : undefined,
     [liveOn]
   );
+
+  // A switch turned on or off: redraw what's there.
+  useEffect(() => {
+    if (map._wsWarnings) draw.current?.(map._wsWarnings);
+  }, [showWarnings, showWatches]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (frame === undefined) {

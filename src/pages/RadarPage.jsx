@@ -111,6 +111,8 @@ function SingleRadar() {
   const lightningOn = params.get('ltg') === '1';
   const [lightningStatus, setLightningStatus] = useState(null);
   const warningsOn = params.get('warn') !== '0'; // on unless turned off
+  const watchesOn = params.get('watch') !== '0'; // watches: their own overlay, on unless turned off
+  const alertsOn = warningsOn || watchesOn;
   const stormsOn = params.get('storms') !== '0'; // storm markers, on unless turned off
   const [warningsStatus, setWarningsStatus] = useState(null);
   // Wind and winter alerts (on unless &zones=0) and station readings (&obs=temps|wind).
@@ -162,7 +164,7 @@ function SingleRadar() {
   const pastSpecs = React.useMemo(() => pastFrames?.map((f) => f.layer), [pastFrames]);
   const [video, setVideo] = useState(null); // { specs, times, index } while frames for a video are captured
   const warnTimes = video ? video.times : pastFrames ? pastFrames.map((f) => f.validTime) : anim?.times;
-  const warningsAtTime = useWarningsHistory(warnTimes, warningsOn && (video || pastFrames ? true : !!anim));
+  const warningsAtTime = useWarningsHistory(warnTimes, alertsOn && (video || pastFrames ? true : !!anim));
   const warnIndex = video ? video.index : pastFrames ? Math.min(pastAnim.index, pastFrames.length - 1) : anim?.index;
 
   // Past mode: products with no archive switch to the closest one that has one.
@@ -262,8 +264,9 @@ function SingleRadar() {
   // and the wind and winter alerts (when shown).
   const postAlerts = (map) => {
     const zoneList = zonesOn && !past ? map._wsZoneAlerts || [] : [];
-    if (!warningsOn && !zoneList.length) return null;
-    return { ...(warningsOn ? map._wsWarnings : {}), zones: zoneList };
+    if (!alertsOn && !zoneList.length) return null;
+    const ws = alertsOn ? map._wsWarnings || {} : {};
+    return { ...ws, warnings: warningsOn ? ws.warnings || [] : [], watches: watchesOn ? ws.watches || [] : [], zones: zoneList };
   };
 
   // Post maker: pause any loop, then copy the map as it is on screen.
@@ -324,7 +327,7 @@ function SingleRadar() {
         const t = times[i].getTime();
         await wait(() => {
           const w = map._wsWarnings;
-          return !warningsOn || (w && !w.loading && w.at?.getTime?.() === t);
+          return !alertsOn || (w && !w.loading && w.at?.getTime?.() === t);
         }, 20000);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const snap = await snapshotMap(map, scale);
@@ -419,6 +422,7 @@ function SingleRadar() {
         }
         onLightningStatus={setLightningStatus}
         warnings={warningsOn}
+        watches={watchesOn}
         warningsFrame={warnTimes && (video || pastFrames || anim) ?warningsAtTime(warnTimes[warnIndex]) : undefined}
         onWarningsStatus={setWarningsStatus}
         storms={stormsOn}
@@ -475,7 +479,7 @@ function SingleRadar() {
           >
             <SlidersHorizontal className="w-4 h-4" />
             <span>Overlays</span>
-            <span className="rounded bg-slate-700/80 px-1.5 text-[11px] text-slate-200">{[lightningOn && !past, warningsOn, stormsOn, zonesOn && !past, mdOn && !past, !!obsMode && !past].filter(Boolean).length}</span>
+            <span className="rounded bg-slate-700/80 px-1.5 text-[11px] text-slate-200">{[lightningOn && !past, warningsOn, watchesOn, stormsOn, zonesOn && !past, mdOn && !past, !!obsMode && !past].filter(Boolean).length}</span>
           </button>
           <button
             type="button"
@@ -541,6 +545,7 @@ function SingleRadar() {
           open={overlaysOpen && !panelOpen}
           onClose={() => setOverlaysOpen(false)}
           warnings={warningsOn}
+          watches={watchesOn}
           storms={stormsOn}
           lightning={lightningOn}
           zones={zonesOn}
@@ -620,7 +625,7 @@ function SingleRadar() {
         }`}
       >
         <div className="pointer-events-auto">
-          {warningsOn && <WarningsStatus status={warningsStatus} now={now} />}
+          {alertsOn && <WarningsStatus status={warningsStatus} now={now} />}
           {zonesOn && !past && zones.error && (
             <div className="mb-1.5 rounded-md bg-slate-900/85 px-2.5 py-1 text-[11px] text-amber-300">Wind and winter alerts couldn't load. Retrying.</div>
           )}
