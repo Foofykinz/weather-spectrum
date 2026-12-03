@@ -68,7 +68,7 @@ export function recordAnimation(canvas, draw, duration, { onProgress, audio } = 
 const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'];
 // audio: an AudioBuffer (the mix), encoded as AAC into the same file. Returns
 // null (use recordAnimation) where the browser can't encode either.
-export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio } = {}) {
+export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio, bitrate = 8e6 } = {}) {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
   let aconf = null;
   if (audio) {
@@ -84,7 +84,7 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, 
   const { width, height } = canvas;
   let config = null;
   for (const codec of CODECS) {
-    const c = { codec, width, height, bitrate: 8e6, framerate: fps };
+    const c = { codec, width, height, bitrate, framerate: fps };
     try {
       if ((await VideoEncoder.isConfigSupported(c)).supported) {
         config = c;

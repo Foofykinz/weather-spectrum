@@ -204,7 +204,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const makeVideo = async () => {
     setMessage(null);
     try {
-      if (!videoType()) throw new Error("This browser can't record video. Try Chrome, Edge or Safari.");
+      if (!videoType() && typeof VideoEncoder === 'undefined') throw new Error("This browser can't record video. Try Chrome, Edge or Safari.");
       if (!videoFrames.current) {
         setVid({ status: 'working', msg: 'Loading scans...' });
         videoFrames.current = await makeVideoFrames((msg) => setVid({ status: 'working', msg }));

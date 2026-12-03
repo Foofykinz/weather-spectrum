@@ -151,17 +151,13 @@ try {
   ok('Escape ends it', await b.eval(`![...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Done moving the map')`));
   const shot = await b.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
   (await import('node:fs')).writeFileSync(`${OUT}/comp-c-two-maps.png`, Buffer.from(shot.split(',')[1], 'base64'));
-  // A map's credit can't be deleted alone; deleting the map takes it along.
-  await b.eval(`__studio.compEditor.actions.select(['${credit}'])`);
-  await b.key('Delete');
-  await b.sleep(300);
-  ok("a map's credit can't be deleted on its own", await b.eval(`__studio.comp().elements.some(e => e.id === '${credit}')`));
+  // Deleting the map takes its credit along. (A credit can also be deleted on its own: checked last.)
   await b.eval(`__studio.compEditor.actions.select(['${maps[0].id}'])`);
   await b.key('Delete');
   await b.sleep(300);
   ok('deleting the map takes its credit with it', await b.eval(`!__studio.comp().elements.some(e => e.id === '${credit}' || e.id === '${maps[0].id}')`));
 
-  // ---------- Nothing you add may cover a template's source credit.
+  // ---------- A source credit never stops a save: something over the template's credit saves.
   await b.eval(`__studio.compEditor.actions.selectAll(); __studio.compEditor.actions.remove()`);
   await b.sleep(300);
   for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
@@ -170,15 +166,11 @@ try {
   const boxId = await b.eval(`__studio.compEditor.state.sel[0]`);
   await b.eval(`__studio.compEditor.actions.setBox('${boxId}', { x: 0, y: 1200, w: 1080, h: 150 })`);
   await b.sleep(500);
-  ok("covering the template's credit is flagged in the panel", await b.eval(`/covers the source credit/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
-  await clickText('button', 'Save image');
-  await b.sleep(2500);
-  ok('and saving is refused with the reason (nothing saved)', (await b.eval(`document.body.innerText.includes('Not saved: ')`)) && !readdirSync(DL).some((f) => f.endsWith('.png')));
-  await b.eval(`__studio.compEditor.actions.setBox('${boxId}', { x: 100, y: 300, w: 300, h: 150 })`);
-  await b.sleep(500);
+  ok("covering the template's credit isn't flagged", await b.eval(`!/source credit/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
   await clickText('button', 'Save image');
   for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
-  ok('moved off the credit, it saves', readdirSync(DL).some((f) => f.endsWith('.png')));
+  ok('and it saves', readdirSync(DL).some((f) => f.endsWith('.png')) && !(await b.eval(`document.body.innerText.includes('Not saved: ')`)));
+  await b.sleep(1500); // (the download finished before the folder is emptied for the next check)
 
   // ---------- Wording: your piece can't present itself as an official product.
   for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);

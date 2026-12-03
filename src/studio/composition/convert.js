@@ -65,6 +65,12 @@ export function postParts({ parts, layout: L, view, style = {}, backdrop = 'plai
   return els;
 }
 
+// Which data a briefing callout was made for: the briefing's title (the alert, the
+// threat, the region...) and roughly where it points (to the degree). A callout made
+// for other data is set back to the new data's (Studio: when you switch alerts, the
+// old one's callout doesn't stay); your wording stays while it's still the same.
+export const calloutSig = (title, c) => `${title || ''}|${Math.round(c.at?.[0] ?? 0)},${Math.round(c.at?.[1] ?? 0)}`;
+
 // A briefing (warnings and advisories, severe threat, satellite, tornado
 // tracks: briefing.js makeBriefing) as parts. Callouts become callout
 // elements: their boxes yours to move, their pointers on their places through
@@ -88,10 +94,11 @@ export function briefingParts({ parts, layout: L, base, view, style = {}, header
   const mapId = newId('m');
   const els = [
     newElement('rect', { name: 'Background', role: 'background', locked: true, box: { x: 0, y: 0, w: L.fw, h: L.fh }, style: { fill: null, gradient: { angle: 90, stops: [[0, style.bg || '#0b1220'], [1, lighter(style.bg)]] }, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
-    newElement('rect', { name: 'Header band', box: box(0, 0, 1080, L.head - (banner ? 0 : 8)), style: { fill: banner ? color : style.bg || '#0b1220', stroke: null, strokeW: 0, radius: 0, shadow: false } }),
-    ...(banner ? [] : [newElement('rect', { name: 'Accent bar', box: box(0, L.head - 8, 1080, 8), style: { fill: color, stroke: null, strokeW: 0, radius: 0, shadow: false } })]),
+    // dataColor: the data's color (the alert's), given to it here; it follows the data while it's still that color.
+    newElement('rect', { name: 'Header band', ...(banner ? { dataColor: color } : {}), box: box(0, 0, 1080, L.head - (banner ? 0 : 8)), style: { fill: banner ? color : style.bg || '#0b1220', stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+    ...(banner ? [] : [newElement('rect', { name: 'Accent bar', dataColor: color, box: box(0, L.head - 8, 1080, 8), style: { fill: color, stroke: null, strokeW: 0, radius: 0, shadow: false } })]),
     newElement('text', { name: 'Title', source: { template: 'title' }, box: box(20, hasSub ? 36 : 56, 1040, 82), style: { ...text, size: 76 * s, weight: 900, case: 'upper', letterSpacing: 1, color: banner ? (lightBanner ? '#0b1220' : '#ffffff') : style.title || '#ffffff' } }),
-    newElement('text', { name: 'Second line', source: { template: 'subtitle' }, box: box(40, 122, 1000, 46), style: { ...text, size: 36 * s, weight: 700, case: 'upper', color: banner ? (lightBanner ? 'rgba(11,18,32,0.8)' : 'rgba(255,255,255,0.85)') : color } }),
+    newElement('text', { name: 'Second line', source: { template: 'subtitle' }, ...(banner ? {} : { dataColor: color }), box: box(40, 122, 1000, 46), style: { ...text, size: 36 * s, weight: 700, case: 'upper', color: banner ? (lightBanner ? 'rgba(11,18,32,0.8)' : 'rgba(255,255,255,0.85)') : color } }),
   ];
   // The map: one panel, or (a warning on radar) one per radar scan, each with its own view.
   const panes = parts.panes?.length ? paneRects(L.map, parts.panes.length) : [L.map];
@@ -102,14 +109,17 @@ export function briefingParts({ parts, layout: L, base, view, style = {}, header
   });
   // Callouts, at the same spot on the map as in the shape they were drawn in.
   const k = s / base.col.s;
+  let ci = -1;
   for (const c of parts.callouts || []) {
-    if (!c.text || !c.box) continue;
+    if (!c.text) continue;
+    ci++;
+    if (!c.box) continue;
     const lines = String(c.text).split('\n').slice(0, 3);
     const w = (Math.max(...lines.map((l) => l.length)) * 19 + 58) * base.col.s;
     const h = (lines.length * 42 + 30) * base.col.s;
     const rx = (c.box.x - base.map.x) / base.map.w;
     const ry = (c.box.y - base.map.y) / base.map.h;
-    els.push(newElement('callout', { name: 'Callout', text: c.text, at: c.at, map: mapId, box: { x: L.map.x + rx * L.map.w, y: L.map.y + ry * L.map.h, w: w * k, h: h * k }, style: { size: 34 * s, weight: 800, color: '#ffffff', accent: c.color || color, fill: 'rgba(8,12,22,0.9)', radius: 12, shadow: true } }));
+    els.push(newElement('callout', { name: 'Callout', source: { template: 'callout', i: ci, sig: calloutSig(parts.title, c), color: c.color || color }, text: c.text, at: c.at, map: mapId, box: { x: L.map.x + rx * L.map.w, y: L.map.y + ry * L.map.h, w: w * k, h: h * k }, style: { size: 34 * s, weight: 800, color: '#ffffff', accent: c.color || color, fill: 'rgba(8,12,22,0.9)', radius: 12, shadow: true } }));
   }
   if (parts.legend?.length || parts.factLines?.length) els.push(newElement('legend', { name: 'Legend and facts', source: { template: true, map: mapId }, box: box(0, L.below + 18, 1080, 140), style: { size: 27, scale: s, color: style.text || '#ffffff', fill: null } }));
   if (logo) els.push(newElement('image', { name: 'Your logo', asset: 'brand:logo', box: box(390, L.foot - 55, 300, 70), style: { fit: 'contain', focus: [0.5, 0.5], radius: 0, stroke: null, strokeW: 0, shadow: false } }));

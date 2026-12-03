@@ -34,7 +34,7 @@ import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
-import { forecastParts, postParts, briefingParts } from '../studio/composition/convert';
+import { forecastParts, postParts, briefingParts, calloutSig } from '../studio/composition/convert';
 import { drawBriefingFacts } from '../studio/briefing';
 import { drawPostLegend } from '../studio/posts';
 import { designFrom, applyDesign } from '../studio/composition/designs';
@@ -1734,6 +1734,41 @@ export default function Studio() {
     }
     if (Object.keys(patches).length) setComp(applyCommand(doc, { type: 'updateMany', patches }));
   }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A customized briefing's callouts follow the data too: switch to another alert (or its
+  // area moves) and each callout takes the new data's words, color and spot; one the new
+  // data doesn't have goes. While the data is the same, your wording and style stay.
+  useEffect(() => {
+    const tp = video?.parts;
+    const doc = compRef.current;
+    if (!tp || !doc?.elements.some((e) => (e.type === 'callout' && e.source?.template === 'callout') || e.dataColor)) return;
+    const now = (tp.callouts || []).filter((c) => c.text);
+    const patches = {};
+    const gone = [];
+    // The header's accent bar, banner and second line: in the new data's color, unless you've recolored them.
+    if (tp.color)
+      for (const e of doc.elements) {
+        if (!e.dataColor || e.dataColor === tp.color) continue;
+        const key = e.type === 'text' ? 'color' : 'fill';
+        if (String(e.style?.[key] || '').toLowerCase() === e.dataColor.toLowerCase()) patches[e.id] = { dataColor: tp.color, style: { [key]: tp.color } };
+        else patches[e.id] = { dataColor: tp.color }; // yours: left as you made it
+      }
+    for (const e of doc.elements) {
+      if (e.type !== 'callout' || e.source?.template !== 'callout') continue;
+      const c = now[e.source.i];
+      if (!c) {
+        gone.push(e.id);
+        continue;
+      }
+      const sig = calloutSig(tp.title, c);
+      const color = c.color || tp.color || null;
+      if (sig !== e.source.sig) patches[e.id] = { text: c.text, at: c.at, source: { ...e.source, sig, color }, style: { accent: color || e.style?.accent } };
+      else if (color && color !== e.source.color) patches[e.id] = { source: { ...e.source, color }, style: { accent: color } }; // your alert color
+    }
+    let next = doc;
+    if (Object.keys(patches).length) next = applyCommand(next, { type: 'updateMany', patches });
+    if (gone.length) next = applyCommand(next, { type: 'remove', ids: gone });
+    if (next !== doc) setComp(next);
+  }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
   const videoNow = useRef(null);
   videoNow.current = video;
   const boundText = (el) => {
@@ -1814,7 +1849,6 @@ export default function Studio() {
       size: [canvas.current.width, canvas.current.height],
       format: shapeNow.current,
       elements: compEditor.view(compRef.current),
-      templateCredit: video?.forecast || thumbMode || !templateShown() || layoutNow() ? null : creditBox(),
       hasWords: (el) => !!boundText(el),
       background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
     }).concat(wordingIssues(), dataIssues());
@@ -4573,7 +4607,7 @@ export default function Studio() {
     markUser();
     setComp({ ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
     compEditor.actions.clear();
-    setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation, times and credit stay required. Undo (Ctrl+Z) puts the template back.');
+    setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation and times stay required. Undo (Ctrl+Z) puts the template back.');
   };
   // ---------- Your designs and components (designs.js), kept in this browser.
   const saveDesign = async (kind) => {
@@ -4641,7 +4675,7 @@ export default function Studio() {
     markUser();
     setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
     compEditor.actions.clear();
-    setMessage("Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data; the credit stays required. Undo (Ctrl+Z) puts the template back.");
+    setMessage("Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data. Undo (Ctrl+Z) puts the template back.");
   };
   // A briefing as parts, in every shape; its callouts become callout elements on their places.
   const customizeBriefing = () => {
@@ -4682,7 +4716,7 @@ export default function Studio() {
     markUser();
     setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
     compEditor.actions.clear();
-    setMessage('Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves; the credit stays required. Undo (Ctrl+Z) puts the template back.');
+    setMessage('Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves. Undo (Ctrl+Z) puts the template back.');
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
