@@ -90,6 +90,7 @@ import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
 import { referenceOf, loadReference, radarSiteFor, satelliteBackdrop, REFERENCES } from '../studio/forecast/references';
 import { createMapData } from '../studio/composition/mapData';
 import { applyCommand } from '../studio/composition/commands';
+import { textStylePatches } from '../studio/composition/restyle';
 import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
@@ -230,12 +231,22 @@ export default function Studio() {
   const tplGroup = TEMPLATES.find((x) => x.id === template).group;
   const group = thumbMode ? 'posts' : tplGroup;
   const [style, setStyleState] = useState(() => ({ ...DEFAULT_STYLE, ...remembered('ws.studio.style', {}) }));
-  const setTextStyle = (patch) =>
-    setStyleState((st) => {
+  const setTextStyle = (patch) => {
+    // A customized layout: each element has its own font, sizes and colors, so the change goes
+    // to them too (one undo step), or it would show nowhere.
+    if (compRef.current.elements.length && !templateShown()) {
+      const patches = textStylePatches(compRef.current, style, patch);
+      if (Object.keys(patches).length) {
+        markUser();
+        setComp(applyCommand(compRef.current, { type: 'updateMany', patches }));
+      }
+    }
+    return setStyleState((st) => {
       const next = { ...st, ...patch };
       remember('ws.studio.style', next);
       return next;
     });
+  };
   // Brand kits, shared with the site's post makers (brand/kits.js): the active one brands
   // everything here and there; none = the Weather Spectrum look. Another tab picking a
   // kit applies its look here too.
@@ -3472,7 +3483,7 @@ export default function Studio() {
           rows={Math.min(4, Math.max(2, parts.factLines.length))}
           maxLength={400}
           placeholder={parts.factLines.join('\n')}
-          className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+          className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500"
           aria-label="Facts"
         />
         <span className="mt-0.5 block text-[11px] text-slate-500">One fact per line. Yours stay as typed when the data updates. {note}</span>
@@ -4751,9 +4762,7 @@ export default function Studio() {
       if (!have('validity')) els.push(newElement('validity', { name: 'Forecast times', source: { forecast: true }, box: { x: map.box.x, y: Math.min(canvas.current.height - 46 * u, els[2].box.y + els[2].box.h + 8 * u), w: map.box.w, h: 40 * u }, style: { size: 20 * u, weight: 600, color: '#fbbf24', fill: 'rgba(8,12,22,0.85)', align: 'center', padding: 8 * u, radius: 10 * u, fit: 'shrink' } }));
     }
     addElements(els);
-    setSheet(null);
-    // Its settings come into view (they're near the bottom of the panel, under the template's).
-    setTimeout(() => document.querySelector('[aria-label="Selection"], [aria-label$=" properties"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150);
+    setSheet(null); // (it comes selected: the panel shows just its settings)
   };
   // A picture or clip already in this project, added again.
   const reuseAsset = (a) => {
@@ -4984,47 +4993,108 @@ export default function Studio() {
       )}
     </div>
   );
+  // What has to be fixed before saving (each opens its element). Shown with the template's settings
+  // and while editing an element, so picking a problem never hides the list.
+  const issuesList =
+    video?.draw &&
+    !thumbMode &&
+    (() => {
+      const issues = frameIssues(false);
+      return issues.length ? (
+        <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
+          {issues.map((p) => (
+            <li key={p.id + p.message}>
+              <button type="button" className={`text-left hover:underline ${selIds.includes(p.id) ? 'font-semibold text-amber-100' : ''}`} onClick={() => compEditor.actions.select([p.id])}>
+                {p.message}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null;
+    })();
   const layerControls = (
     <div className="space-y-3">
       {addBar}
-      {video?.draw && !thumbMode && (() => {
-        const issues = frameIssues(false);
-        return issues.length ? (
-          <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
-            {issues.map((p) => (
-              <li key={p.id + p.message}>
-                <button type="button" className="text-left hover:underline" onClick={() => compEditor.actions.select([p.id])}>
-                  {p.message}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null;
-      })()}
+      {issuesList}
       {userEls.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={chip(false)} onClick={() => saveDesign('layout')} title="Keep this arrangement to apply to other pieces (Elements > Yours)">
             Save layout as my design
           </button>
-          {selIds.length > 0 && (
-            <button type="button" className={chip(false)} onClick={() => saveDesign('component')} title="Keep the selected element or group to reuse (Elements > Yours)">
-              Save selection as a component
-            </button>
-          )}
         </div>
       )}
       <LayerList editor={compEditor} doc={cdoc} selIds={selIds} />
+      <p className="text-[11px] leading-snug text-slate-500">
+        Click an element to edit it: its settings open here on their own (Shift adds to the selection). Drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
+      </p>
+    </div>
+  );
+
+  // ---------- The panel while elements are selected: only their settings (another element
+  // swaps them; Done or an empty spot on the canvas goes back to the template's settings).
+  const editing = selIds.length > 0 && !!video?.draw && !thumbMode;
+  const selEls = editing ? selIds.map((id) => compEditor.view(cdoc).find((e) => e.id === id)).filter(Boolean) : [];
+  const oneEl = selEls.length === 1 ? selEls[0] : null;
+  const bound = oneEl?.source?.template;
+  const tpl = video?.parts;
+  // The words an element shows, where they're set: a title's wording, the facts.
+  const elementWords =
+    tpl && (bound === 'title' || bound === 'subtitle') ? (
+      <div className="space-y-1.5 rounded-lg border border-slate-800 p-2.5" aria-label="Words">
+        <input
+          value={brief.title}
+          onChange={(e) => setBrief((b) => ({ ...b, title: e.target.value }))}
+          maxLength={80}
+          placeholder={video.defaults?.title || tpl.title}
+          className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+          aria-label="Title"
+        />
+        <input
+          value={brief.subtitle}
+          onChange={(e) => setBrief((b) => ({ ...b, subtitle: e.target.value }))}
+          maxLength={90}
+          placeholder={video.defaults?.subtitle || tpl.subtitle || 'Second line'}
+          className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+          aria-label="Second line"
+        />
+        <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words, which follow the data.</p>
+      </div>
+    ) : tpl && (bound === 'fact' || (oneEl?.type === 'legend' && oneEl.source?.template && tpl.kind === 'briefing')) ? (
+      <div className="rounded-lg border border-slate-800 p-2.5">{factsBox(tpl, tpl.kind === 'post' ? `Up to ${factRoom(tpl.factLines)} ${factRoom(tpl.factLines) === 1 ? 'line shows' : 'lines show'}; more are left out.` : '')}</div>
+    ) : null;
+  const elementPanel = editing && (
+    <div className="space-y-3 px-4 py-3" aria-label="Edit element">
+      <div className="flex items-center gap-2">
+        {/* (Phones: the sheet's own title says "Edit element".) */}
+        <p className={`min-w-0 flex-1 truncate text-base font-semibold text-white ${selEls.length > 1 ? '' : 'hidden lg:block'}`}>{selEls.length > 1 ? `${selEls.length} elements` : 'Edit element'}</p>
+        <button type="button" className={`${chip(false)} ml-auto`} onClick={() => compEditor.actions.select([])} title="Back to the template's settings">
+          Done
+        </button>
+      </div>
+      {issuesList}
+      {elementWords}
       <PaletteContext.Provider value={brandPalette}>
         <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} stats={statsApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
       </PaletteContext.Provider>
-      <p className="text-[11px] leading-snug text-slate-500">
-        Click an element to select it (Shift adds to the selection), drag to move it (it snaps to the middle, the edges and other elements; hold Alt to place it freely), drag a handle to resize or the round handle to rotate. Drag on an empty spot to select several. Arrow keys nudge, Ctrl+D duplicates, Ctrl+G groups, Delete removes. The template&apos;s map and data underneath stay locked.
-      </p>
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" className={chip(false)} onClick={() => saveDesign('component')} title="Keep the selected element or group to reuse (Elements > Yours)">
+          Save selection as a component
+        </button>
+        {userEls.length > 0 && (
+          <button type="button" className={chip(false)} onClick={() => saveDesign('layout')} title="Keep this arrangement to apply to other pieces (Elements > Yours)">
+            Save layout as my design
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">Click another element to edit it instead, or an empty spot (or Done) for the template&apos;s settings.</p>
     </div>
   );
 
   const styleControls = (
     <div className="space-y-2.5">
+      {cdoc.elements.length > 0 && !templateShown() && (
+        <p className="text-[11px] leading-snug text-slate-500">Changes every element with text at once. To change just one, click it on the picture.</p>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {[...FONTS, ...(kit?.font ? [kitFontDef(kit)] : [])].map((f) => (
           <button key={f.id} type="button" className={chip(style.font === f.id)} onClick={() => setTextStyle({ font: f.id })}>
@@ -5614,7 +5684,12 @@ export default function Studio() {
           {sheetHead(sheet === 'export' ? 'Save and export' : selIds.length ? 'Edit element' : 'Properties')}
           <div className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize lg:block" onPointerDown={dragPanel('right')} role="separator" aria-orientation="vertical" aria-label="Properties width" />
           {/* (Export on a phone: only the saving part.) */}
-          <div className={`min-h-0 flex-1 overflow-y-auto ${sheet === 'export' ? 'hidden lg:block' : ''}`}>
+          {/* A new key each time: the panel opens at its top (the element's settings, or the template's). */}
+          <div key={editing ? `edit:${selIds.join(',')}` : 'panel'} className={`min-h-0 flex-1 overflow-y-auto ${sheet === 'export' ? 'hidden lg:block' : ''}`}>
+            {editing ? (
+              elementPanel
+            ) : (
+            <>
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
               <p className="text-xs text-slate-500">{formatText}</p>
@@ -5827,8 +5902,13 @@ export default function Studio() {
               {(kitError || kitLoadError) && <p className="text-xs text-amber-300">{kitError || kitLoadError}</p>}
               <p className="text-[11px] leading-snug text-slate-500">Picking a kit applies its logo, name, colors, font and defaults. Kits are saved in this browser. Branding never changes the data or the source credit.</p>
             </Section>
+            </>
+            )}
           </div>
-          <div className="border-t border-slate-800 bg-slate-950 px-4 py-3" data-export>{exportBlock}</div>
+          {/* Phones: saving has its own tab, so editing gets the whole sheet. */}
+          <div className={`border-t border-slate-800 bg-slate-950 px-4 py-3 ${sheet === 'properties' ? 'hidden lg:block' : ''}`} data-export>
+            {exportBlock}
+          </div>
         </aside>
       </div>
       {kitEditor && (
@@ -5882,9 +5962,7 @@ export default function Studio() {
             type="button"
             aria-pressed={sheet === id}
             onClick={() => {
-              setSheet(sheet === id ? null : id);
-              // Edit element: open at the selected element's own settings (they're under the template's).
-              if (id === 'properties' && sheet !== id && selIds.length) setTimeout(() => document.querySelector('[aria-label="Selection"], [aria-label$=" properties"]')?.scrollIntoView({ block: 'start' }), 120);
+              setSheet(sheet === id ? null : id); // (Edit element: the panel shows just that element's settings)
             }}
             className={`my-1 flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${sheet === id ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400 active:bg-slate-800'}`}
           >

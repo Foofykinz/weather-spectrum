@@ -383,7 +383,20 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
       )}
       {(el.type === 'text' || el.type === 'value' || el.type === 'credit' || (isProtected && el.type !== 'legend')) && (
         <Group title="Text">
-          {el.type === 'text' && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
+          {/* Words that come from the data (a template's title, facts or credit; a forecast's title; your brand
+              name) are set where they come from, not here: a box here would change nothing. */}
+          {el.type === 'text' && (el.source?.template || el.source?.forecast || el.source?.brand) && (
+            <p className="text-[11px] leading-snug text-slate-400">
+              {el.source?.brand
+                ? 'Your brand name, from the brand kit.'
+                : el.source?.forecast
+                  ? 'Its words come from your forecast: change them in its details.'
+                  : ['title', 'subtitle', 'fact'].includes(el.source?.template)
+                    ? 'Its words come from the data and follow it. Change them above or double-click them on the picture.'
+                    : 'Its words come from the data and follow it.'}
+            </p>
+          )}
+          {el.type === 'text' && !(el.source?.template || el.source?.forecast || el.source?.brand) && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
           {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}
           {fonts.length > 0 && (
             <label className="flex items-center gap-2 text-xs text-slate-300">

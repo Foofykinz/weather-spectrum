@@ -18,6 +18,7 @@ import { newForecast } from '../src/studio/forecast/model.js';
 import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
 import { revise } from '../src/studio/projects.js';
+import { textStylePatches } from '../src/studio/composition/restyle.js';
 import { checkBackup, packBackup, readBackup, crc32, BACKUP_FORMAT, BACKUP_VERSION } from '../src/studio/backup.js';
 import { projectIndexOf } from '../src/studio/db.js';
 import { windowAt, poseAt, posedBox, poseFor, keyed, mixView, withKey } from '../src/studio/composition/animate.js';
@@ -1041,6 +1042,33 @@ atest('projects: every save gets a new revision and records the one it replaced'
   assert.deepEqual([second.rev, second.baseRev, second.name], ['r2', 'r1', 'A2']);
   assert.notEqual(revise(second, second).rev, 'r2', 'a new id by default');
   assert.equal(projectIndexOf(second).rev, 'r2');
+});
+
+test('Text style on a customized layout reaches the elements (font, sizes, colors with their fades, background)', () => {
+  const doc = {
+    elements: [
+      { id: 'bg', type: 'rect', role: 'background', style: { gradient: { angle: 90, stops: [[0, '#0b1220'], [1, 'rgb(18,26,42)']] } } },
+      { id: 't', type: 'text', source: { template: 'title' }, style: { font: 'inter', size: 62, color: '#ffffff' } },
+      { id: 'f2', type: 'text', source: { template: 'fact', i: 1 }, style: { font: 'inter', size: 34, color: 'rgba(255,255,255,0.82)' } },
+      { id: 'c', type: 'credit', source: { template: 'credit' }, style: { font: 'inter', size: 24, color: 'rgba(255,255,255,0.6)' } },
+      { id: 'm', type: 'map', style: { radius: 0 } },
+      { id: 'v', type: 'value', style: { font: 'inter', size: 40, color: '#38bdf8' } },
+    ],
+  };
+  const before = { font: 'inter', titleScale: 1, textScale: 1, title: '#ffffff', text: '#ffffff' };
+  const f = textStylePatches(doc, before, { font: 'bebas' });
+  assert.deepEqual(Object.keys(f).sort(), ['c', 'f2', 't', 'v'], 'every element with words, not the map or background');
+  assert.equal(f.t.style.font, 'bebas');
+  const z = textStylePatches(doc, before, { titleScale: 1.15 });
+  assert.equal(z.t.style.size, 71.3);
+  assert.equal(z.f2, undefined, 'the title size leaves the other text alone');
+  const c = textStylePatches(doc, before, { text: '#fde047' });
+  assert.equal(c.f2.style.color, 'rgba(253,224,71,0.82)', 'a faded line stays faded');
+  assert.equal(c.c.style.color, 'rgba(253,224,71,0.6)');
+  assert.equal(c.t, undefined, 'the title has its own color');
+  assert.equal(c.v, undefined, 'numbers keep the accent');
+  const b = textStylePatches(doc, before, { bg: '#000000' });
+  assert.deepEqual(b.bg.style.gradient.stops, [[0, '#000000'], [1, 'rgb(6,6,6)']]);
 });
 
 for (const [name, fn] of asyncTests) {

@@ -10,11 +10,8 @@
 
 import { newElement, newId } from './document.js';
 import { paneRects } from '../layouts.js';
+import { lighter } from './restyle.js'; // the background's second color (shared with Text style changes)
 
-const lighter = (hex) => {
-  const n = parseInt(String(hex || '#0b1220').replace('#', ''), 16);
-  return `rgb(${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.min(255, Math.round(v * 1.12 + 6))).join(',')})`;
-};
 
 // badgeText: the designation's words (its badge hugs them, as the template's does; about 15 px a letter at 24 px with spacing).
 // A forecast post (severe risk, rain, flooding rain, snow and ice, highs and
