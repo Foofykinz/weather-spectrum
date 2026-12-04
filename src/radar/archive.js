@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { listLevel3Before, fetchLevel3Key } from './providers/level3';
 import { listLevel2Before, fetchLevel2Key } from './providers/level2';
 import { glRadarSupported } from './gl/support';
+import { useRefPalette } from './palettes';
 
 // Past radar: the real scans at or before a chosen time.
 //  - Single-radar products: the archived NOAA Level III files themselves,
@@ -87,7 +88,8 @@ async function runFrames(keys, signal, onProgress, load) {
 // { status: 'idle' | 'loading' | 'ok' | 'error', frames, progress: [done, total], error }
 export function useArchive(product, site, tilt, end, count = ARCHIVE_FRAMES) {
   const [state, setState] = useState({ status: 'idle' });
-  const key = end && product?.archive && (product.scope !== 'site' || site) ? `${product.id}|${site?.id || ''}|${tilt || ''}|${end.getTime()}|${count}` : '';
+  const palette = useRefPalette(); // a color table change redraws the scans
+  const key = end && product?.archive && (product.scope !== 'site' || site) ? `${product.id}|${site?.id || ''}|${tilt || ''}|${end.getTime()}|${count}|${palette}` : '';
   useEffect(() => {
     if (!key) {
       setState({ status: 'idle' });

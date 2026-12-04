@@ -95,7 +95,7 @@ export async function listLevel2LiveTilts(site, moment, signal) {
 
 const liveLast = new Map(); // icao|moment|tilt -> { cutKey, result }
 export async function fetchLevel2Live(site, moment, colors, signal, { tilt, drawSize: size } = {}) {
-  const id = `${site.icao}|${moment}|${tilt || ''}`;
+  const id = `${site.icao}|${moment}|${tilt || ''}|${colors?.id || ''}`; // each color table its own drawing
   const last = liveLast.get(id);
   let out;
   try {
@@ -144,7 +144,7 @@ export async function fetchLevel2Latest(site, moment, colors, signal, { tilt, dr
 
 export function fetchLevel2Key(key, moment, colors, { tilt, drawSize: size } = {}) {
   const maxSize = size || drawSize();
-  const id = `${key}|${moment}|${tilt || ''}@${maxSize}`;
+  const id = `${key}|${moment}|${tilt || ''}@${maxSize}${colors?.id ? `#${colors.id}` : ''}`;
   if (!results.has(id)) {
     const job = call({ type: 'sweep', key, moment, tilt, colors, maxSize }).then((out) => toResult(out, colors, out.cutKey));
     job.catch(() => results.delete(id));

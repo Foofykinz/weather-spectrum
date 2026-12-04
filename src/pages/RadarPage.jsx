@@ -16,6 +16,7 @@ import GlmStatus from '../components/radar/GlmStatus';
 import WarningsStatus from '../components/radar/WarningsStatus';
 import PastPicker from '../components/radar/PastPicker';
 import { useArchive, loadArchive, timeFromParam, timeToParam } from '../radar/archive';
+import { useRefPalette } from '../radar/palettes';
 import { getProduct, DEFAULT_PRODUCT_ID, LEVEL3_TILTS, archiveProductId } from '../radar/products';
 import { getStation, nearestStation } from '../radar/stations';
 import { useRadarFrame, useNow } from '../radar/useRadarFrame';
@@ -223,7 +224,9 @@ function SingleRadar() {
   };
 
   // A loop belongs to one product + radar; leaving either returns to live.
-  useEffect(() => stopLoop, [product.id, station?.id, tilt, stopLoop]);
+  // A color table change also ends it (its frames were drawn in the old colors).
+  const palette = useRefPalette();
+  useEffect(() => stopLoop, [product.id, station?.id, tilt, palette, stopLoop]);
 
   useEffect(() => {
     if (!anim?.playing) return undefined;

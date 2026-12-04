@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Info } from 'lucide-react';
-import { LEGENDS, legendGradient, rampGradient, tickPosition, radarMode } from '../../radar/legends';
+import { legendFor } from '../../radar/palettes';
+import { legendGradient, rampGradient, tickPosition, radarMode } from '../../radar/legends';
 
 const box = 'ws-glass rounded-lg border border-slate-700/80 bg-slate-900/85 backdrop-blur px-3 pt-2 pb-1.5 shadow-lg';
 
@@ -145,7 +146,7 @@ function LevelsLegend({ legend, frame }) {
 // compact: smaller box with no notes at all (multi-panel views, embeds).
 export default function RadarLegend({ product, frame, compact = false }) {
   const [info, setInfo] = useState(false);
-  const legend = LEGENDS[product.legend];
+  const legend = legendFor(product.legend);
   if (!legend) return null;
   const hasNote = !compact && (legend.note || legend.type === 'levels');
   const cls = compact

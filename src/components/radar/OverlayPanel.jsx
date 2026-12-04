@@ -1,6 +1,8 @@
 import React from 'react';
 import { X, Zap, AlertTriangle, Target, Snowflake, Thermometer, Palette, Map as MapIcon, MessageSquare, Shield } from 'lucide-react';
 import { STYLE_GROUPS, defaultColor, defaultFill } from '../../radar/alertStyle';
+import { REF_PALETTES, bandsOf, setRefPalette, useRefPalette } from '../../radar/palettes';
+import { legendGradient } from '../../radar/legends';
 
 // Everything drawn on top of the radar, in one place: warnings, storm markers,
 // lightning, wind and winter alerts, and airport station readings.
@@ -151,8 +153,44 @@ export default function OverlayPanel({ open, onClose, warnings, watches = true, 
           </div>
         </li>
       </ul>
+      <RadarColors />
       {alertStyle && <ColorSettings alertStyle={alertStyle} onAlertStyle={onAlertStyle} />}
     </div>
+  );
+}
+
+// The reflectivity color table (saved in this browser). Each is a published table,
+// and the legend and posts use the same one.
+function RadarColors() {
+  const current = useRefPalette();
+  const chosen = REF_PALETTES.find((p) => p.id === current);
+  return (
+    <details className="border-t border-slate-700/80">
+      <summary className="flex cursor-pointer items-center gap-3 px-3 py-2.5 font-semibold text-slate-300 hover:bg-slate-800/70">
+        <Palette className="h-4 w-4 shrink-0 text-slate-500" />
+        <span className="flex-1">Reflectivity colors</span>
+        {current !== 'standard' && <span className="text-xs font-normal text-sky-300">{chosen.label}</span>}
+      </summary>
+      <div className="space-y-2 px-3 pb-3">
+        <p className="text-xs leading-snug text-slate-400">The values are the same; only the colors change. Used on the map, the legend and posts, and saved in this browser. Other products keep their NWS colors.</p>
+        <div role="radiogroup" aria-label="Reflectivity colors" className="space-y-1">
+          {REF_PALETTES.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={current === p.id}
+              onClick={() => setRefPalette(p.id)}
+              className={`block w-full rounded-md border px-2 py-1.5 text-left ${current === p.id ? 'border-sky-400/60 bg-sky-400/10' : 'border-slate-700 hover:bg-slate-800/70'}`}
+            >
+              <span className={`block text-xs font-semibold ${current === p.id ? 'text-sky-200' : 'text-slate-200'}`}>{p.label}</span>
+              <span className="mt-1 block h-2.5 rounded-sm" style={{ background: legendGradient({ stops: bandsOf(p.id), max: 80 }) }} />
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] leading-snug text-slate-500">{chosen.source}</p>
+      </div>
+    </details>
   );
 }
 

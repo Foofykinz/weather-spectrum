@@ -243,6 +243,24 @@ test("mesoscale: the service's placeholder when none are in effect isn't drawn",
   assert.deepEqual(list, []);
 });
 
+test('reflectivity color tables: as published, in order, one color per band', async () => {
+  const { readFileSync } = await import('node:fs');
+  const t = JSON.parse(readFileSync(new URL('../src/radar/data/ref-palettes.json', import.meta.url), 'utf8'));
+  assert.equal(t['storm-clear'].stops.length, 194); // MetPy NWSStormClearReflectivity.tbl
+  assert.deepEqual(t['storm-clear'].stops[0][0], -20);
+  assert.equal(t['storm-clear'].stops[1][0] - t['storm-clear'].stops[0][0], 0.5);
+  assert.equal(t.chase.stops.length, 256); // cmweather ChaseSpectral as a 256-color matplotlib table
+  assert.equal(t.chase.stops[0][0], -10);
+  assert.ok(Math.abs(t.chase.stops.at(-1)[0] - (60 - 70 / 256)) < 1e-3);
+  for (const k of ['storm-clear', 'chase']) {
+    assert.ok(t[k].source && t[k].label);
+    t[k].stops.forEach(([v, c], i) => {
+      assert.match(c, /^#[0-9a-f]{6}$/);
+      if (i) assert.ok(v > t[k].stops[i - 1][0]);
+    });
+  }
+});
+
 for (const [name, fn] of tests) {
   try {
     await fn();

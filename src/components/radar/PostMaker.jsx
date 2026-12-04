@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Copy, Share2, X, Layers } from 'lucide-react';
-import { LEGENDS } from '../../radar/legends';
+import { legendFor } from '../../radar/palettes';
 import {
   SIZES,
   STYLES,
@@ -117,7 +117,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const [paneLegends, setPaneLegends] = useState({});
   useEffect(() => {
     for (const p of base.panes || []) {
-      const lg = LEGENDS[p.product.legend];
+      const lg = legendFor(p.product.legend);
       if (lg?.type !== 'image' || paneLegends[p.product.legend]) continue;
       const img = new Image();
       img.onload = () => setPaneLegends((m) => ({ ...m, [p.product.legend]: img }));
@@ -164,7 +164,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   }, [top?.key, top?.motion, towns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const legend = LEGENDS[base.product.legend];
+    const legend = legendFor(base.product.legend);
     if (legend?.type !== 'image') return;
     const img = new Image();
     img.onload = () => setLegendImg(img);

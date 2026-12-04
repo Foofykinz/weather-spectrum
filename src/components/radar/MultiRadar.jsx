@@ -13,6 +13,7 @@ import { useWarningsHistory } from '../../radar/useWarningsHistory';
 import { RADAR_PRODUCTS, getProduct, productGroups, LEVEL3_TILTS, menuProductId } from '../../radar/products';
 import { STATIONS } from '../../radar/stations';
 import { useRadarFrame, freshnessOf } from '../../radar/useRadarFrame';
+import { useRefPalette } from '../../radar/palettes';
 import { snapshotMap } from '../../radar/snapshot';
 import PostMaker from './PostMaker';
 
@@ -193,7 +194,8 @@ export default function MultiRadar({ layout, params, updateParams, station, onSe
     req.current?.abort();
     setAnim(null);
   }, []);
-  useEffect(() => stopLoop, [panelKey, station?.id, layout, stopLoop]);
+  const palette = useRefPalette(); // a color table change ends the loop (drawn in the old colors)
+  useEffect(() => stopLoop, [panelKey, station?.id, layout, palette, stopLoop]);
 
   const startLoop = async () => {
     req.current?.abort();

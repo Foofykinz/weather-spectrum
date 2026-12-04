@@ -177,7 +177,7 @@ export async function fetchLevel3Latest(site, code, colors, signal, { drawSize: 
 // One specific archived file (e.g. from listLevel3Before), decoded and drawn.
 export function fetchLevel3Key(key, colors, { drawSize: size } = {}) {
   const maxSize = size || drawSize();
-  const cacheKey = `${key}@${maxSize}`;
+  const cacheKey = `${key}@${maxSize}${colors?.id ? `#${colors.id}` : ''}`; // each color table its own drawing
   if (cache.has(cacheKey)) return cache.get(cacheKey);
   if (!inflight.has(cacheKey)) {
     const job = processScan(key, colors, maxSize).finally(() => inflight.delete(cacheKey));
@@ -187,7 +187,7 @@ export function fetchLevel3Key(key, colors, { drawSize: size } = {}) {
 }
 
 async function processScan(key, colors, maxSize) {
-  const cacheKey = `${key}@${maxSize}`;
+  const cacheKey = `${key}@${maxSize}${colors?.id ? `#${colors.id}` : ''}`;
 
   const t0 = performance.now();
   // Not cancellable: the result is shared through the cache and in-flight map.

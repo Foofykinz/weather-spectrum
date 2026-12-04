@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useRefPalette } from './palettes';
 
 // Keeps track of the newest scan for one product (and station, if needed).
 //
@@ -15,9 +16,10 @@ export function useRadarFrame(product, site, tilt, drawSize, paused = false) {
   const [frame, setFrame] = useState({ status: 'loading' });
   const lastValid = useRef(null);
   const siteId = site?.id;
+  const palette = useRefPalette(); // a color table change redraws the scan
   // Which product + station (+ tilt) a result belongs to. Results for anything
   // else (e.g. in the instant after switching products) are never shown.
-  const key = `${product.id}:${siteId || ''}:${tilt || ''}`;
+  const key = `${product.id}:${siteId || ''}:${tilt || ''}:${palette}`;
   const needsStation = product.scope === 'site' && !site;
 
   useEffect(() => {
@@ -77,7 +79,7 @@ export function useRadarFrame(product, site, tilt, drawSize, paused = false) {
       controller?.abort();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [product, siteId, tilt, paused]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [product, siteId, tilt, paused, palette]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (frame.key !== key) return { status: needsStation ? 'needs-station' : 'loading', key };
   return frame;

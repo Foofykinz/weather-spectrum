@@ -40,6 +40,7 @@ import nwsKdpColors from './level3/nws-kdp-colors.json';
 import nwsEetColors from './level3/nws-eet-colors.json';
 import nwsDvlColors from './level3/nws-dvl-colors.json';
 import { LEGENDS } from './legends';
+import { refColors, mosaicRecolor } from './palettes';
 import nwsVelColors from './level3/nws-vel-colors.json';
 
 const MS_TO_KT = 1.943844;
@@ -72,6 +73,13 @@ const OLD_LETTER = { B: 'Q', G: 'U' };
 // Site reflectivity is drawn with the same color scale as the national
 // mosaic and IEM loop frames, so colors mean the same thing everywhere.
 const IEM_REF_COLORS = { stops: LEGENDS['iem-n0q-dbz'].stops, belowFirstTransparent: true };
+// Reflectivity follows the color choice (radar/palettes.js); other products keep their tables.
+const refOr = (c) => (c === IEM_REF_COLORS ? refColors(c) : c);
+// The mosaic and IEM's site tiles: recolored pixel by pixel when another table is chosen.
+const recolored = (layer) => {
+  const recolor = mosaicRecolor();
+  return recolor ? { ...layer, recolor } : layer;
+};
 
 // Tilt-selectable products decoded in the browser from NOAA Level III data
 // (153 super-res reflectivity, 154 super-res velocity, 161 CC, 159 ZDR,
@@ -91,9 +99,14 @@ function level3Tilt({ id, letter, colors, name, short, group = 'Dual-Pol', descr
     source: 'NOAA Level III',
     tiltLetter: letter,
     layer: (_site, _t, details) => ({ kind: 'canvas', canvas: details.canvas, bounds: details.bounds, radial: details.radial }),
-    latest: (site, signal, { tilt = 'N0', drawSize } = {}) => fetchLevel3Latest(site, `${tilt}${letter}`, colors, signal, { drawSize }),
+    latest: (site, signal, { tilt = 'N0', drawSize } = {}) => fetchLevel3Latest(site, `${tilt}${letter}`, refOr(colors), signal, { drawSize }),
     // Before spring 2022 the archive has the older 1 km reflectivity (Q) and 1° velocity (U) forms.
-    archive: { level3: (tilt = 'N0') => [`${tilt}${letter}`, ...(OLD_LETTER[letter] ? [`${tilt}${OLD_LETTER[letter]}`] : [])], colors },
+    archive: {
+      level3: (tilt = 'N0') => [`${tilt}${letter}`, ...(OLD_LETTER[letter] ? [`${tilt}${OLD_LETTER[letter]}`] : [])],
+      get colors() {
+        return refOr(colors);
+      },
+    },
     probe: probeLevel3,
     probeFormat,
     // Files reach the archive ~3-4 min after the scan; listing checks are ~1 KB.
@@ -117,7 +130,7 @@ export const RADAR_PRODUCTS = [
     elevation: null,
     resolution: 'National mosaic',
     source: 'IEM',
-    layer: (_site, t) => withBounds(iemXyzLayer('USCOMP', 'N0Q', t), MOSAIC_BOUNDS),
+    layer: (_site, t) => recolored(withBounds(iemXyzLayer('USCOMP', 'N0Q', t), MOSAIC_BOUNDS)),
     latest: (_site, signal) => fetchIemLatest('USCOMP', 'N0Q', signal),
     frames: (_site, n, signal) => fetchIemScanTimes('USCOMP', 'N0Q', n, signal),
     archive: { times: (_site, end, n, signal) => fetchIemScanTimes('USCOMP', 'N0Q', n, signal, end) },
@@ -167,9 +180,14 @@ export const RADAR_PRODUCTS = [
     layer: (site, t, details) =>
       details?.canvas
         ? { kind: 'canvas', canvas: details.canvas, bounds: details.bounds, radial: details.radial }
-        : withBounds(iemXyzLayer(site.id, 'N0B', t), siteBounds(site)),
-    latest: (site, signal, { drawSize } = {}) => fetchLevel3Latest(site, 'N0B', IEM_REF_COLORS, signal, { drawSize }),
-    archive: { level3: () => ['N0B', 'N0Q'], colors: IEM_REF_COLORS },
+        : recolored(withBounds(iemXyzLayer(site.id, 'N0B', t), siteBounds(site))),
+    latest: (site, signal, { drawSize } = {}) => fetchLevel3Latest(site, 'N0B', refOr(IEM_REF_COLORS), signal, { drawSize }),
+    archive: {
+      level3: () => ['N0B', 'N0Q'],
+      get colors() {
+        return refOr(IEM_REF_COLORS);
+      },
+    },
     frames: (site, n, signal) => fetchIemScanTimes(site.id, 'N0B', n, signal),
     probe: probeLevel3,
     probeFormat: (v) => `${v.toFixed(1)} dBZ`,
@@ -403,9 +421,14 @@ function level2Product({ id, moment, colors, name, short, description, legend, p
     listTilts: (site, signal) => listLevel2LiveTilts(site, moment, signal),
     layer: (_site, _t, details) => ({ kind: 'canvas', canvas: details.canvas, bounds: details.bounds, radial: details.radial }),
     // Real-time chunk feed: each tilt appears as soon as the radar finishes it.
-    latest: (site, signal, { tilt, drawSize } = {}) => fetchLevel2Live(site, moment, colors, signal, { tilt, drawSize }),
+    latest: (site, signal, { tilt, drawSize } = {}) => fetchLevel2Live(site, moment, refOr(colors), signal, { tilt, drawSize }),
     // Loops and past radar: archived volumes, read only as far as the tilt.
-    archive: { level2: moment, colors },
+    archive: {
+      level2: moment,
+      get colors() {
+        return refOr(colors);
+      },
+    },
     probe: probeLevel3,
     probeFormat,
     pollSeconds: 30,

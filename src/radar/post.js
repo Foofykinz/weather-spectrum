@@ -4,7 +4,8 @@
 // storms is described beyond what those say.
 
 import { warningsAt, watchesAtPoint } from './providers/warnings';
-import { LEGENDS, radarMode } from './legends';
+import { radarMode } from './legends';
+import { legendFor } from './palettes';
 import { postTheme, logoSize, withAlpha } from '../brand/brand';
 import { headerStyle, headerText, headerFill, headerBgLight, drawAccent } from './postHeader';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
@@ -501,7 +502,7 @@ function legendBands(legend, frame) {
 
 const LEGEND_H = 84; // height of the color scale box
 function drawLegend(ctx, info, x, y, w, font, legendImg) {
-  const legend = LEGENDS[info.product.legend];
+  const legend = legendFor(info.product.legend);
   if (!legend) return;
   const pad = 14;
   const barH = 18;
@@ -732,7 +733,7 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
     ctx.translate(nx, ny);
     ctx.scale(k, k);
   };
-  const hasLegend = opts.legend && LEGENDS[info.product.legend];
+  const hasLegend = opts.legend && legendFor(info.product.legend);
   const legendW = Math.min(440, size.w * 0.5);
   // Panels: each one's color scale at its bottom-left (in the free part of the map), its name and time just above.
   const paneOverlays = (bottom) => {
@@ -743,7 +744,7 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
       const labelH = Math.round(20 * sc * 1.7);
       const x = r.x + Math.round(10 * sc);
       let b = Math.min(r.y + r.h, bottom) - Math.round(10 * sc);
-      if (opts.legend && LEGENDS[panes[i].product.legend]) {
+      if (opts.legend && legendFor(panes[i].product.legend)) {
         const lw = Math.min(400 * sc, r.w - 20 * sc);
         const k = lw / 400;
         ctx.save();

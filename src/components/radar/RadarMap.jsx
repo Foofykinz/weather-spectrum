@@ -42,7 +42,9 @@ function Panes() {
 //                                       already in the map's projection
 // Map tiles with weak returns hidden: pixels whose color is one of
 // spec.hideColors (exact palette colors, as 0xRRGGBB) become transparent.
-// Values are never changed, only left out.
+// spec.recolor (a Map, palette color -> color, as 0xRRGGBB) swaps each
+// palette color for the chosen color table's color at the same value.
+// Values are never changed, only left out or shown in other colors.
 // Failed tile downloads are tried again (after 1, 2 and 4 seconds) before a
 // square is given up on, so one dropped request doesn't leave a hole in the
 // radar. retryUrl adds a "retry" parameter so the browser asks the server
@@ -75,6 +77,12 @@ const RetryTiles = L.TileLayer.extend({
 });
 const RetryWms = L.TileLayer.WMS.extend({ createTile: RetryTiles.prototype.createTile });
 
+const recolorIds = new WeakMap(); // each recolor table its own reuse key
+let recolorCount = 0;
+const recolorId = (m) => {
+  if (!recolorIds.has(m)) recolorIds.set(m, ++recolorCount);
+  return recolorIds.get(m);
+};
 const FilteredTiles = L.TileLayer.extend({
   createTile(coords, done) {
     const size = this.getTileSize();
@@ -90,8 +98,19 @@ const FilteredTiles = L.TileLayer.extend({
         const d = ctx.getImageData(0, 0, size.x, size.y);
         const px = d.data;
         const hide = this.options.hideColors;
+        const recolor = this.options.recolor;
         for (let i = 0; i < px.length; i += 4) {
-          if (px[i + 3] && hide.has((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])) px[i + 3] = 0;
+          if (!px[i + 3]) continue;
+          const c = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+          if (hide?.has(c)) px[i + 3] = 0;
+          else if (recolor) {
+            const to = recolor.get(c);
+            if (to !== undefined) {
+              px[i] = to >> 16;
+              px[i + 1] = (to >> 8) & 255;
+              px[i + 2] = to & 255;
+            }
+          }
         }
         ctx.putImageData(d, 0, 0);
       } catch {
@@ -152,7 +171,7 @@ function createRadarLayer(spec, { opacity, maxNativeZoom, attribution }) {
     // because the server renders each image fresh for exactly this area.
     return new RetryWms(spec.url, { ...common, ...spec.params, tileSize: 512 });
   }
-  if (spec.hideColors) return new FilteredTiles(spec.url, { ...common, maxNativeZoom, hideColors: spec.hideColors });
+  if (spec.hideColors || spec.recolor) return new FilteredTiles(spec.url, { ...common, maxNativeZoom, hideColors: spec.hideColors, recolor: spec.recolor });
   return new RetryTiles(spec.url, { ...common, maxNativeZoom });
 }
 
@@ -379,7 +398,8 @@ function AnimationLayers({ specs, index, opacity, maxNativeZoom, attribution, on
     const old = pool.current;
     pool.current = new Map();
     layers.current = specs.map((spec) => {
-      const key = holdUntilLoaded && spec.kind === 'xyz' ? spec.url : null;
+      // Same tiles in the same colors only (a color table change redraws them).
+      const key = holdUntilLoaded && spec.kind === 'xyz' ? `${spec.url}${spec.recolor ? `#${recolorId(spec.recolor)}` : ''}` : null;
       const reuse = key && old.get(key);
       if (reuse) {
         old.delete(key);
