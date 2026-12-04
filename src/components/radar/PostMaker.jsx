@@ -12,6 +12,7 @@ import {
   defaultHeadline,
   defaultSubline,
   drawPost,
+  drawRawFrame,
   hashtag,
   pastArea,
   VERTICAL,
@@ -216,7 +217,8 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
 
   // ---- Video: every loop scan drawn in this layout, then recorded.
   const videoSig = JSON.stringify([brand.enabled, brand.name, brand.link, brand.primary, brand.accent, brand.logo?.length, markEd.marks, focusKey, styleId, fontId, head, subline,showLegend, showList, drawOpts.banner, bannerRight, zone, moves, header]);
-  const makeVideo = async () => {
+  // raw: the radar loop as it was on screen, with only a small product / time tag (no header, footer or branding).
+  const makeVideo = async (raw = false) => {
     setMessage(null);
     try {
       if (!videoType() && typeof VideoEncoder === 'undefined') throw new Error("This browser can't record video. Try Chrome, Edge or Safari.");
@@ -224,9 +226,10 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
         setVid({ status: 'working', msg: 'Loading scans...' });
         videoFrames.current = await makeVideoFrames((msg) => setVid({ status: 'working', msg }));
       }
-      setVid({ status: 'working', msg: 'Drawing frames...' });
+      setVid({ status: 'working', msg: 'Drawing frames...', raw });
       const frames = videoFrames.current.map((f) => {
         const c = document.createElement('canvas');
+        if (raw) return drawRawFrame(c, f, { product: base.product, zone, font: font.body });
         const fc = cropFor(f.snap, size, styleId, layoutHd, nPanes);
         const fv = alertsInView(f.alerts, f.snap, fc);
         const fi = { ...base, ...fv, tz: zone, time: f.time, frame: { details: f.details }, warnings: arrange(fv.warnings), panes: withLegends(f.panes || base.panes) };
@@ -234,14 +237,14 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
         addMarks(c, size, f.snap, fc);
         return c;
       });
-      const res = await recordVideo(frames, { onProgress: (p) => setVid({ status: 'working', msg: `Recording ${Math.round(p * 100)}%` }) });
+      const res = await recordVideo(frames, { onProgress: (p) => setVid({ status: 'working', msg: `Recording ${Math.round(p * 100)}%`, raw }) });
       if (vid.url) URL.revokeObjectURL(vid.url);
-      setVid({ status: 'done', url: URL.createObjectURL(res.blob), blob: res.blob, ext: res.ext, seconds: res.seconds, sig: videoSig });
+      setVid({ status: 'done', url: URL.createObjectURL(res.blob), blob: res.blob, ext: res.ext, seconds: res.seconds, sig: raw ? 'raw' : videoSig, raw });
     } catch (err) {
-      setVid({ status: 'error', msg: err.message || 'The video could not be made.' });
+      setVid({ status: 'error', msg: err.message || 'The video could not be made.', raw });
     }
   };
-  const videoFile = () => new File([vid.blob], fileName().replace(/\.jpg$/, `.${vid.ext}`), { type: vid.blob.type });
+  const videoFile = () => new File([vid.blob], fileName().replace(/\.jpg$/, `${vid.raw ? '-replay' : ''}.${vid.ext}`), { type: vid.blob.type });
   // Phones: the share sheet (its Save Video puts it in Photos or the gallery);
   // a plain download of a video often fails there or lands out of sight.
   const saveVideo = async () => {
@@ -267,7 +270,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
       if (err.name !== 'AbortError') setMessage("Sharing didn't work here. Use Save video instead.");
     }
   };
-  const showVideo = mode === 'video' && vid.status === 'done' && vid.sig === videoSig;
+  const showVideo = mode === 'video' && vid.status === 'done' && (vid.raw || vid.sig === videoSig);
 
   const fileName = () => {
     const t = base.time.toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
@@ -402,12 +405,22 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
               <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={makeVideo}
+                  onClick={() => makeVideo(false)}
                   disabled={vid.status === 'working'}
                   className={`${chip(true)} w-full disabled:opacity-60`}
                 >
-                  {vid.status === 'working' ? vid.msg : vid.status === 'done' ? 'Remake video with these settings' : 'Make video'}
+                  {vid.status === 'working' && !vid.raw ? vid.msg : vid.status === 'done' && !vid.raw ? 'Remake video with these settings' : 'Make video'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => makeVideo(true)}
+                  disabled={vid.status === 'working'}
+                  title="The radar loop exactly as on your screen: no header, footer or branding, just the product and scan time in the corner"
+                  className={`${chip(false)} w-full disabled:opacity-60`}
+                >
+                  {vid.status === 'working' && vid.raw ? vid.msg : 'Raw replay (just the radar)'}
+                </button>
+                {showVideo && <p className="text-[11px] text-slate-400">{vid.raw ? 'Showing: raw replay, the map as on your screen.' : 'Showing: the post video.'}</p>}
                 {vid.status === 'error' && <p className="text-xs text-amber-300">{vid.msg}</p>}
                 {vid.status === 'working' && <p className="text-[11px] text-slate-400">Keep this tab open while it records (about 15 seconds).</p>}
                 {showVideo && (

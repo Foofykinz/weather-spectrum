@@ -407,6 +407,39 @@ function drawPaneLabel(ctx, pane, x, y, font, scale) {
   ctx.textBaseline = 'alphabetic';
 }
 
+// Raw replay frame: the map exactly as it was on screen (every panel in dual / quad
+// view, side by side or 2 x 2), with only each panel's product and scan time in a
+// small corner tag. No header, footer or branding. Longest side at most maxSide,
+// both sides even (video encoders need that).
+export function drawRawFrame(canvas, frame, { product, zone, font = SYSTEM, maxSide = 1920 } = {}) {
+  setTz(zone);
+  const panes = frame.panes?.length ? frame.panes : [{ snap: frame.snap, product, time: frame.time }];
+  const n = panes.length;
+  const cols = n === 4 ? 2 : n;
+  const rows = Math.ceil(n / cols);
+  const sw = panes[0].snap.canvas.width;
+  const sh = panes[0].snap.canvas.height;
+  const gap = n > 1 ? 4 : 0;
+  const W = cols * sw + (cols - 1) * gap * 2;
+  const H = rows * sh + (rows - 1) * gap * 2;
+  const s = Math.min(1, maxSide / Math.max(W, H));
+  canvas.width = Math.round((W * s) / 2) * 2;
+  canvas.height = Math.round((H * s) / 2) * 2;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#0b1220';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const pw = (canvas.width - (cols - 1) * gap) / cols;
+  const ph = (canvas.height - (rows - 1) * gap) / rows;
+  const sc = Math.max(0.6, Math.min(1.2, pw / 900));
+  panes.forEach((p, i) => {
+    const x = (i % cols) * (pw + gap);
+    const y = Math.floor(i / cols) * (ph + gap);
+    ctx.drawImage(p.snap.canvas, x, y, pw, ph);
+    if (p.product) drawPaneLabel(ctx, p, x + Math.round(12 * sc), y + Math.round(12 * sc), font, sc);
+  });
+  return canvas;
+}
+
 const luminance = (hex) => {
   const n = parseInt(hex.slice(1), 16);
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
