@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useMap } from 'react-leaflet';
 import { nightStyle, NASA_ATTRIBUTION } from '../../radar/nightStyle';
-import { terrainStyle, addInterstateShield, attachCountyDetail, SHIELD_PREFIX, USGS_ATTRIBUTION } from '../../radar/terrainStyle';
+import { terrainStyle, drawnAboveRadar, addInterstateShield, attachCountyDetail, SHIELD_PREFIX, USGS_ATTRIBUTION } from '../../radar/terrainStyle';
 
 // Dark basemap from OpenFreeMap (https://openfreemap.org/): free, no API key,
 // commercial use allowed, attribution required.
@@ -73,7 +73,8 @@ function splitPlain(style) {
     sources: Object.fromEntries(Object.entries(style.sources).filter(([id]) => layers.some((l) => l.source === id))),
     layers,
   });
-  return { below: half(style.layers.filter((l) => !isOverlayLayer(l))), above: half(style.layers.filter(isOverlayLayer)) };
+  const above = (l) => isOverlayLayer(l) || drawnAboveRadar(l); // roads too, so the radar doesn't hide them
+  return { below: half(style.layers.filter((l) => !above(l))), above: half(style.layers.filter(above)) };
 }
 
 function splitStyle(style) {

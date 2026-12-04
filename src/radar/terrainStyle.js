@@ -18,6 +18,11 @@ export const USGS_ATTRIBUTION =
 const NAME = ['coalesce', ['get', 'name_en'], ['get', 'name']];
 const notMaritime = ['!=', ['get', 'maritime'], 1];
 const z = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
+const MAJOR = ['match', ['get', 'class'], ['trunk', 'primary'], true, false];
+const INTERSTATE = ['all', ['==', ['get', 'class'], 'motorway'], ['!=', ['get', 'ramp'], 1]];
+// Layers with this metadata go in the half drawn above the radar (VectorBasemap).
+export const ROADS_ABOVE = { 'ws:above': true };
+export const drawnAboveRadar = (layer) => !!layer.metadata?.['ws:above'];
 
 // Interstate shield images, drawn here instead of taken from the map style:
 // the familiar blue shield with a red band across the top and a white edge.
@@ -111,14 +116,40 @@ export function terrainStyle(liberty, countiesUrl) {
       paint: { 'raster-brightness-max': 0.92, 'raster-saturation': -0.05, 'raster-contrast': 0.05 },
     },
     { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel'], paint: { 'fill-color': '#1f3a57' } },
+    // Roads are drawn above the radar (ROADS_ABOVE), each with a dark or light edge
+    // so it stays visible over any radar color.
+    {
+      id: 'roads_major_casing',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 7,
+      filter: MAJOR,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#000', 'line-opacity': z(7, 0.35, 10, 0.55), 'line-width': z(7, 1.6, 10, 2.8, 12, 3.8) },
+      metadata: ROADS_ABOVE,
+    },
     {
       id: 'roads_major',
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
       minzoom: 6,
-      filter: ['match', ['get', 'class'], ['trunk', 'primary'], true, false],
-      paint: { 'line-color': '#f1f1ee', 'line-opacity': z(6, 0.55, 10, 0.8), 'line-width': z(6, 0.6, 10, 1.4, 12, 2.2) },
+      filter: MAJOR,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#f1f1ee', 'line-opacity': z(6, 0.55, 10, 0.85), 'line-width': z(6, 0.6, 10, 1.4, 12, 2.2) },
+      metadata: ROADS_ABOVE,
+    },
+    {
+      id: 'roads_interstate_casing',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 5,
+      filter: INTERSTATE,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-opacity': z(5, 0.35, 9, 0.7), 'line-width': z(5, 1.6, 7, 2.6, 10, 3.8, 12, 4.8) },
+      metadata: ROADS_ABOVE,
     },
     {
       id: 'roads_interstate',
@@ -126,9 +157,10 @@ export function terrainStyle(liberty, countiesUrl) {
       source: 'openmaptiles',
       'source-layer': 'transportation',
       minzoom: 4,
-      filter: ['all', ['==', ['get', 'class'], 'motorway'], ['!=', ['get', 'ramp'], 1]],
+      filter: INTERSTATE,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#a5483f', 'line-opacity': 0.8, 'line-width': z(4, 0.7, 7, 1.3, 10, 2.2, 12, 3) },
+      paint: { 'line-color': '#b3372c', 'line-opacity': 0.95, 'line-width': z(4, 0.7, 7, 1.3, 10, 2.2, 12, 3) },
+      metadata: ROADS_ABOVE,
     },
     // County lines: thin and dark. State lines: black and heavier. Country: heavier still.
     {
@@ -181,14 +213,24 @@ export function terrainStyle(liberty, countiesUrl) {
       paint: { 'text-color': 'rgba(255,255,255,0.75)', 'text-halo-color': 'rgba(0,0,0,0.85)', 'text-halo-width': 1.4 },
     },
     {
+      id: 'place_village',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'place',
+      minzoom: 9,
+      filter: ['==', ['get', 'class'], 'village'],
+      layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(9, 11, 12, 15), 'text-max-width': 8 },
+      paint: { 'text-color': '#f4f4f2', 'text-halo-color': 'rgba(0,0,0,0.95)', 'text-halo-width': 1.8 },
+    },
+    {
       id: 'place_town',
       type: 'symbol',
       source: 'openmaptiles',
       'source-layer': 'place',
       minzoom: 7,
       filter: ['==', ['get', 'class'], 'town'],
-      layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(7, 11, 10, 14), 'text-max-width': 8 },
-      paint: { 'text-color': '#f4f4f2', 'text-halo-color': 'rgba(0,0,0,0.9)', 'text-halo-width': 1.6 },
+      layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(7, 12, 10, 16, 12, 18), 'text-max-width': 8 },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0.95)', 'text-halo-width': 2 },
     },
     {
       id: 'place_city',
@@ -197,8 +239,8 @@ export function terrainStyle(liberty, countiesUrl) {
       'source-layer': 'place',
       minzoom: 4,
       filter: ['==', ['get', 'class'], 'city'],
-      layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(4, 11, 7, 14, 10, 17), 'text-max-width': 8 },
-      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0.9)', 'text-halo-width': 1.8 },
+      layout: { 'text-field': NAME, 'text-font': ['Noto Sans Bold'], 'text-size': z(4, 11, 7, 15, 10, 19), 'text-max-width': 8 },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0.95)', 'text-halo-width': 2.2 },
     },
   ];
 
