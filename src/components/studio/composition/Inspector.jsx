@@ -305,6 +305,11 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
             </button>
           </Group>
         )}
+        {/* One map in the selection (a map just added comes selected with its credit): its settings, so products can be added right away. */}
+        {map && sel.filter((e) => e.type === 'map').length === 1 && (() => {
+          const m = sel.find((e) => e.type === 'map');
+          return <MapSection el={m} set={(patch) => A.update(m.id, patch)} map={map} />;
+        })()}
         <Actions editor={editor} sel={sel} onBrand={onBrand} />
       </div>
     );

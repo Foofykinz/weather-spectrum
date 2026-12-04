@@ -4734,6 +4734,8 @@ export default function Studio() {
     }
     addElements(els);
     setSheet(null);
+    // Its settings come into view (they're near the bottom of the panel, under the template's).
+    setTimeout(() => document.querySelector('[aria-label="Selection"], [aria-label$=" properties"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150);
   };
   // A picture or clip already in this project, added again.
   const reuseAsset = (a) => {
@@ -5724,7 +5726,18 @@ export default function Studio() {
                   ))}
                 </div>
                 {isForecast && fx.doc ? (
-                  <ForecastMap fx={fx} />
+                  <>
+                    <ForecastMap fx={fx} />
+                    {/* Maps you added (Elements > Map): their settings here too, so official products can be put on them. */}
+                    {cdoc.elements
+                      .filter((e) => e.type === 'map' && !(e.map.layers || []).some((l) => l.forecast))
+                      .map((e, i, all) => (
+                        <div key={e.id} className="mt-2 space-y-1 border-t border-slate-800 pt-2">
+                          <p className="text-[11px] text-slate-500">{all.length > 1 ? `Added map ${i + 1} of ${all.length}` : 'The map you added'}: official SPC/WPC/NWS products on it and how see-through they are (also shown when you click the map)</p>
+                          <MapSection el={e} set={(patch) => compEditor.actions.update(e.id, patch)} map={mapApi} />
+                        </div>
+                      ))}
+                  </>
                 ) : (
                   <>
                     <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -5850,7 +5863,11 @@ export default function Studio() {
             key={id}
             type="button"
             aria-pressed={sheet === id}
-            onClick={() => setSheet(sheet === id ? null : id)}
+            onClick={() => {
+              setSheet(sheet === id ? null : id);
+              // Edit element: open at the selected element's own settings (they're under the template's).
+              if (id === 'properties' && sheet !== id && selIds.length) setTimeout(() => document.querySelector('[aria-label="Selection"], [aria-label$=" properties"]')?.scrollIntoView({ block: 'start' }), 120);
+            }}
             className={`my-1 flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${sheet === id ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400 active:bg-slate-800'}`}
           >
             <Icon className="h-5 w-5" aria-hidden="true" />
