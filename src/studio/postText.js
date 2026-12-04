@@ -2,16 +2,29 @@
 // typed them), its facts, and its source, so the post says what the picture
 // says and where it came from. Plain text, ready to paste.
 //
-// parts: a post's parts (posts.js makePost): { title, subtitle, factLines, credit }
+// parts: a post's parts (posts.js makePost): { title, subtitle, factLines, credit, postLines }
+//   postLines: words only for the post text, not on the graphic (a warning's "At 10:00 AM CST, ..." sentence)
 // words: { title, subtitle } you typed (empty: the template's own)
 // link: your site or handle (the brand kit's footer), optional
+// A warning's where-and-when sentence from its NWS text: "At 1000 AM CST, a confirmed tornado was
+// located near Johns, or 11 miles southeast of Brandon, moving northeast at 30 mph." Read as
+// written, on one line, with the time as 10:00 AM. '' when the text has none (watches, advisories).
+export function stormLocation(text) {
+  const t = String(text || '').replace(/\r/g, '');
+  const m = /(?:^|\n)[ \t]*(?:\*[ \t]*)?(At \d{3,4} ?[AP]M [A-Z]{3,4},[\s\S]*?\.)(?=[ \t]*(?:\n[ \t]*\n|$))/.exec(t);
+  if (!m) return '';
+  const s = m[1].replace(/\s+/g, ' ').replace(/^At (\d{1,2})(\d{2}) ?([AP]M)/, 'At $1:$2 $3').trim();
+  return s.length <= 400 ? s : '';
+}
+
 export function postTextOf(parts, words = {}, link = '') {
   if (!parts) return '';
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const title = clean(words.title) || clean(parts.title);
   const sub = clean(words.subtitle) || clean(parts.subtitle);
   const facts = (parts.factLines || []).map(clean).filter(Boolean);
+  const said = [...new Set((parts.postLines || []).map(clean).filter(Boolean))];
   const credit = clean(parts.credit).replace(/^Data:\s*/i, '');
-  const blocks = [[title, sub].filter(Boolean).join('\n'), facts.join('\n'), credit && `Source: ${credit}`, clean(link)];
+  const blocks = [[title, sub].filter(Boolean).join('\n'), said.join('\n\n'), facts.join('\n'), credit && `Source: ${credit}`, clean(link)];
   return blocks.filter(Boolean).join('\n\n');
 }

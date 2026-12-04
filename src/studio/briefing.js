@@ -7,6 +7,7 @@ import {
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { stormLocation } from './postText.js';
 
 // Forecast briefings: 1080 x 1350 posts with a header band, the map edge to
 // edge (state names, city names), labeled callouts pointing at the area, and
@@ -277,7 +278,7 @@ function makeBriefing(spec, opts) {
     fileBase: spec.fileBase,
     preload: () => preloadBackdrop(spec.backdrop || opts.backdrop, [spec.cam]),
     // The same parts, for "Customize layout" (composition/convert.js briefingParts).
-    parts: { kind: 'briefing', title: spec.title, subtitle: spec.subtitle, color: spec.color, layers: spec.layers || [], paths: spec.paths || [], cam: spec.cam, callouts, legend: spec.legend || [], factLines: (spec.lines || []).filter(Boolean), credit: spec.credit, backdrop: spec.backdrop || null },
+    parts: { kind: 'briefing', title: spec.title, subtitle: spec.subtitle, color: spec.color, layers: spec.layers || [], paths: spec.paths || [], cam: spec.cam, callouts, legend: spec.legend || [], factLines: (spec.lines || []).filter(Boolean), credit: spec.credit, backdrop: spec.backdrop || null, postLines: spec.postLines || [] },
   };
 }
 // The legend chips and facts under the map, drawn in a box (canvas pixels): for a customized layout.
@@ -481,6 +482,12 @@ export function buildAlertsBriefing({ shapes: all, event, asOf }, opts, wide = f
       legend: [{ color, label: event }],
       lines: [cities.length ? `Includes ${listNames(cities.slice(0, 4).map((c) => c.name))}` : `Parts of ${listNames(ugcStates.map((s) => STATES[s]).slice(0, 4))}`],
       credit: `Data: NOAA/NWS alerts (api.weather.gov), as of ${at(asOf)}.`,
+      // For the post text: each warning's "At 10:00 AM CST, ... was located near ..." sentence, newest first.
+      postLines: [...new Map(shapes.map((s) => [s.p.id, s.p])).values()]
+        .sort((a, b) => Date.parse(b.sent || b.effective || 0) - Date.parse(a.sent || a.effective || 0))
+        .map((p) => stormLocation(p.description))
+        .filter(Boolean)
+        .slice(0, 3),
       fileBase: `${event.toLowerCase().replace(/\s+/g, '-')}-${new Date(asOf).toISOString().slice(0, 10)}`,
     },
     opts

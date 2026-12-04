@@ -7,6 +7,7 @@ import { listLevel3Before, fetchLevel3Key } from '../radar/providers/level3';
 import { LEGENDS } from '../radar/legends';
 import nwsVelColors from '../radar/level3/nws-vel-colors.json';
 import { STATES } from '../warnings/history';
+import { stormLocation } from './postText.js';
 
 // Warning on radar: a warning's outline over the radar scan from the nearest
 // NEXRAD site at the warning's time (live: the newest scan). One panel
@@ -26,7 +27,7 @@ export const RADAR_ARCHIVE_START = new Date('2020-04-01T00:00:00Z');
 // A warning from either source, in one shape: { title, color, rings (lon/lat), issued, ends, states, area, key }.
 export function liveWarningInfo(w) {
   const rings = ringsOf(w.geometry);
-  return { title: w.type.event, color: w.type.color, rings, issued: new Date(w.sent), ends: new Date(w.ends), area: (w.area || '').split(';').map((s) => s.trim()).filter(Boolean), key: w.key, live: true };
+  return { title: w.type.event, color: w.type.color, rings, issued: new Date(w.sent), ends: new Date(w.ends), area: (w.area || '').split(';').map((s) => s.trim()).filter(Boolean), key: w.key, live: true, text: w.text || '' };
 }
 export function pastWarningInfo(w) {
   // "Osage [OK], Pawnee [OK]" -> "Osage, Pawnee counties, OK" (one entry per state).
@@ -200,6 +201,7 @@ export function buildRadarWarning(warn, radar, opts) {
       callouts: [],
       legend: [],
       factLines: lines.filter(Boolean),
+      postLines: [stormLocation(warn.text)].filter(Boolean), // for the post text only
       credit,
       backdrop: opts.backdrop || null,
       outlines: [{ rings: worldRings, color: warn.color, width: 5 }],

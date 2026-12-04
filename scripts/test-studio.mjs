@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mediaRefsOf, designMediaRefs } from '../src/studio/mediaRefs.js';
-import { postTextOf } from '../src/studio/postText.js';
+import { postTextOf, stormLocation } from '../src/studio/postText.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
@@ -180,6 +180,18 @@ test('post text: the graphic’s words, your title when typed, its facts and its
   assert.match(postTextOf(parts, { title: '  Storms   tonight ' }), /^Storms tonight\nLevel 3/);
   assert.equal(postTextOf(null), '');
   assert.equal(postTextOf({ title: 'T' }), 'T');
+});
+
+test("a warning's where-and-when sentence goes in the post text, read as written, not on the graphic", () => {
+  const nws = 'The National Weather Service has issued a\n\n* Tornado Warning for...\n\n* Until 1030 AM CST.\n\n* At 1000 AM CST, a confirmed tornado was located near Johns, or 11 miles\n  southeast of Brandon, moving northeast at 30 mph.\n\n  HAZARD...Damaging tornado.';
+  const line = 'At 10:00 AM CST, a confirmed tornado was located near Johns, or 11 miles southeast of Brandon, moving northeast at 30 mph.';
+  assert.equal(stormLocation(nws), line);
+  assert.equal(stormLocation('At 945 PM CDT, a severe thunderstorm was located over St. Louis, moving east at 40 mph.\n\nHAZARD...60 mph wind gusts.'), 'At 9:45 PM CDT, a severe thunderstorm was located over St. Louis, moving east at 40 mph.');
+  assert.equal(stormLocation('...WINTER STORM WARNING REMAINS IN EFFECT...\n\n* WHAT...Heavy snow.'), '');
+  assert.equal(stormLocation(undefined), '');
+  const text = postTextOf({ title: 'Tornado Warning', subtitle: 'until 10:30 AM CST', postLines: [line], factLines: ['Includes Rankin, MS'], credit: 'Data: NWS' });
+  assert.equal(text, `Tornado Warning\nuntil 10:30 AM CST\n\n${line}\n\nIncludes Rankin, MS\n\nSource: NWS`);
+  assert.equal(postTextOf({ title: 'Flood Watch', factLines: ['x'] }), 'Flood Watch\n\nx');
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);
