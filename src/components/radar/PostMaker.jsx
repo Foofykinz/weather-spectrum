@@ -29,6 +29,15 @@ import { loadDraft, restorable, useAutosave, useTemplates } from '../../posts/dr
 import { DraftBar, TemplatesPanel } from '../PostMemory';
 import { useMarkEditor } from '../MarkEditor';
 import { videoType, recordVideo } from '../../radar/video';
+import { arrivalsOf } from '../../warnings/facts';
+
+// Town list for arrival times (cities and towns with their coordinates), loaded once when first needed.
+let townsP = null;
+const loadTowns = () =>
+  (townsP ||= Promise.all(['/data/cities.json', '/data/towns.json'].map((u) => fetch(u).then((r) => (r.ok ? r.json() : [])))).then(([a, b]) => [...a, ...b]).catch(() => {
+    townsP = null;
+    return [];
+  }));
 import BrandPanel from '../BrandPanel';
 import { useBrand } from '../../brand/brand';
 import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../utils/saveFile';
@@ -140,6 +149,20 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const bannerValue = banner ?? bannerText(top);
   const bannerRight = banner == null ? bannerTime(top, zone) : '';
 
+  // Estimated arrival times for the highlighted warning (live warnings with a storm motion only).
+  const [towns, setTowns] = useState(null);
+  const [showArrivals, setShowArrivals] = useState(true);
+  const wantsTowns = !base.past && inView.warnings.some((w) => w.motion);
+  useEffect(() => {
+    if (wantsTowns && !towns) loadTowns().then(setTowns);
+  }, [wantsTowns]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openedAt = useMemo(() => new Date(), []);
+  const arrivals = useMemo(() => {
+    if (base.past || !towns?.length || !top?.motion) return null;
+    const a = arrivalsOf(top, towns, { now: openedAt });
+    return a && { ...a, color: top.type?.color };
+  }, [top?.key, top?.motion, towns]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const legend = LEGENDS[base.product.legend];
     if (legend?.type !== 'image') return;
@@ -206,7 +229,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const addMarks = (c, s, sn, cr) => drawMarks(c, markEd.marks, makeView(sn, cr, paneAreas(s, styleId, layoutHd, nPanes)[0]), { font: font.body, logoImg: stampLogo });
 
   const fontReady = !font.css || fontState[font.id] === 'ok' || fontState[font.id] === 'failed';
-  const drawOpts = { size, style, font, headline: head, subline: sub, legend: showLegend, list: showList, banner: bannerOn ? bannerValue.trim() : '', bannerRight, brand, logoImg, moves, header };
+  const drawOpts = { size, style, font, headline: head, subline: sub, legend: showLegend, list: showList, banner: bannerOn ? bannerValue.trim() : '', bannerRight, brand, logoImg, moves, header, arrivals: showArrivals ? arrivals : null };
   useEffect(() => {
     if (!preview.current || !fontReady) return;
     boxRects.current = drawPost(preview.current, snap, crop, info, drawOpts, legendImg) || {};
@@ -216,7 +239,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   }); // redraw on every change; drawing takes a few milliseconds
 
   // ---- Video: every loop scan drawn in this layout, then recorded.
-  const videoSig = JSON.stringify([brand.enabled, brand.name, brand.link, brand.primary, brand.accent, brand.logo?.length, markEd.marks, focusKey, styleId, fontId, head, subline,showLegend, showList, drawOpts.banner, bannerRight, zone, moves, header]);
+  const videoSig = JSON.stringify([brand.enabled, brand.name, brand.link, brand.primary, brand.accent, brand.logo?.length, markEd.marks, focusKey, styleId, fontId, head, subline,showLegend, showList, drawOpts.banner, bannerRight, zone, moves, header, !!drawOpts.arrivals]);
   // raw: the radar loop as it was on screen, with only a small product / time tag (no header, footer or branding).
   const makeVideo = async (raw = false) => {
     setMessage(null);
@@ -586,6 +609,10 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
                 <label className="flex items-center gap-1.5">
                   <input type="checkbox" checked={showList} onChange={(e) => setShowList(e.target.checked)} disabled={!info.warnings.length} /> Warning list
                   {!info.warnings.length && <span className="text-slate-500">(none in view)</span>}
+                </label>
+                <label className="flex items-center gap-1.5" title="Estimated times the storm reaches the towns in its path, from the warning's NWS storm motion">
+                  <input type="checkbox" checked={showArrivals && !!arrivals} onChange={(e) => setShowArrivals(e.target.checked)} disabled={!arrivals} /> Arrival times
+                  {!arrivals && <span className="text-slate-500">({base.past ? 'live warnings only' : !top?.motion ? 'needs a warning with a storm motion' : !towns ? 'loading' : 'no towns ahead of the storm'})</span>}
                 </label>
               </div>
                   </div>

@@ -588,6 +588,68 @@ function drawWarningList(ctx, warnings, x, y, w, font, past) {
   ctx.textBaseline = 'alphabetic';
 }
 
+// Estimated arrival times (warnings/facts.js arrivalsOf): the towns in the storm's path,
+// soonest first, the next one in the warning's color; how they were worked out underneath.
+export const ARRIVALS_W = 380;
+export const arrivalsHeight = (a) => 44 + a.list.length * 42 + 36;
+const clock = (d) => new Date(d).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: tz });
+function drawArrivals(ctx, a, color, x, y, w, font) {
+  const pad = 14;
+  const h = arrivalsHeight(a);
+  const c = /^#[0-9a-f]{6}$/i.test(color || '') ? color : '#ef4444';
+  ctx.fillStyle = 'rgba(11,18,32,0.9)';
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.fill();
+  ctx.fillStyle = c;
+  roundRect(ctx, x, y, 6, h, 3);
+  ctx.fill();
+  ctx.textBaseline = 'middle';
+  // Heading: what this is, and how many towns.
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `700 14px ${font}`;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '1.5px';
+  ctx.fillText('ESTIMATED ARRIVAL', x + pad + 6, y + 24);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(plural(a.list.length, 'town').toUpperCase(), x + w - pad, y + 24);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.textAlign = 'left';
+  a.list.forEach((t, i) => {
+    const ry = y + 44 + i * 42;
+    const cy = ry + 21;
+    if (i === 0) {
+      ctx.fillStyle = withAlpha(c, 0.22);
+      ctx.fillRect(x + 6, ry, w - 6, 42);
+    } else {
+      ctx.fillStyle = 'rgba(148,163,184,0.18)';
+      ctx.fillRect(x + pad + 6, ry, w - pad * 2 - 6, 1);
+    }
+    const when = clock(t.eta);
+    const mins = t.minutes <= 1 ? 'now' : `${t.minutes} min`;
+    ctx.font = `700 22px ${font}`;
+    const tw = ctx.measureText(when).width;
+    ctx.font = `500 15px ${font}`;
+    const mw = ctx.measureText(mins).width;
+    fitText(ctx, t.name.toUpperCase(), font, 700, 22, w - pad * 2 - 6 - tw - mw - 26, 13);
+    ctx.fillStyle = i === 0 ? '#ffffff' : i === 1 ? '#e2e8f0' : '#94a3b8';
+    ctx.fillText(t.name.toUpperCase(), x + pad + 6, cy);
+    ctx.textAlign = 'right';
+    ctx.font = `700 22px ${font}`;
+    ctx.fillStyle = i === 0 ? '#ffffff' : i === 1 ? '#e2e8f0' : '#94a3b8';
+    ctx.fillText(when, x + w - pad, cy);
+    ctx.font = `500 15px ${font}`;
+    ctx.fillStyle = i === 0 ? '#ffffff' : '#94a3b8';
+    ctx.fillText(mins, x + w - pad - tw - 10, cy + 1);
+    ctx.textAlign = 'left';
+  });
+  // Where the times come from.
+  ctx.fillStyle = '#94a3b8';
+  const note = `From the NWS storm motion at ${time(a.at)}, ${a.motion.dir} at ${a.motion.mph} mph`;
+  fitText(ctx, note, font, 400, 13, w - pad * 2 - 6, 9);
+  ctx.fillText(note, x + pad + 6, y + h - 18);
+  ctx.textBaseline = 'alphabetic';
+}
+
 // Strip across the bottom of the map: the warned counties and the end time.
 function drawBanner(ctx, text, right, color, y, w, h, font, M) {
   ctx.fillStyle = 'rgba(11,18,32,0.92)';
@@ -707,6 +769,14 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
     drawWarningList(ctx, info.warnings, 0, 0, 380, font.body, info.past);
     ctx.restore();
   };
+  // Estimated arrival times, bottom-right (the color scale is bottom-left).
+  const arrivalsBox = (bottom) => {
+    const a = opts.arrivals;
+    if (!a?.list?.length) return;
+    place('arrivals', ARRIVALS_W, arrivalsHeight(a), (w2, h2) => [size.w - M - w2, bottom - h2]);
+    drawArrivals(ctx, a, a.color || top?.type.color, 0, 0, ARRIVALS_W, font.body);
+    ctx.restore();
+  };
 
   if (style.id === 'clean') {
     // Headline in a box at top-left (with the logo, if any), credits along the bottom.
@@ -731,6 +801,7 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
     ctx.textBaseline = 'alphabetic';
     listBox(M + bh + 14 > size.h * 0.4 ? M : M + bh + 14);
     legendBox(size.h - M - 36 - bannerH);
+    arrivalsBox(size.h - M - 36 - bannerH);
     if (bannerH) drawBanner(ctx, opts.banner, opts.bannerRight, top?.type.color, size.h - 34 - bannerH, size.w, bannerH, font.body, M);
     ctx.fillStyle = withAlpha(T.primary, 0.8);
     ctx.fillRect(0, size.h - 34, size.w, 34);
@@ -795,6 +866,7 @@ export function drawPost(canvas, snap, crop, info, opts, legendImg) {
   // Map overlays.
   listBox(freeTop + M * 0.6);
   legendBox(freeBottom - M * 0.6 - bannerH);
+  arrivalsBox(freeBottom - M * 0.6 - bannerH);
   if (bannerH) drawBanner(ctx, opts.banner, opts.bannerRight, top?.type.color, freeBottom - bannerH, size.w, bannerH, font.body, M);
 
   // Footer band.

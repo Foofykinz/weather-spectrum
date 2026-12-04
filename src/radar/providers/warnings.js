@@ -88,6 +88,7 @@ function liveWarning(f) {
     floodThreat: upper(first(p, 'flashFloodDamageThreat')),
     hail: first(p, 'maxHailSize') ? `${first(p, 'maxHailSize')} in` : null,
     wind: first(p, 'maxWindGust'),
+    motion: first(p, 'eventMotionDescription'), // the storm's position, direction and speed (warnings/facts.js)
     text: [p.description, p.instruction].filter(Boolean).join('\n\n'),
   };
   w.danger = dangerOf(w);

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { workerClient } from '../src/radar/workerClient.js';
 import { parseDiscussion, textsByNumber, fetchDiscussions, discussionsAt } from '../src/radar/mesoscale.js';
+import { motionOf, arrivalsOf } from '../src/warnings/facts.js';
 
 let passed = 0;
 const failures = [];
@@ -194,6 +195,47 @@ test('mesoscale: areas joined to their text; a failed text fetch keeps the areas
   assert.equal(bare[0].areas, undefined);
   assert.equal(discussionsAt(bare, 31.5, -94).length, 1);
   assert.equal(discussionsAt(bare, 35, -94).length, 0);
+});
+test('warning facts: storm motion read from the NWS (direction it comes from, knots) as toward and mph', () => {
+  const m = motionOf('2026-12-04T16:00:00-00:00...storm...239DEG...28KT...32.2,-89.83');
+  assert.equal(m.at.toISOString(), '2026-12-04T16:00:00.000Z');
+  assert.equal(m.toward, 59);
+  assert.equal(m.mph, 32);
+  assert.equal(m.words, 'northeast at 32 mph');
+  assert.deepEqual(m.points, [[-89.83, 32.2]]);
+  assert.equal(motionOf('2026-12-04T16:00:00-00:00...storm...270DEG...35KT...35.1,-97.5 34.8,-97.6').points.length, 2);
+  assert.equal(motionOf(undefined), null);
+  assert.equal(motionOf('nonsense'), null);
+});
+test('warning facts: arrival times for towns in the warning and in the path, soonest first', () => {
+  // A storm at 30.5,-88.0 moving due east (from 270) at 30 mph (26 kt), a big square warning.
+  const geometry = { type: 'Polygon', coordinates: [[[-88.2, 30.2], [-87.2, 30.2], [-87.2, 30.8], [-88.2, 30.8], [-88.2, 30.2]]] };
+  const at = new Date('2026-12-04T11:00:00Z');
+  const w = { motion: '2026-12-04T11:00:00-00:00...storm...270DEG...26KT...30.5,-88.0', geometry, ends: '2026-12-04T12:00:00Z' };
+  const towns = [
+    ['Far', 'AL', -87.3, 30.5, 900], // about 42 miles east: 84 min, after the warning ends
+    ['Near', 'AL', -87.8, 30.52, 900], // about 12 miles east, on the track
+    ['Mid', 'AL', -87.6, 30.47, 900], // about 24 miles east
+    ['Off', 'AL', -87.7, 30.75, 900], // 17 miles north of the track
+    ['Behind', 'AL', -88.1, 30.5, 900], // already passed
+    ['Outside', 'AL', -87.0, 30.5, 900], // not in the warning
+    ['Near', 'AL', -87.8, 30.52, 900], // listed twice: once
+  ];
+  const a = arrivalsOf(w, towns, { now: at });
+  assert.deepEqual(a.list.map((t) => t.name), ['Near', 'Mid']);
+  assert.ok(Math.abs(a.list[0].minutes - 24) <= 2, `${a.list[0].minutes}`);
+  assert.ok(Math.abs(a.list[1].minutes - 48) <= 2, `${a.list[1].minutes}`);
+  // Half an hour later "Near" has been passed.
+  assert.deepEqual(arrivalsOf(w, towns, { now: new Date(at.getTime() + 30 * 60e3) }).list.map((t) => t.name), ['Mid']);
+  // Old motion (over 30 minutes): no estimates.
+  assert.equal(arrivalsOf(w, towns, { now: new Date(at.getTime() + 31 * 60e3) }), null);
+  // No motion (flash flood warnings, for example): none.
+  assert.equal(arrivalsOf({ geometry, ends: w.ends }, towns, { now: at }), null);
+  // A line of storms (north-south) moving east: a town between its points, 18 miles ahead.
+  const line = { ...w, motion: '2026-12-04T11:00:00-00:00...storm...270DEG...26KT...30.7,-88.1 30.3,-88.1' };
+  const l = arrivalsOf(line, [['Between', 'AL', -87.8, 30.45, 900]], { now: at });
+  assert.equal(l.list.length, 1);
+  assert.ok(Math.abs(l.list[0].minutes - 36) <= 2, `${l.list[0].minutes}`);
 });
 test("mesoscale: the service's placeholder when none are in effect isn't drawn", async () => {
   const none = { features: [{ properties: { name: 'NoArea', folderpath: null, popupinfo: null }, geometry: { type: 'Polygon', coordinates: [[[-97.71, 39.922], [-97.711, 39.922], [-97.711, 39.923], [-97.71, 39.922]]] } }] };
