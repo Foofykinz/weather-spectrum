@@ -71,7 +71,9 @@ const write = (key, v) => {
 const state = { kits: [], activeId: read(ACTIVE, null), ready: false, error: null };
 const listeners = new Set();
 const emit = (remote = false) => listeners.forEach((fn) => fn(remote));
-const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ws-brand-kits') : null;
+// Browser only: Node (the prerender at build time) also has BroadcastChannel,
+// and an open channel there keeps the build process from ever exiting.
+const channel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ws-brand-kits') : null;
 const tellOtherTabs = () => channel?.postMessage('changed');
 
 // The post makers' own branding (before kits were shared), moved into a kit once:
