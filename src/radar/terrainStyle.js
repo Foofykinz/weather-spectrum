@@ -19,6 +19,7 @@ const NAME = ['coalesce', ['get', 'name_en'], ['get', 'name']];
 const notMaritime = ['!=', ['get', 'maritime'], 1];
 const z = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
 const MAJOR = ['match', ['get', 'class'], ['trunk', 'primary'], true, false];
+const SECONDARY = ['match', ['get', 'class'], ['secondary', 'tertiary'], true, false];
 const INTERSTATE = ['all', ['==', ['get', 'class'], 'motorway'], ['!=', ['get', 'ramp'], 1]];
 // Layers with this metadata go in the half drawn above the radar (VectorBasemap).
 export const ROADS_ABOVE = { 'ws:above': true };
@@ -117,7 +118,41 @@ export function terrainStyle(liberty, countiesUrl) {
     },
     { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel'], paint: { 'fill-color': '#1f3a57' } },
     // Roads are drawn above the radar (ROADS_ABOVE), each with a dark or light edge
-    // so it stays visible over any radar color.
+    // so it stays visible over any radar color. Smaller roads come in as the map
+    // zooms in, thin and faint so they don't compete with the radar.
+    {
+      id: 'roads_minor',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 11,
+      filter: ['match', ['get', 'class'], ['minor'], true, false],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#e5e7eb', 'line-opacity': z(11, 0.3, 13, 0.5), 'line-width': z(11, 0.6, 13, 1.2) },
+      metadata: ROADS_ABOVE,
+    },
+    {
+      id: 'roads_secondary_casing',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 8.5,
+      filter: SECONDARY,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#000', 'line-opacity': z(8.5, 0.3, 11, 0.5), 'line-width': z(8.5, 1.8, 11, 2.8, 13, 3.6) },
+      metadata: ROADS_ABOVE,
+    },
+    {
+      id: 'roads_secondary',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 7.5,
+      filter: SECONDARY,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#eef0f3', 'line-opacity': z(7.5, 0.45, 10, 0.8, 12, 0.9), 'line-width': z(7.5, 0.6, 10, 1.3, 12, 1.9) },
+      metadata: ROADS_ABOVE,
+    },
     {
       id: 'roads_major_casing',
       type: 'line',
