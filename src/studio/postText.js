@@ -4,6 +4,7 @@
 //
 // parts: a post's parts (posts.js makePost): { title, subtitle, factLines, credit, postLines }
 //   postLines: words only for the post text, not on the graphic (a warning's "At 10:00 AM CST, ..." sentence)
+//   subtitleLast: the second line goes after the source instead of under the title ("Radar at 10:11 AM CST")
 // words: { title, subtitle } you typed (empty: the template's own)
 // link: your site or handle (the brand kit's footer), optional
 // A warning's where-and-when sentence from its NWS text: "At 1000 AM CST, a confirmed tornado was
@@ -25,6 +26,7 @@ export function postTextOf(parts, words = {}, link = '') {
   const facts = (parts.factLines || []).map(clean).filter(Boolean);
   const said = [...new Set((parts.postLines || []).map(clean).filter(Boolean))];
   const credit = clean(parts.credit).replace(/^Data:\s*/i, '');
-  const blocks = [[title, sub].filter(Boolean).join('\n'), said.join('\n\n'), facts.join('\n'), credit && `Source: ${credit}`, clean(link)];
+  const last = parts.subtitleLast;
+  const blocks = [[title, last ? '' : sub].filter(Boolean).join('\n'), said.join('\n\n'), facts.join('\n'), [credit && `Source: ${credit}`, last && sub].filter(Boolean).join('\n'), clean(link)];
   return blocks.filter(Boolean).join('\n\n');
 }

@@ -202,6 +202,7 @@ export function buildRadarWarning(warn, radar, opts) {
       legend: [],
       factLines: lines.filter(Boolean),
       postLines: [stormLocation(warn.text)].filter(Boolean), // for the post text only
+      subtitleLast: true, // post text: "Radar at ..." after the source
       credit,
       backdrop: opts.backdrop || null,
       outlines: [{ rings: worldRings, color: warn.color, width: 5 }],

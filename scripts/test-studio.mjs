@@ -192,6 +192,8 @@ test("a warning's where-and-when sentence goes in the post text, read as written
   const text = postTextOf({ title: 'Tornado Warning', subtitle: 'until 10:30 AM CST', postLines: [line], factLines: ['Includes Rankin, MS'], credit: 'Data: NWS' });
   assert.equal(text, `Tornado Warning\nuntil 10:30 AM CST\n\n${line}\n\nIncludes Rankin, MS\n\nSource: NWS`);
   assert.equal(postTextOf({ title: 'Flood Watch', factLines: ['x'] }), 'Flood Watch\n\nx');
+  // Warning on radar: "Radar at ..." right after the source
+  assert.equal(postTextOf({ title: 'Tornado Warning', subtitle: 'Radar at 10:11 AM CST', subtitleLast: true, postLines: [line], factLines: ['until 11:00 AM CST'], credit: 'Radar: NOAA' }, {}, 'theweatherspectrum.com'), `Tornado Warning\n\n${line}\n\nuntil 11:00 AM CST\n\nSource: Radar: NOAA\nRadar at 10:11 AM CST\n\ntheweatherspectrum.com`);
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);
