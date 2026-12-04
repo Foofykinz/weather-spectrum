@@ -3,8 +3,9 @@ import { ChevronDown, Upload, Trash2 } from 'lucide-react';
 import { DEFAULT_BRAND, readLogo } from '../brand/brand';
 
 // "Your branding" section of the post makers. brandState = useBrand().
+// It edits the active brand kit, the same one Studio uses.
 export default function BrandPanel({ brandState }) {
-  const [brand, setBrand, { saveError }] = brandState;
+  const [brand, setBrand, { saveError, kits = [] }] = brandState;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState(null);
   const fileRef = useRef(null);
@@ -36,6 +37,19 @@ export default function BrandPanel({ brandState }) {
       </div>
       {open && (
         <div className="space-y-3 border-t border-slate-800 px-3 py-3">
+          {kits.length > 1 && (
+            <label className="block">
+              <span className={label}>Brand kit</span>
+              <select className={input} value={brand.enabled ? brand.kitId : ''} onChange={(e) => setBrand({ kitId: e.target.value || null })}>
+                <option value="">Weather Spectrum look (no branding)</option>
+                {kits.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.kitName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div>
             <span className={label}>Logo</span>
             <div className="flex items-center gap-2">
@@ -79,8 +93,9 @@ export default function BrandPanel({ brandState }) {
           </div>
           {error && <p className="text-xs text-amber-300">{error}</p>}
           <p className="text-[11px] leading-snug text-slate-500">
-            {saveError ? "Couldn't save on this device; it will be used until you leave the page." : 'Saved on this device only.'} Your branding replaces the
-            Weather Spectrum name on the image; the data and map credit line stays.
+            {saveError ? "Couldn't save on this device." : 'Saved on this device only.'} This is your
+            {brand.kitName ? ` "${brand.kitName}"` : ''} brand kit, the same one Studio uses, so your graphics match everywhere (Studio also sets its fonts and watermark). Your
+            branding replaces the Weather Spectrum name on the image; the data and map credit line stays.
           </p>
         </div>
       )}

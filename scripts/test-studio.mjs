@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mediaRefsOf, designMediaRefs } from '../src/studio/mediaRefs.js';
 import { postTextOf, stormLocation } from '../src/studio/postText.js';
+import { spreadTowns } from '../src/studio/spreadTowns.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
@@ -194,6 +195,27 @@ test("a warning's where-and-when sentence goes in the post text, read as written
   assert.equal(postTextOf({ title: 'Flood Watch', factLines: ['x'] }), 'Flood Watch\n\nx');
   // Warning on radar: "Radar at ..." right after the source
   assert.equal(postTextOf({ title: 'Tornado Warning', subtitle: 'Radar at 10:11 AM CST', subtitleLast: true, postLines: [line], factLines: ['until 11:00 AM CST'], credit: 'Radar: NOAA' }, {}, 'theweatherspectrum.com'), `Tornado Warning\n\n${line}\n\nuntil 11:00 AM CST\n\nSource: Radar: NOAA\nRadar at 10:11 AM CST\n\ntheweatherspectrum.com`);
+});
+
+test('named towns are spread across the area, not all one metro', () => {
+  // An area from north Texas to central Oklahoma; the largest towns in it are all around Dallas.
+  const rings = [[[-98.5, 32.6], [-95.5, 32.6], [-95.5, 36.2], [-98.5, 36.2], [-98.5, 32.6]]];
+  const towns = [
+    { name: 'Dallas', lon: -96.8, lat: 32.78 },
+    { name: 'Fort Worth', lon: -97.33, lat: 32.75 },
+    { name: 'Plano', lon: -96.7, lat: 33.02 },
+    { name: 'Garland', lon: -96.63, lat: 32.91 },
+    { name: 'Frisco', lon: -96.82, lat: 33.15 },
+    { name: 'Oklahoma City', lon: -97.52, lat: 35.47 },
+    { name: 'Tulsa', lon: -95.99, lat: 36.13 },
+    { name: 'Denton', lon: -97.13, lat: 33.21 },
+    { name: 'Norman', lon: -97.44, lat: 35.22 },
+    { name: 'Ardmore', lon: -97.14, lat: 34.17 },
+  ];
+  assert.deepEqual(spreadTowns(towns, rings, 4).map((t) => t.name), ['Dallas', 'Oklahoma City', 'Tulsa', 'Ardmore']);
+  // A small area: nearby towns can both be named (at least 25 miles apart).
+  const small = [[[-97.0, 32.6], [-96.5, 32.6], [-96.5, 33.0], [-97.0, 33.0], [-97.0, 32.6]]];
+  assert.deepEqual(spreadTowns(towns.slice(0, 4), small, 4).map((t) => t.name), ['Dallas', 'Fort Worth']);
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

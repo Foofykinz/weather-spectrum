@@ -4,6 +4,8 @@ import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
   preloadBackdrop, withImagery, cityList, registerBackdrop, wrapText, S, viewCam, absolute, HEAD_H, BELOW_Y,
 } from './canvas';
+import { spreadTowns } from './spreadTowns.js';
+import { ownFacts } from './postText.js';
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
@@ -264,7 +266,8 @@ function makeBriefing(spec, opts) {
     // draw, so editing them doesn't rebuild the post (or move the callouts).
     const b = (typeof opts.brief === 'function' ? opts.brief() : opts.brief) || {};
     headerBand(ctx, b.title || spec.title, b.subtitle || spec.subtitle, spec.color, b.headerStyle);
-    factsStrip(ctx, spec.legend, spec.lines);
+    const own = ownFacts(b.facts); // your facts, when you've typed them
+    factsStrip(ctx, spec.legend, own.length ? own : spec.lines);
     drawFooter(ctx, opts, withImagery(spec.credit, spec.backdrop || opts.backdrop));
   }
   return {
@@ -292,10 +295,11 @@ export function drawBriefingFacts(ctx, legend, lines, box, scale = 1) {
 const fillLayer = (id, items, fill, stroke, lineWidth = 3) => ({ id, key: id, items, fill, stroke, lineWidth });
 const worldItems = (feats, extra) => feats.map((f) => ({ ...extra(f), rings: ringsOf(f.geometry).map((r) => r.map(toWorld)) }));
 const camFor = (rings, minW, minH) => (rings.length ? cameraFor(boxOf(rings, minW, minH, [0.5, 0.35])) : cameraFor(LOWER_48));
-function citiesInside(rings) {
+// The largest towns inside an area, spread across it (spreadTowns): one metro doesn't fill the list.
+function citiesInside(rings, n = 4) {
   const out = [];
-  for (const [name, st, lon, lat] of cityList() || []) if (inside(rings, lon, lat)) out.push({ name, st });
-  return out;
+  for (const [name, st, lon, lat] of cityList() || []) if (inside(rings, lon, lat)) out.push({ name, st, lon, lat });
+  return spreadTowns(out, rings, n);
 }
 
 // ---------- Warnings & advisories (NWS)

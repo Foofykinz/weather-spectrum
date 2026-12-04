@@ -1,31 +1,29 @@
 // Personal branding for post images: the person's own logo, page name, link
-// and colors in place of Weather Spectrum's. Saved in this browser only
-// (localStorage); nothing is uploaded anywhere.
+// and colors in place of Weather Spectrum's. It's the active brand kit
+// (brand/kits.js), the same one Studio uses, so every graphic matches. Saved
+// in this browser only; nothing is uploaded.
 import { useEffect, useState } from 'react';
+import { useKits, activeKit, lastKit, setActiveKit, saveKit, turnBrandingOn } from './kits';
 
-const KEY = 'ws-post-brand';
 export const DEFAULT_BRAND = { enabled: false, name: '', link: '', logo: null, primary: '#0b1220', accent: '#38bdf8' };
 const DEFAULT_PRIMARY = DEFAULT_BRAND.primary;
 const DEFAULT_ACCENT = DEFAULT_BRAND.accent;
 
-function load() {
-  try {
-    const b = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (b?.accent === '#f97316') b.accent = DEFAULT_ACCENT; // the old default (orange) -> today's default
-    return b ? { ...DEFAULT_BRAND, ...b } : DEFAULT_BRAND;
-  } catch {
-    return DEFAULT_BRAND;
-  }
-}
+// A kit as the post makers' branding. enabled: it's the active kit (turned off,
+// the kit used last still shows in the editor, ready to turn back on).
+const brandOf = (kit, enabled) =>
+  kit
+    ? { enabled, name: kit.brandName || '', link: kit.handle || '', logo: kit.logo || null, primary: kit.colors?.primary || DEFAULT_PRIMARY, accent: kit.colors?.accent || DEFAULT_ACCENT, kitId: kit.id, kitName: kit.kitName }
+    : DEFAULT_BRAND;
 
-// [brand, setBrand(patch), { logoImg, saveError }]
+// [brand, setBrand(patch), { logoImg, saveError, kits, ready }]
 export function useBrand() {
-  const [brand, setState] = useState(DEFAULT_BRAND);
+  const { kits, kit, ready } = useKits();
   const [saveError, setSaveError] = useState(false);
   const [logoImg, setLogoImg] = useState(null);
-  useEffect(() => setState(load()), []);
+  const brand = brandOf(kit || lastKit(), !!kit);
   useEffect(() => {
-    if (!brand.logo) return setLogoImg(null);
+    if (!brand.enabled || !brand.logo) return setLogoImg(null);
     let alive = true;
     const img = new Image();
     img.onload = () => alive && setLogoImg(img);
@@ -34,19 +32,27 @@ export function useBrand() {
     return () => {
       alive = false;
     };
-  }, [brand.logo]);
-  const setBrand = (patch) =>
-    setState((b) => {
-      const next = { ...b, ...patch };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(next));
-        setSaveError(false);
-      } catch {
-        setSaveError(true); // still used for this visit
-      }
-      return next;
-    });
-  return [brand, setBrand, { logoImg, saveError }];
+  }, [brand.enabled, brand.logo]);
+  // patch: { enabled, name, link, logo, primary, accent } (as before kits), or { kitId } to switch kits.
+  const setBrand = async (patch) => {
+    try {
+      if (patch.kitId !== undefined) return setActiveKit(patch.kitId);
+      if (patch.enabled === false) return setActiveKit(null);
+      // Any edit turns branding on (as before). The active kit is found at once, so typing stays in step.
+      const k = activeKit() || (await turnBrandingOn());
+      const next = { ...k, colors: { ...k.colors } };
+      if ('name' in patch) next.brandName = patch.name;
+      if ('link' in patch) next.handle = patch.link;
+      if ('logo' in patch) next.logo = patch.logo;
+      if ('primary' in patch) next.colors.primary = patch.primary;
+      if ('accent' in patch) next.colors.accent = patch.accent;
+      if (Object.keys(patch).some((key) => key !== 'enabled')) await saveKit(next);
+      setSaveError(false);
+    } catch {
+      setSaveError(true);
+    }
+  };
+  return [brand, setBrand, { logoImg, saveError, kits, ready }];
 }
 
 // Shrink an uploaded logo (max 600 px on its longest side) and keep it as a

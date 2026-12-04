@@ -61,11 +61,12 @@ const loadRecorder = () => import('../studio/record');
 const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
 const StudioTour = lazy(() => import('../components/studio/StudioTour'));
 const TOUR_KEY = 'ws.studio.tour.v1'; // (StudioTour.jsx) seen: not shown again on its own
-import { listKits, putKit, deleteKit, newKit, migrateOldBrand, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
+import { newKit, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
+import { useKits, setActiveKit, saveKit as storeKit, removeKit as dropKit, reloadKits } from '../brand/kits';
 import { listMedia, renameMedia, deleteMediaSafely } from '../studio/audio';
 import { publishInUse, startInUse } from '../studio/inUse';
 import { mediaRefsOf } from '../studio/mediaRefs';
-import { postTextOf } from '../studio/postText';
+import { postTextOf, ownFacts, factRoom } from '../studio/postText';
 import { snapshotOf, putSnapshot, loadSnapshot, sweepSnapshots } from '../studio/snapshots';
 import { PaletteContext } from '../components/studio/composition/fields';
 import { putMedia, getMedia, sweepMedia, decodeAudio, peaksOf, playMix, stopMix, renderMix, startMic, speechParts, joinParts, MAX_AUDIO_BYTES } from '../studio/audio';
@@ -218,7 +219,7 @@ export default function Studio() {
   const setTemplate = (t) => {
     setTemplateState(t);
     setPostView(null);
-    setBrief((b) => ({ ...b, title: '', subtitle: '' }));
+    setBrief((b) => ({ ...b, title: '', subtitle: '', facts: '' }));
     remember('ws.studio.template', t);
     const g = TEMPLATES.find((x) => x.id === t).group;
     remember(`ws.studio.last.${g === 'posts' || g === 'forecast' ? g : 'video'}`, t);
@@ -235,35 +236,15 @@ export default function Studio() {
       remember('ws.studio.style', next);
       return next;
     });
-  // Brand kits (this browser). The active one brands everything; none = the Weather Spectrum look.
-  const [kits, setKits] = useState([]);
-  const [kitId, setKitIdState] = useState(() => remembered('ws.studio.kit', null));
-  const setKitId = (id) => {
-    setKitIdState(id);
-    remember('ws.studio.kit', id);
-  };
+  // Brand kits, shared with the site's post makers (brand/kits.js): the active one brands
+  // everything here and there; none = the Weather Spectrum look. Another tab picking a
+  // kit applies its look here too.
+  const applyKitRef = useRef(null);
+  const { kits, kit, error: kitLoadError } = useKits((k) => applyKitRef.current?.(k));
+  const kitId = kit?.id || null;
+  const setKitId = (id) => setActiveKit(id);
   const [kitEditor, setKitEditor] = useState(null); // { kit, isNew }
   const [kitError, setKitError] = useState(null);
-  const kit = kits.find((k) => k.id === kitId) || null;
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      let list = await listKits();
-      if (!list.length && !remembered('ws.studio.kitsMigrated', false)) {
-        // First time: the branding saved for the site's post makers becomes the first kit.
-        remember('ws.studio.kitsMigrated', true);
-        const m = await migrateOldBrand();
-        if (m) {
-          list = [m.kit];
-          if (m.enabled && alive) setKitId(m.kit.id);
-        }
-      }
-      if (alive) setKits(list);
-    })().catch((err) => alive && setKitError(err.message));
-    return () => {
-      alive = false;
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const fontDef = useMemo(() => {
     const own = kits.find((k) => k.font && kitFontId(k) === style.font);
     return FONTS.find((f) => f.id === style.font) || (own ? kitFontDef(own) : null) || FONTS[0];
@@ -374,9 +355,16 @@ export default function Studio() {
   const [trackDay, setTrackDay] = useState(null); // YYYY-MM-DD; null = the newest surveyed day
   const [trackDays, setTrackDays] = useState(1);
   const [tracksBusiest, setTracksBusiest] = useState(false);
-  const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
+  // Your words for a template: title, second line and facts (one per line); empty = the template's own.
+  const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', facts: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
   const briefRef = useRef(brief);
   briefRef.current = brief;
+  // The fact lines shown: yours when you've typed them, else the template's (which follow the data).
+  const factsOf = (tp) => {
+    const own = ownFacts(briefRef.current.facts);
+    if (!own.length || !tp?.factLines?.length) return tp?.factLines || [];
+    return tp.kind === 'post' ? own.slice(0, factRoom(tp.factLines)) : own;
+  };
   const [, setCalloutTick] = useState(0); // re-render the callout list after edits
   const [rebuild, setRebuild] = useState(0); // New project: callouts back to the data's own
   // Undo history (see "Projects and undo" below), and wording waiting for its
@@ -960,7 +948,7 @@ export default function Studio() {
     };
   }, [template, trackDay]);
   useEffect(() => {
-    if (video?.briefing) drawAt(0);
+    if (video?.briefing || video?.still) drawAt(0); // your words (title, second line, facts) show at once
   }, [brief]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Dragging a callout (its box, or the dot it points at) on the preview.
@@ -1781,7 +1769,7 @@ export default function Studio() {
       // (A briefing's title and second line: yours when you've typed them, as in the template.)
       if (el.source.template === 'title') return briefRef.current.title || tp.title || null;
       if (el.source.template === 'subtitle') return briefRef.current.subtitle || tp.subtitle || null;
-      if (el.source.template === 'fact') return tp.factLines?.[el.source.i] || ''; // (none for this data: blank, not "Your text")
+      if (el.source.template === 'fact') return factsOf(tp)[el.source.i] || ''; // (none for this data: blank, not "Your text")
       if (el.source.template === 'credit') {
         const panel = compRef.current.elements.find((e) => e.id === el.source.map);
         return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${addedCredit(panel)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
@@ -1789,7 +1777,7 @@ export default function Studio() {
     }
     if (el.type === 'legend' && el.source?.template) {
       const tp = videoNow.current?.parts;
-      return tp?.legendItems?.length || tp?.legend?.length || tp?.factLines?.length ? 'legend' : null;
+      return tp?.legendItems?.length || tp?.legend?.length || factsOf(tp).length ? 'legend' : null;
     }
     if (el.source?.forecast === 'title' || el.source?.forecast === 'subtitle' || el.source?.forecast === 'credit') {
       const doc = fxNow.current?.doc;
@@ -1939,7 +1927,7 @@ export default function Studio() {
             // A customized post's legend: the template's own swatches, in this box.
             const tp = videoNow.current?.parts;
             if (tp?.kind === 'briefing') {
-              drawBriefingFacts(c, withAdded(tp.legend), tp.factLines, b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
+              drawBriefingFacts(c, withAdded(tp.legend), factsOf(tp), b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
               return true;
             }
             // The template's swatches and those of the official products added on its maps.
@@ -2528,10 +2516,10 @@ export default function Studio() {
       if (d.captionStyle) setCapStyle({ ...DEFAULT_CAPTION_STYLE, ...d.captionStyle });
     }
   };
+  applyKitRef.current = applyKit;
   const saveKit = async (k, apply = true) => {
     try {
-      await putKit(k);
-      setKits(await listKits());
+      await storeKit(k);
       setKitEditor(null);
       setKitError(null);
       if (apply) applyKit(k);
@@ -2541,8 +2529,7 @@ export default function Studio() {
   };
   const removeKit = async (k) => {
     try {
-      await deleteKit(k.id);
-      setKits(await listKits());
+      await dropKit(k.id);
       setKitEditor(null);
       if (kitId === k.id) applyKit(null);
     } catch (err) {
@@ -2568,6 +2555,7 @@ export default function Studio() {
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
       title: brief.title,
       subtitle: brief.subtitle,
+      facts: brief.facts || '',
       thumb,
       callouts: video?.callouts ? { base: video.calloutBase, list: video.callouts } : null,
     },
@@ -2594,7 +2582,7 @@ export default function Studio() {
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
     const w = st.words || {};
     setHook(w.hook || '');
-    setBrief((b) => ({ ...b, title: w.title || '', subtitle: w.subtitle || '', headerStyle: st.design?.headerStyle || b.headerStyle }));
+    setBrief((b) => ({ ...b, title: w.title || '', subtitle: w.subtitle || '', facts: w.facts || '', headerStyle: st.design?.headerStyle || b.headerStyle }));
     setThumb(w.thumb || null);
     // Script edits and callouts belong to the data they were written for:
     // back now if it's the same, or once it has loaded (and only if it matches).
@@ -2852,7 +2840,7 @@ export default function Studio() {
     testLayers.current = [];
     compEditor.state.sel = [];
     setComp(uses === 'stats' ? statsDocument(template, statsParams(), gFormat) : blankComposition(shapeNow.current));
-    setBrief((b) => ({ ...b, title: '', subtitle: '' }));
+    setBrief((b) => ({ ...b, title: '', subtitle: '', facts: '' }));
     if (isForecast) fx.reset();
     setThumb(thumbMode ? { ...THUMB_DEFAULTS, headline: video?.title || '', stat: '', sub: '', edited: false } : null);
     pending.current = { edits: null, callouts: null, fresh: true };
@@ -3462,12 +3450,40 @@ export default function Studio() {
       />
     </label>
   );
+  // The fact lines under the map: yours, one per line, in place of the template's (empty = the template's,
+  // which follow the data). note: what else to know about this template's lines.
+  const factsBox = (parts, note = '') =>
+    !!parts?.factLines?.length && (
+      <label className="block">
+        <span className="mb-1 flex items-center gap-2 text-xs text-slate-400">
+          Facts
+          {brief.facts.trim() && (
+            <button type="button" className="ml-auto text-sky-300 hover:text-sky-200" onClick={() => setBrief((b) => ({ ...b, facts: '' }))}>
+              Use the template&apos;s
+            </button>
+          )}
+        </span>
+        <textarea
+          value={brief.facts}
+          onChange={(e) => setBrief((b) => ({ ...b, facts: e.target.value }))}
+          // Starts from the template's lines to edit; left unchanged, they keep following the data.
+          onFocus={() => !brief.facts.trim() && setBrief((b) => ({ ...b, facts: parts.factLines.join('\n') }))}
+          onBlur={() => brief.facts.trim() === parts.factLines.join('\n') && setBrief((b) => ({ ...b, facts: '' }))}
+          rows={Math.min(4, Math.max(2, parts.factLines.length))}
+          maxLength={400}
+          placeholder={parts.factLines.join('\n')}
+          className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
+          aria-label="Facts"
+        />
+        <span className="mt-0.5 block text-[11px] text-slate-500">One fact per line. Yours stay as typed when the data updates. {note}</span>
+      </label>
+    );
   // A forecast post's title and second line: yours when you type them (on the canvas or here).
   // The text to post with a graphic (post or briefing): its words, callouts, facts and every source shown.
   const postTextFor = (parts, callouts = []) =>
     parts
       ? postTextOf(
-          { ...parts, factLines: [...callouts.map((c) => String(c.text || '')), ...(parts.factLines || [])], credit: `${parts.credit || ''}${addedCredit(null, true)}` },
+          { ...parts, factLines: [...callouts.map((c) => String(c.text || '')), ...factsOf(parts)], credit: `${parts.credit || ''}${addedCredit(null, true)}` },
           brief,
           T.footName || (T.branded ? '' : 'theweatherspectrum.com'),
         )
@@ -3490,6 +3506,7 @@ export default function Studio() {
         className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
         aria-label="Second line"
       />
+      {factsBox(video.parts, `Up to ${factRoom(video.parts.factLines)} ${factRoom(video.parts.factLines) === 1 ? "line shows" : "lines show"}; more are left out.`)}
       <p className="text-[11px] text-slate-500">Leave empty for the template&apos;s own words. You can also double-click them on the preview.</p>
       <PostText text={postTextFor(video.parts)} onCopied={setMessage} />
     </div>
@@ -3512,6 +3529,7 @@ export default function Studio() {
         className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-slate-100"
         aria-label="Second line"
       />
+      {video.parts?.kind === 'briefing' && factsBox(video.parts)}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-slate-400">Header</span>
         {[
@@ -5806,7 +5824,7 @@ export default function Studio() {
                   New kit
                 </button>
               </div>
-              {kitError && <p className="text-xs text-amber-300">{kitError}</p>}
+              {(kitError || kitLoadError) && <p className="text-xs text-amber-300">{kitError || kitLoadError}</p>}
               <p className="text-[11px] leading-snug text-slate-500">Picking a kit applies its logo, name, colors, font and defaults. Kits are saved in this browser. Branding never changes the data or the source credit.</p>
             </Section>
           </div>
@@ -5904,7 +5922,7 @@ export default function Studio() {
           onClose={() => setShowProjects(false)}
           onRestored={() => {
             reloadDesigns();
-            listKits().then(setKits).catch(() => {});
+            reloadKits();
           }}
         />}
     </div>

@@ -18,6 +18,15 @@ export function stormLocation(text) {
   return s.length <= 400 ? s : '';
 }
 
+// Your fact lines (typed in Studio, one per line) -> the lines, or [] when you haven't typed any.
+export const ownFacts = (text) =>
+  String(text || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+// How many fact lines a post template shows: its own count, at most 3 (and 1 when you add to none).
+export const factRoom = (templateLines) => Math.max(1, Math.min(3, templateLines?.length || 0));
+
 export function postTextOf(parts, words = {}, link = '') {
   if (!parts) return '';
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();

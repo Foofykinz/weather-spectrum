@@ -2,6 +2,7 @@ import { periodRange, periodLabel } from '../warnings/history';
 import { roadsFor, drawRoadLines, drawShields, preloadRoads, roadsWanted } from './roads';
 import { renderLevel3View } from '../radar/providers/level3';
 import { lonLatToWorld } from './projection.js';
+import { DEFAULT_STYLE, DEFAULT_BACKDROP } from '../brand/kits';
 
 // Roads and small towns on close-up maps (on unless turned off in Studio).
 let ROADS = true;
@@ -136,7 +137,8 @@ const hexRgb = (hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
 const fade = (hex, a) => `rgba(${hexRgb(hex).join(',')},${a})`;
-export const DEFAULT_STYLE = { font: 'inter', title: '#ffffff', text: '#ffffff', accent: null, bg: '#0b1220', titleScale: 1, textScale: 1 };
+// The kit defaults live with the kits (shared with the post makers).
+export { DEFAULT_STYLE, DEFAULT_BACKDROP } from '../brand/kits';
 // captionY: the center of the caption box when captions are on (city names stay out of it).
 export const S = { captionY: null, accent: '#38bdf8', head: FONT, body: FONT, headWeight: null, title: '#ffffff', text: '#ffffff', sub: '#cbd5e1', muted: '#94a3b8', bg: '#0b1220', titleScale: 1, textScale: 1 };
 // style: DEFAULT_STYLE's fields; fontDef: an entry of FONTS (radar/post.js).
@@ -287,7 +289,6 @@ export const BACKDROPS = {
   night: { label: 'Night', url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxZoom: 8, credit: 'NASA Black Marble', dim: 0.62, tint: 0.18 },
   plain: { label: 'Plain', url: null, maxZoom: 0, credit: '' },
 };
-export const DEFAULT_BACKDROP = 'terrain';
 // Adds a backdrop made at run time (a satellite picture for one time); returns its key.
 export function registerBackdrop(key, def) {
   BACKDROPS[key] = { dim: 0.2, tint: 0, ...def, hidden: true }; // one picture for one post: not a map choice

@@ -5,6 +5,8 @@ import {
   W, MAP, LOWER_48, toWorld, ringsOf, cameraFor, boxOf, worldStates, createMapRenderer, drawBackground, drawFooter,
   preloadBackdrop, withImagery, cityList, loadCities, font, S, wrapText, viewCam, absolute, BELOW_Y,
 } from './canvas';
+import { spreadTowns } from './spreadTowns.js';
+import { ownFacts, factRoom } from './postText.js';
 import { listNames, inside } from './live';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
 
@@ -43,7 +45,8 @@ const dateWhen = (d) => d.toLocaleString('en-US', { timeZone: CT, month: 'short'
 export const issuedAt = (d) => d.toLocaleString('en-US', { timeZone: CT, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // Cities (public/data/cities.json) inside a set of features, each with the
-// highest `rank(feature)` covering it, largest first.
+// highest `rank(feature)` covering it, largest first. Lists of names spread them
+// across the area (spreadTowns), so one metro doesn't fill the list.
 function citiesIn(features, rank) {
   const out = [];
   for (const [name, st, lon, lat, pop] of cityList() || []) {
@@ -52,10 +55,11 @@ function citiesIn(features, rank) {
       const r = rank(f);
       if ((best == null || r > best) && inside(ringsOf(f.geometry), lon, lat)) best = r;
     }
-    if (best != null) out.push({ name, st, pop, r: best });
+    if (best != null) out.push({ name, st, lon, lat, pop, r: best });
   }
   return out;
 }
+const ringsAll = (features) => features.flatMap((f) => ringsOf(f.geometry));
 const statesIn = (cities) => {
   const c = new Map();
   for (const x of cities) c.set(x.st, (c.get(x.st) || 0) + 1);
@@ -169,7 +173,9 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
     drawMap(ctx, cam, { layers, points, cityLabels });
     if (extra) absolute(ctx, () => extra(ctx, viewCam(cam))); // on the map, in your framing
     const after = legendItems?.length ? legend(ctx, legendItems) : BELOW_Y;
-    if (lines?.length) facts(ctx, lines, after + 70);
+    const own = ownFacts(b.facts); // your facts, when you've typed them (as many lines as the template has room for)
+    const shown = own.length && lines?.length ? own.slice(0, factRoom(lines)) : lines;
+    if (shown?.length) facts(ctx, shown, after + 70);
     drawFooter(ctx, opts, withImagery(credit, opts.backdrop));
   }
   return {
@@ -231,7 +237,7 @@ export function buildSeverePost({ day, outlook, d48 }, opts) {
     const pct = (f) => Math.round(parseFloat(f.properties.LABEL) * 100);
     const colorOf = (f) => f.properties.fill || (pct(f) >= 30 ? '#FF9900' : '#FFD700');
     const sorted = feats.slice().sort((a, b) => pct(a) - pct(b));
-    const cities = citiesIn(feats, pct).slice(0, 4);
+    const cities = spreadTowns(citiesIn(feats, pct), ringsAll(feats), 4);
     const top = Math.max(...feats.map(pct));
     return makePost({
       title: `Severe storms possible ${when}`,
@@ -252,7 +258,7 @@ export function buildSeverePost({ day, outlook, d48 }, opts) {
   const feats = outlook.features.slice().sort((a, b) => level(a) - level(b));
   const severe = feats.filter((f) => level(f) >= 1);
   const colorOf = (f) => f.properties.fill || DEFAULT_FILL[f.properties.LABEL];
-  const inTop = citiesIn(severe, level).filter((c) => c.r === top.level);
+  const inTop = spreadTowns(citiesIn(severe, level).filter((c) => c.r === top.level), ringsAll(severe.filter((f) => level(f) === top.level)), 3);
   const when = day === 1 ? 'today' : day === 2 ? 'tomorrow' : outlook.valid ? dayName(outlook.valid) : `day ${day}`;
   const probs = day === 1 ? outlook.probs : null;
   const probLine = probs
@@ -303,7 +309,7 @@ export function buildRainPost({ features, layer }, opts, zoom = false) {
   const max = Math.max(...feats.map((f) => f.properties.qpf));
   const single = [1, 2, 3].includes(layer);
   const title = single ? `Rain forecast for ${dayName(new Date(start.getTime() + 12 * 3600e3))}` : `Rain totals through ${dayName(new Date(end.getTime() - 3600e3))}`;
-  const wet = citiesIn(feats, (f) => f.properties.qpf).filter((c) => c.r >= 1); // largest cities first
+  const wet = spreadTowns(citiesIn(feats, (f) => f.properties.qpf).filter((c) => c.r >= 1), ringsAll(feats.filter((f) => f.properties.qpf >= 1)), 3); // largest cities, spread out
   const values = [...new Set(feats.map((f) => f.properties.qpf))].sort((a, b) => a - b);
   // Legend: at most 8 steps, always including the top one.
   const step = Math.ceil(values.length / 8);
@@ -343,7 +349,7 @@ export function buildFloodPost({ features, day }, opts) {
   const p = feats[0].properties;
   const start = utc(p.start_time);
   const when = day === 1 ? 'today' : day === 2 ? 'tomorrow' : dayName(new Date(start.getTime() + 12 * 3600e3));
-  const inTop = citiesIn(feats, (f) => eroOf(f).level).filter((c) => c.r === top.level);
+  const inTop = spreadTowns(citiesIn(feats, (f) => eroOf(f).level).filter((c) => c.r === top.level), ringsAll(feats.filter((f) => eroOf(f).level === top.level)), 3);
   return makePost({
     title: `Flooding rain risk ${when}`,
     subtitle: `${top.name}, level ${top.level} of 4`,
@@ -386,7 +392,7 @@ export function buildSnowPost({ features, day, kind }, opts) {
   const start = utc(p.start_time);
   const end = utc(p.end_time);
   const top = chanceOf(feats[feats.length - 1]);
-  const inTop = citiesIn(feats, (f) => chanceOf(f).level).filter((c) => c.r === top.level);
+  const inTop = spreadTowns(citiesIn(feats, (f) => chanceOf(f).level).filter((c) => c.r === top.level), ringsAll(feats.filter((f) => chanceOf(f).level === top.level)), 3);
   return makePost({
     title: kind === 'ice' ? `Chance of a quarter inch of ice` : `Chance of ${kind}+ inches of snow`,
     subtitle: `${shortWhen(start)} to ${shortWhen(end)} Central`,
