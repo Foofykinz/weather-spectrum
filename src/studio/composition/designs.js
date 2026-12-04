@@ -19,7 +19,8 @@ const strip = (e) => {
   return out;
 };
 
-export function designFrom(doc, { name, kind = 'layout', ids = null }) {
+// where: what it was made in: { studio: 'graphics' | 'forecast' | 'video', parts: the template's parts kind ('post', 'briefing', 'stats') }
+export function designFrom(doc, { name, kind = 'layout', ids = null, where = null }) {
   let els;
   if (kind === 'component') {
     const keep = withDescendants(doc, ids || []);
@@ -38,6 +39,9 @@ export function designFrom(doc, { name, kind = 'layout', ids = null }) {
     // Over a template's graphic (it stays the template's), or a whole layout of its own.
     overTemplate: kind === 'layout' && doc.elements.some((e) => e.type === 'template' && !e.hidden),
     templateKind: doc.kind,
+    studio: where?.studio || null,
+    // Elements that follow a template's own data (its title, map, facts) need that kind of template.
+    partsKind: els.some((e) => e.source?.template) ? where?.parts || null : null,
     canvas: { w: doc.canvas.w, h: doc.canvas.h, format: doc.canvas.format, background: doc.canvas.background },
     elements: els.map(strip),
     variants,
@@ -68,4 +72,22 @@ export function applyDesign(design, { offset = 0 } = {}) {
   const remap = (o) => Object.fromEntries(Object.entries(o || {}).map(([id, x]) => [ids.get(id), x]).filter(([id]) => id));
   const variants = Object.fromEntries(Object.entries(design.variants || {}).map(([f, v]) => [f, { ...v, boxes: remap(v.boxes), ...(v.views ? { views: remap(v.views) } : {}) }]));
   return { elements, variants, canvas: design.canvas };
+}
+
+// Can a design go on what's open now? here: { studio, parts, templateShown, forecast (a forecast is open) }
+// -> { ok, why } (why: what to open instead). Records saved before `studio`
+// and `partsKind` were kept are judged from their elements. (QA ST-009)
+export function designFits(d, here) {
+  if (d.kind === 'component') return { ok: true, why: '' };
+  if (d.overTemplate) return here.templateShown ? { ok: true, why: '' } : { ok: false, why: 'Made over a template: open a template to use it.' };
+  if (d.templateKind === 'forecast') return here.studio === 'forecast' && here.forecast ? { ok: true, why: '' } : { ok: false, why: 'Made from a custom forecast: open Custom forecasts to use it.' };
+  const studio = d.studio || 'graphics';
+  const bound = d.partsKind || (d.elements || []).find((e) => e.source?.template)?.source.template;
+  const parts = d.partsKind || (bound ? ((d.elements || []).some((e) => e.source?.template === 'callout') ? 'briefing' : 'post') : null);
+  if (parts) {
+    const name = parts === 'briefing' ? 'a warnings or alerts graphic (like Warnings & advisories)' : parts === 'stats' ? 'a statistics graphic' : 'a forecast graphic (like Severe risk or Highs and lows)';
+    return here.studio === 'graphics' && here.parts === parts ? { ok: true, why: '' } : { ok: false, why: `Its words and map follow a template's data: open ${name} in Graphics to use it.` };
+  }
+  if (here.studio !== studio) return { ok: false, why: `Made in ${studio === 'video' ? 'Video' : 'Graphics'}: open ${studio === 'video' ? 'Video' : 'Graphics'} to use it.` };
+  return { ok: true, why: '' };
 }

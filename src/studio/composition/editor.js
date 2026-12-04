@@ -247,6 +247,24 @@ export function createCompositionEditor(host) {
     host.redraw?.();
     return next;
   };
+  // A locked element (or one in a locked group) keeps its place, size, words and
+  // look: every edit refuses it, from the inspector, keys and menus as from the
+  // canvas. Locking, showing or hiding, and renaming still work. (QA ST-011)
+  const FREE = new Set(['locked', 'hidden', 'name']);
+  const isLocked = (doc, id) => {
+    const els = view(doc);
+    const el = byId(els, id);
+    return !!el && lockedUp(els, el);
+  };
+  const refuseLocked = (doc, ids, patch = null) => {
+    if (patch && Object.keys(patch).every((k) => FREE.has(k))) return [];
+    const locked = ids.filter((id) => isLocked(doc, id));
+    if (locked.length) {
+      const el = byId(view(doc), locked[0]);
+      host.notify?.(`${el?.name || 'This element'} is locked. Unlock it to change it.`);
+    }
+    return locked;
+  };
   const actions = {
     select: (ids) => {
       st.sel = ids.slice();
@@ -257,6 +275,7 @@ export function createCompositionEditor(host) {
     clear: () => actions.select([]),
     remove: () =>
       apply((doc) => {
+        if (refuseLocked(doc, st.sel).length) return doc;
         const next = run(doc, { type: 'remove', ids: st.sel });
         if (next !== doc) st.sel = [];
         return next;
@@ -338,17 +357,24 @@ export function createCompositionEditor(host) {
     // Typed numbers in the inspector (shape being edited).
     setBox: (id, box, rotation) =>
       apply((doc) => {
+        if (refuseLocked(doc, [id]).length) return doc;
+        host.boundary?.(); // each typed value: its own undo step
         const shown = byId(view(doc), id) || { box: boxIn(doc, doc.elements.find((e) => e.id === id), fmt()) };
         let d = box ? run(doc, boxCmd(doc, id, { ...shown.box, ...box })) : doc;
         if (rotation != null) d = run(d, rotCmd(d, id, rotation));
         return d;
       }),
-    update: (id, patch) => apply((doc) => run(doc, { type: 'update', id, patch })),
+    update: (id, patch) => apply((doc) => (refuseLocked(doc, [id], patch).length ? doc : run(doc, { type: 'update', id, patch }))),
     // Motion (videos): entrance and exit, keyframes at a moment on the element's clock.
-    setAnim: (id, patch) => apply((doc) => run(doc, { type: 'setAnim', id, patch })),
-    setKey: (id, t, patch) => apply((doc) => run(doc, { type: 'setKey', id, t, patch })),
-    removeKey: (id, t) => apply((doc) => run(doc, { type: 'removeKey', id, t })),
-    updateSelected: (patch) => apply((doc) => run(doc, { type: 'updateMany', patches: Object.fromEntries(st.sel.map((id) => [id, patch])) })),
+    setAnim: (id, patch) => apply((doc) => (refuseLocked(doc, [id]).length ? doc : run(doc, { type: 'setAnim', id, patch }))),
+    setKey: (id, t, patch) => apply((doc) => (refuseLocked(doc, [id]).length ? doc : run(doc, { type: 'setKey', id, t, patch }))),
+    removeKey: (id, t) => apply((doc) => (refuseLocked(doc, [id]).length ? doc : run(doc, { type: 'removeKey', id, t }))),
+    updateSelected: (patch) =>
+      apply((doc) => {
+        const locked = new Set(refuseLocked(doc, st.sel, patch));
+        const ids = st.sel.filter((id) => !locked.has(id));
+        return ids.length ? run(doc, { type: 'updateMany', patches: Object.fromEntries(ids.map((id) => [id, patch])) }) : doc;
+      }),
     add: (els, select = true) =>
       apply((doc) => {
         const next = run(doc, { type: 'add', elements: els });

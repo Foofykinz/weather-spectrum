@@ -41,7 +41,7 @@ export function renderComposition(rc, doc) {
   const { ctx } = rc;
   const format = rc.format || doc.canvas.format;
   const size = sizeIn(doc, format);
-  const report = { overflow: [], missing: [] };
+  const report = { overflow: [], missing: [], clipped: [] };
   // Sizes in styles (text size, line widths, corners) follow the shape's width
   // against the composition's own, as the whole layout does; shadows follow
   // the frame's width against 1080 (as Studio's layers always have).
@@ -267,6 +267,7 @@ function drawElement(rc, el, b, report, used) {
       ctx.fill();
       const out = drawText(ctx, String(el.text || ''), { x: b.x + 22 * k, y: b.y, w: b.w - 22 * k, h: b.h }, { size: st.size || 34, weight: st.weight || 800, color: st.color || '#ffffff', align: 'left', valign: 'middle', lineHeight: 1.24, padding: 10, fit: 'shrink', font: st.font }, R.fontFamily, k, sk);
       if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
+      if (out.cut) report.clipped.push({ id: el.id });
       return;
     }
     case 'map': {
@@ -310,6 +311,7 @@ function drawElement(rc, el, b, report, used) {
       if (words == null || words === '') return;
       const out = drawText(ctx, String(words), b, st, R.fontFamily, k, sk);
       if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
+      if (out.cut) report.clipped.push({ id: el.id });
       return;
     }
     default:
@@ -455,7 +457,10 @@ export function wrapLines(ctx, text, maxW) {
 // Text in its box. fit: wrap (lines wrap; text that runs past the box is
 // still drawn and reported), shrink (the size comes down until it fits, to
 // half at most, then as wrap), none (one line per paragraph, reported if wider).
-// Nothing is ever dropped. -> { lines, size, overflow }
+// Nothing is ever dropped from the box; letters past the edge of the image
+// are, though (the canvas ends there): `cut` says so, measured from the
+// letters' own ink through the canvas's transform (rotation, groups, the
+// shape's scale). -> { lines, size, overflow, cut }
 // k: this shape's scale against the composition's own (sizes follow it);
 // sk: the frame's width against 1080 (shadows, and the inset of text from
 // older projects' layers, follow it).
@@ -510,8 +515,22 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   ctx.textBaseline = 'middle';
   const x = st.align === 'left' ? b.x + pad : st.align === 'right' ? b.x + b.w - pad : b.x + b.w / 2;
   const top = st.valign === 'top' ? b.y + pad : st.valign === 'bottom' ? b.y + b.h - pad - tall : b.y + b.h / 2 - tall / 2;
+  const m = ctx.getTransform();
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  let cut = false;
   lines.forEach((line, i) => {
     const y = top + (i + 0.5) * size * lh;
+    if (!cut && line.trim()) {
+      const t = ctx.measureText(line);
+      const sw = st.stroke && st.strokeW ? st.strokeW : 0;
+      const [l, r, u, d] = [x - t.actualBoundingBoxLeft - sw, x + t.actualBoundingBoxRight + sw, y - t.actualBoundingBoxAscent - sw, y + t.actualBoundingBoxDescent + sw];
+      for (const [px, py] of [[l, u], [r, u], [l, d], [r, d]]) {
+        const X = m.a * px + m.c * py + m.e;
+        const Y = m.b * px + m.d * py + m.f;
+        if (X < -1 || Y < -1 || X > W + 1 || Y > H + 1) cut = true;
+      }
+    }
     if (st.stroke && st.strokeW) {
       ctx.lineJoin = 'round';
       ctx.strokeStyle = st.stroke;
@@ -523,7 +542,7 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   });
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   ctx.restore();
-  return { lines, size, overflow };
+  return { lines, size, overflow, cut };
 }
 
 // A table of rows from a product: a header line, then one row per item

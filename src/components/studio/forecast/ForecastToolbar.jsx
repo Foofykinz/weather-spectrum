@@ -125,19 +125,21 @@ export default function ForecastToolbar({ fx, onZoom }) {
             </label>
           </>
         )}
-        {drafting && t.kind === 'clicks' && (
-          <span className="flex gap-1">
-            <button type="button" className={btn(true)} onClick={() => editor.finishDraft()}>
+        {/* Laid out whenever a click tool is on and shown while drawing, so the map
+            never moves under the pointer when the first point goes down (QA ST-006). */}
+        {t.kind === 'clicks' && (
+          <span className={`flex gap-1 ${drafting ? '' : 'invisible'}`} aria-hidden={drafting ? undefined : 'true'}>
+            <button type="button" className={btn(true)} onClick={() => editor.finishDraft()} tabIndex={drafting ? undefined : -1}>
               <Check className="h-4 w-4" aria-hidden="true" /> {t.closed ? 'Close area' : 'Finish'}
             </button>
-            <button type="button" className={btn(false)} onClick={() => editor.cancelDraft()}>
+            <button type="button" className={btn(false)} onClick={() => editor.cancelDraft()} tabIndex={drafting ? undefined : -1}>
               <X className="h-4 w-4" aria-hidden="true" /> Cancel
             </button>
           </span>
         )}
       </div>
       <div className="flex items-start gap-2">
-        <p className="flex-1 text-xs leading-snug text-slate-400" aria-live="polite">
+        <p className="min-h-[2.1rem] flex-1 text-xs leading-snug text-slate-400" aria-live="polite">
           <span className="font-semibold text-slate-200">{t.label}.</span> {editor.hint()}
         </p>
         <details className="relative shrink-0 text-xs">

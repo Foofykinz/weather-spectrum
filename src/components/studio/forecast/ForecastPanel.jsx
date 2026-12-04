@@ -213,7 +213,7 @@ function FeatureProps({ fx, f }) {
           ) : (
             ownColors
           )}
-          {p.category && !cats.some((c) => c.id === p.category) && <p className="text-[11px] text-red-300">Its category was removed. Pick another.</p>}
+          {p.category && !cats.some((c) => c.id === p.category) && <p className="text-[11px] text-red-300">Its category isn&apos;t in this forecast. Pick one, or No category.</p>}
           {dash}
           {p.role === 'zone' && (
             <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -908,7 +908,7 @@ export function ForecastMap({ fx }) {
 
 // What stands between the forecast and a saved image.
 export function ForecastChecklist({ problems }) {
-  if (!problems.errors.length && !problems.warnings.length) return <p className="text-xs text-emerald-300">Ready to save: times, designation, legend and credit are all in place.</p>;
+  if (!problems.errors.length && !problems.warnings.length) return <p className="text-xs text-emerald-300">Ready to save: valid times, designation and legend are in place.</p>;
   return (
     <div className="space-y-1">
       {problems.errors.map((e) => (

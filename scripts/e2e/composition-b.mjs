@@ -66,7 +66,8 @@ try {
   await b.waitFor(`(() => { const bar = [...document.querySelectorAll('span')].find(s => s.textContent === 'Add')?.parentElement; return bar && !bar.querySelector('button').disabled; })()`, 90000);
   await b.sleep(1200);
   await b.eval(`window.cp = (x, y) => { const c = document.querySelector('[aria-label=Preview] canvas') || document.querySelector('canvas'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return [r.left + x / c.width * r.width, r.top + y / c.height * r.height]; }`);
-  const add = (label) => b.eval(`(() => { const bar = [...document.querySelectorAll('span')].find(s => s.textContent === 'Add').parentElement; [...bar.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(label)}).click(); })()`);
+  // (With an element selected the panel shows only its settings: back to the list first.)
+  const add = (label) => b.eval(`(() => { __studio.compEditor.actions.select([]); return 1; })()`).then(() => b.sleep(200)).then(() => b.eval(`(() => { const bar = [...document.querySelectorAll('span')].find(s => s.textContent === 'Add').parentElement; [...bar.querySelectorAll('button')].find(x => x.textContent.trim() === ${JSON.stringify(label)}).click(); })()`));
   await add('Box');
   await b.sleep(400);
   let list = await els();

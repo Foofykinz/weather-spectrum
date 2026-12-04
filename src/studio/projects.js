@@ -54,15 +54,35 @@ export const getProject = (id) => run('readonly', (s) => s.get(id));
 // opaque rev and records the rev it replaced (baseRev), read in the same
 // transaction, so a save can tell whether another tab or device saved in between.
 export const revise = (stored, next, rev = newId()) => ({ ...next, rev, baseRev: stored?.rev ?? null });
-export const putProject = (p) => {
+// expectRev: the rev this tab last loaded or saved. If the stored project has
+// moved on since (another tab saved it), nothing is written and the save fails
+// with a ProjectConflict carrying the newer project, so a stale tab never
+// overwrites newer work. The check and the write are one transaction.
+export class ProjectConflict extends Error {
+  constructor(stored) {
+    super('This project was changed in another tab.');
+    this.name = 'ProjectConflict';
+    this.stored = stored;
+  }
+}
+export const putProject = (p, { expectRev } = {}) => {
   let saved = p;
+  let clash = null;
   return runAll(['projects', 'projectIndex'], 'readwrite', (st) => {
     st.projects.get(p.id).onsuccess = (e) => {
-      saved = revise(e.target.result, p);
+      const stored = e.target.result;
+      if (expectRev !== undefined && stored && (stored.rev ?? null) !== expectRev) {
+        clash = stored;
+        return;
+      }
+      saved = revise(stored, p);
       st.projects.put(saved);
       st.projectIndex.put(projectIndexOf(saved));
     };
-  }).then(() => saved);
+  }).then(() => {
+    if (clash) throw new ProjectConflict(clash);
+    return saved;
+  });
 };
 export const deleteProject = (id) =>
   runAll(['projects', 'projectIndex'], 'readwrite', (st) => {

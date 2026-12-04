@@ -15,7 +15,7 @@ import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integ
 import { impersonationProblem, wordingProblem } from '../src/studio/forecast/integrity.js';
 import { forecastParts } from '../src/studio/composition/convert.js';
 import { newForecast } from '../src/studio/forecast/model.js';
-import { designFrom, applyDesign } from '../src/studio/composition/designs.js';
+import { designFrom, applyDesign, designFits } from '../src/studio/composition/designs.js';
 import { graphicLayout } from '../src/studio/layouts.js';
 import { revise } from '../src/studio/projects.js';
 import { textStylePatches } from '../src/studio/composition/restyle.js';
@@ -1069,6 +1069,66 @@ test('Text style on a customized layout reaches the elements (font, sizes, color
   assert.equal(c.v, undefined, 'numbers keep the accent');
   const b = textStylePatches(doc, before, { bg: '#000000' });
   assert.deepEqual(b.bg.style.gradient.stops, [[0, '#000000'], [1, 'rgb(6,6,6)']]);
+});
+
+// ---------- QA audit fixes (docs/studio-qa-resolution.md)
+test('ST-009: a whole Graphics layout applies where it fits, and says where it does if not', () => {
+  const blank = { ...newComposition({ format: '4x5', kind: 'graphic' }) };
+  const own = applyCommand(blank, { type: 'add', elements: [newElement('text', { id: 't1', text: 'Mine' })] });
+  const d = designFrom(own, { name: 'Mine', kind: 'layout', where: { studio: 'graphics', parts: 'stats' } });
+  assert.equal(d.studio, 'graphics');
+  assert.equal(d.partsKind, null, 'only its own elements: not tied to a template kind');
+  assert.equal(designFits(d, { studio: 'graphics', parts: 'stats' }).ok, true, 'the same template');
+  assert.equal(designFits(d, { studio: 'graphics', parts: 'post' }).ok, true, 'another Graphics template');
+  const f = designFits(d, { studio: 'forecast', parts: null, forecast: true });
+  assert.equal(f.ok, false);
+  assert.match(f.why, /Graphics/, 'says to open Graphics, not "custom forecast"');
+  // A customized post layout follows the template's data: post templates only.
+  const bound = applyCommand(blank, { type: 'add', elements: [newElement('text', { id: 'tt', source: { template: 'title' } })] });
+  const b = designFrom(bound, { name: 'Post', kind: 'layout', where: { studio: 'graphics', parts: 'post' } });
+  assert.equal(b.partsKind, 'post');
+  assert.equal(designFits(b, { studio: 'graphics', parts: 'post' }).ok, true);
+  assert.equal(designFits(b, { studio: 'graphics', parts: 'stats' }).ok, false);
+  // A record saved before studio/partsKind were kept (the QA's): judged from its elements.
+  const legacy = { ...d, studio: undefined, partsKind: undefined };
+  assert.equal(designFits(legacy, { studio: 'graphics', parts: 'stats' }).ok, true, 'an old Graphics layout is usable again');
+  // Forecast layouts and components as before.
+  assert.equal(designFits({ kind: 'layout', templateKind: 'forecast' }, { studio: 'forecast', forecast: true }).ok, true);
+  assert.equal(designFits({ kind: 'layout', templateKind: 'forecast' }, { studio: 'graphics' }).ok, false);
+  assert.equal(designFits({ kind: 'component' }, { studio: 'video' }).ok, true);
+});
+test('ST-011: a locked element refuses edits from the inspector and keys; lock, hide and rename still work', () => {
+  const h = hostFor(doc0());
+  h.ed.actions.select(['c']);
+  h.ed.actions.lock(true);
+  const before = JSON.stringify(elOf(h, 'c'));
+  h.ed.actions.update('c', { text: 'changed' });
+  h.ed.actions.setBox('c', { w: 811 });
+  h.ed.actions.updateSelected({ style: { size: 99 } });
+  h.ed.actions.remove();
+  h.ed.actions.nudge(5, 0);
+  const after = { ...elOf(h, 'c') };
+  assert.ok(after, 'not deleted');
+  assert.equal(JSON.stringify(after), before, 'text, width, style and place unchanged');
+  assert.ok(h.notes.some((n) => /locked/i.test(n)), 'says it is locked');
+  h.ed.actions.update('c', { name: 'Renamed' });
+  assert.equal(elOf(h, 'c').name, 'Renamed');
+  h.ed.actions.hide(true);
+  assert.equal(elOf(h, 'c').hidden, true);
+  h.ed.actions.lock(false);
+  h.ed.actions.setBox('c', { w: 300 });
+  assert.equal(elOf(h, 'c').box.w, 300, 'unlocked: edits again');
+});
+test('ST-114: each typed position or size is its own undo step', () => {
+  const h = hostFor(doc0());
+  let marks = 0;
+  h.host.boundary = () => marks++;
+  h.ed = createCompositionEditor(h.host);
+  h.ed.actions.setBox('a', { x: 10 });
+  h.ed.actions.setBox('a', { y: 20 });
+  h.ed.actions.setBox('a', { w: 30 });
+  assert.equal(marks, 3, 'a step boundary before each typed value');
+  assert.equal(h.steps.length, 3);
 });
 
 for (const [name, fn] of asyncTests) {

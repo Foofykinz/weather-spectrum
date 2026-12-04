@@ -61,7 +61,7 @@ function PresetPreview({ id, accent, stat = null }) {
 }
 
 // stat: { theme, year, bg, resources, tick } for the statistics pieces' pictures.
-export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
+export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, whyNot = () => '', onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
   useEffect(() => {
     if (tab === 'media') onLoadMedia?.();
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -72,6 +72,17 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
   const query = q.trim().toLowerCase();
   const presets = useMemo(() => PRESETS.filter((p) => !query || `${p.label} ${p.blurb} ${p.group}`.toLowerCase().includes(query)), [query]);
   const groups = [...new Set(presets.map((p) => p.group))];
+  // Your saved designs that match, and the stock pieces: "nothing matches" only when neither does (QA ST-014).
+  const myMatches = designs.filter((d) => !query || d.name.toLowerCase().includes(query));
+  const clearSearch = () => setQ('');
+  const noMatch = (what) => (
+    <div className="space-y-1.5 px-1 py-2" role="status">
+      <p className="text-sm text-slate-400">No {what} match &quot;{q.trim()}&quot;.</p>
+      <button type="button" onClick={clearSearch} className="rounded border border-slate-700/80 px-2 py-0.5 text-xs font-semibold text-slate-300 hover:bg-slate-800">
+        Clear search
+      </button>
+    </div>
+  );
   const tabBtn = (id, label) => (
     <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex-1 rounded-md px-2 py-1 text-xs font-semibold ${tab === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
       {label}
@@ -87,23 +98,22 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
         </div>
         {tab !== 'media' && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === 'templates' ? 'Search templates' : 'Search elements'} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label={tab === 'templates' ? 'Search templates' : 'Search elements'} />}
       </div>
-      {tab === 'templates' && templatesView(query)}
+      {tab === 'templates' && templatesView(query, noMatch)}
       {tab === 'elements' && (
         <div className="space-y-3 px-3 py-3">
           {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
-          {designs.filter((d) => !query || d.name.toLowerCase().includes(query)).length > 0 && (
+          {myMatches.length > 0 && (
             <div>
               <h3 className="pb-1 text-xs font-semibold text-slate-500">Yours</h3>
               <ul className="space-y-1">
-                {designs
-                  .filter((d) => !query || d.name.toLowerCase().includes(query))
-                  .map((d) => (
+                {myMatches.map((d) => (
                     <li key={d.id} className="flex items-center gap-1.5 rounded-md border border-slate-800 px-2 py-1">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm text-slate-200">{d.name}</span>
                         <span className="block text-[11px] text-slate-500">{d.kind === 'component' ? 'Component' : d.overTemplate ? 'Layout over a template' : 'Whole layout'}</span>
+                        {d.kind !== 'component' && !canApply(d) && <span className="block text-[11px] leading-snug text-amber-200/90">{whyNot(d)}</span>}
                       </span>
-                      <button type="button" disabled={!!addBlocked || !canApply(d)} onClick={() => onUseDesign(d)} className="rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40" title={canApply(d) ? '' : 'Made from a custom forecast: open Custom forecasts to use it'}>
+                      <button type="button" disabled={!!addBlocked || !canApply(d)} onClick={() => onUseDesign(d)} className="rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40" title={canApply(d) ? '' : whyNot(d)}>
                         {d.kind === 'component' ? 'Insert' : 'Apply'}
                       </button>
                       {confirm === d.id ? (
@@ -138,7 +148,7 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
               </div>
             </div>
           ))}
-          {!presets.length && <p className="text-sm text-slate-500">Nothing matches "{q}".</p>}
+          {!presets.length && !myMatches.length && noMatch('elements')}
         </div>
       )}
       {tab === 'media' && (

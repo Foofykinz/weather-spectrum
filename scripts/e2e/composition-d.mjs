@@ -185,6 +185,10 @@ console.log(results.join('\n'));
     await click('button', 'Projects');
     await g.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'New project')`);
     await click('button', 'New project');
+    await g.sleep(400);
+    // Unsaved work: Studio asks first (QA ST-002); this test starts over.
+    ok2('New project over unsaved work asks first', await g.eval(`!!document.querySelector('[role=alertdialog][aria-label="Unsaved changes"]')`));
+    await click('button', 'Discard changes');
     await g.sleep(800);
     ok2('a new project starts with nothing of yours', (await g.eval(`__studio.comp().elements.filter(e => e.type !== 'template').length`)) === 0);
     await g.eval(`[...document.querySelectorAll('[role=tab]')].find(x => x.textContent === 'Elements').click()`);

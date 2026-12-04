@@ -1,6 +1,7 @@
 import React from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
 import { boxIn, PROTECTED_TYPES, REQUIRED_TYPES } from '../../../studio/composition/document';
+import { lockedUp } from '../../../studio/composition/geometry';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
@@ -265,7 +266,7 @@ function DataSection({ el, set, data }) {
   );
 }
 
-export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, stats = null, onBrand = null, motion = null }) {
+export function Inspector({ editor, doc, format, selIds, overflow = [], clipped = [], fonts = [], duration = 0, isVideo = false, map = null, data = null, stats = null, onBrand = null, motion = null }) {
   const els = editor.view(doc);
   const sel = selIds.map((id) => els.find((e) => e.id === id)).filter(Boolean);
   const A = editor.actions;
@@ -320,6 +321,8 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
   const box = boxIn(doc, el, format);
   const isProtected = REQUIRED_TYPES.has(el.type);
   const over = overflow.find((o) => o.id === el.id);
+  const cut = clipped.some((o) => o.id === el.id); // letters past the edge of the image: not in the file
+  const locked = lockedUp(els, el); // itself or its group: nothing here changes it until it's unlocked (QA ST-011)
   return (
     <div className="space-y-3 rounded-lg border border-slate-800 p-2.5" aria-label={`${TYPE_NAMES[el.type] || 'Element'} properties`}>
       <div className="flex items-center gap-2">
@@ -327,6 +330,8 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
         <input value={el.name || ''} placeholder={nameOf(el)} maxLength={60} onChange={(e) => set({ name: e.target.value })} className="min-w-0 flex-1 rounded border border-slate-800 bg-transparent px-1.5 py-0.5 text-sm text-slate-100 focus:border-slate-600" aria-label="Element name" />
       </div>
       {isProtected && <p className="rounded-md bg-sky-400/10 px-2 py-1 text-[11px] leading-snug text-sky-200">Required information: you can move it and restyle it, but it can't be deleted, hidden, covered or made hard to read.</p>}
+      {locked && <p className="rounded-md bg-slate-800 px-2 py-1 text-[11px] leading-snug text-slate-200" role="status">Locked{el.locked ? '' : ' (its group is locked)'}: its place, size, words and look can&apos;t change. Unlock it below to edit it.</p>}
+      <fieldset disabled={locked} className={`min-w-0 space-y-3 ${locked ? 'opacity-50' : ''}`} aria-label="Settings">
       {el.type !== 'group' && (
         <Group title="Position and size" aside={format !== doc.canvas.format ? <span className="text-[10px] text-slate-500">This shape only</span> : null}>
           <div className="grid grid-cols-2 gap-1.5">
@@ -397,7 +402,13 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
             </p>
           )}
           {el.type === 'text' && !(el.source?.template || el.source?.forecast || el.source?.brand) && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
-          {over && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">The text runs past its box ({over.lines.length} lines). Make the box bigger, the text smaller, or choose "Shrink to fit". Nothing is cut off.</p>}
+          {cut && <p className="rounded-md bg-red-500/10 px-2 py-1 text-[11px] text-red-200" role="status">Part of this text runs off the edge of the image, so that part isn&apos;t in the saved file. Move it inside, make the text smaller, or choose &quot;Shrink to fit&quot;.</p>}
+          {over && (
+            <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">
+              The text runs past its box ({over.lines.length} {over.lines.length === 1 ? 'line' : 'lines'}){st.fit === 'shrink' ? ', even at the smallest size "Shrink to fit" goes to (half the set size). Make the box bigger or the text shorter.' : '. Make the box bigger, the text smaller, or choose "Shrink to fit".'}
+              {!cut && ' It is still drawn in full.'}
+            </p>
+          )}
           {fonts.length > 0 && (
             <label className="flex items-center gap-2 text-xs text-slate-300">
               <span className="w-20 shrink-0 text-slate-400">Font</span>
@@ -415,7 +426,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
           <Segmented label="Align" value={st.align || 'center'} options={[['left', 'Left'], ['center', 'Center'], ['right', 'Right']]} onChange={(v) => setStyle({ align: v })} />
           <Segmented label="Vertical" value={st.valign || 'middle'} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]} onChange={(v) => setStyle({ valign: v })} />
           <Segmented label="Case" value={st.case || 'none'} options={[['none', 'As typed'], ['upper', 'AB'], ['title', 'Ab'], ['lower', 'ab']]} onChange={(v) => setStyle({ case: v })} />
-          <Segmented label="Fit" value={st.fit || 'wrap'} options={[['wrap', 'Wrap', 'Lines wrap; text past the box is shown and flagged'], ['shrink', 'Shrink to fit', 'The size comes down until it fits'], ['none', 'One line', 'No wrapping']]} onChange={(v) => setStyle({ fit: v })} />
+          <Segmented label="Fit" value={st.fit || 'wrap'} options={[['wrap', 'Wrap', 'Lines wrap; text past the box is shown and flagged'], ['shrink', 'Shrink to fit', 'The size comes down until it fits'], ['none', 'No wrap', 'No wrapping: each line you type stays one line']]} onChange={(v) => setStyle({ fit: v })} />
           <Slider label="Line height" value={st.lineHeight || 1.15} min={0.8} max={2} step={0.05} onChange={(v) => setStyle({ lineHeight: v })} show={(v) => v.toFixed(2)} />
           <Slider label="Spacing" value={st.letterSpacing || 0} min={-4} max={20} step={0.5} onChange={(v) => setStyle({ letterSpacing: v })} show={(v) => `${v}px`} />
           <ColorField label="Color" value={st.color || '#ffffff'} onChange={(v) => setStyle({ color: v })} />
@@ -492,6 +503,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], fonts = 
       })()}
       {isVideo && motion && animatable(el, PROTECTED_TYPES) && <MotionSection el={el} editor={editor} motion={motion} />}
       {isVideo && motion && isProtected && <p className="text-[11px] leading-snug text-slate-500">Required information stays in place, fully shown, for as long as it shows.</p>}
+      </fieldset>
       <Actions editor={editor} sel={sel} onBrand={onBrand} />
     </div>
   );

@@ -153,8 +153,10 @@ try {
   ok("its motion counts from the scene's start (popping in at 0.1 s)", popping && popping.w < bx.w * 0.95, JSON.stringify(popping));
   await seek(0.5);
   ok('not shown or selectable outside its scene', !(await viewBox(inScene)));
-  // Copy and remove.
+  // Copy and remove (the Scenes list is in the panel when nothing is selected).
   await seek(mine.start + 1);
+  await b.eval(`__studio.compEditor.actions.select([])`);
+  await b.sleep(300);
   const row = `[...document.querySelectorAll('[aria-label=Scenes] li')].find(li => li.querySelector('input[aria-label$=" name"]'))`;
   await b.eval(`[...${row}.querySelectorAll('button')].find(x => x.textContent.trim() === 'Copy').click()`);
   await b.sleep(600);

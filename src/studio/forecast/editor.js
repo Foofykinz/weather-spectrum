@@ -192,6 +192,13 @@ export function createEditor(host) {
   // ---------- drawing
 
   const settings = () => host.settings();
+  // The category for a new shape: the chosen one only if this forecast has it.
+  // (The choice is kept across forecasts; one from another forecast means "No
+  // category" here, as the picker shows, never a dangling id: QA ST-007.)
+  const newCategory = () => {
+    const id = settings().category;
+    return id && (docNow().categories || []).some((c) => c.id === id) ? id : null;
+  };
   function finishDraft() {
     const d = st.draft;
     if (!d) return;
@@ -237,7 +244,7 @@ export function createEditor(host) {
     const geometry = rings.length === 1 ? { type: 'Polygon', coordinates: [rings[0]] } : { type: 'MultiPolygon', coordinates: rings.map((r) => [r]) };
     const chk = checkGeometry(geometry);
     if (!chk.ok) return note(chk.errors[0]);
-    add(newFeature('zone', geometry, { category: settings().category || null, smooth: !!t.smooth }));
+    add(newFeature('zone', geometry, { category: newCategory(), smooth: !!t.smooth }));
   }
   function commitLine(pts, d, t) {
     let w = d.stroked || t.kind === 'stroke' ? cleanStroke(pts, false) : pts.map(toWorld);
@@ -246,7 +253,7 @@ export function createEditor(host) {
     const geometry = { type: 'LineString', coordinates: w.map((p) => roundLonLat(worldToLonLat(p))) };
     const chk = checkGeometry(geometry);
     if (!chk.ok) return note(chk.errors[0]);
-    const props = t.front ? { front: t.front, smooth: !!t.smooth, flip: false, label: '' } : { category: t.smooth ? settings().category || null : null, smooth: !!t.smooth, stroke: '#ffffff', strokeWidth: 4, dash: 'solid' };
+    const props = t.front ? { front: t.front, smooth: !!t.smooth, flip: false, label: '' } : { category: t.smooth ? newCategory() : null, smooth: !!t.smooth, stroke: '#ffffff', strokeWidth: 4, dash: 'solid' };
     const f = add(newFeature('line', geometry, props));
     if (t.front === 'isobar') host.placed(f);
   }
@@ -275,7 +282,7 @@ export function createEditor(host) {
     if (t.id === 'circle') {
       const c = toLonLat(a);
       const r = distance(c, toLonLat(pt));
-      add(newFeature('circle', { type: 'Point', coordinates: c }, { radius: Math.round(r), category: settings().category || null }));
+      add(newFeature('circle', { type: 'Point', coordinates: c }, { radius: Math.round(r), category: newCategory() }));
     } else {
       const geometry = { type: 'LineString', coordinates: [toLonLat(a), toLonLat(pt)] };
       const kind = t.arrow || 'arrow';

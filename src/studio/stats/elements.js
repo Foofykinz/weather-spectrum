@@ -179,7 +179,7 @@ export function statIssues(elements, stateOf, problem = () => null) {
     if (!isStat(e) || e.hidden) continue;
     const s = stateOf(e);
     const name = e.name || (e.type === 'chart' ? 'A chart' : e.type === 'statmap' ? 'A statistics map' : 'A data card');
-    if (s.status === 'loading') out.push({ id: e.id, message: `${name} is still loading its records.` });
+    if (s.status === 'loading') out.push({ id: e.id, message: `${name} is still loading its records.`, loading: true });
     else if (s.status === 'unavailable') out.push({ id: e.id, message: `${name} can't be shown: ${s.why} Change its statistic or remove it.` });
     else {
       const why = problem(e, s);

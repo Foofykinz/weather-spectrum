@@ -357,6 +357,16 @@ test('GeoJSON import: plain files work, bad input is refused or skipped, times a
   assert.ok(!('times' in mixed) && !JSON.stringify(mixed).includes('2020-01-01'));
 });
 
+test('ST-007: an area with a category not in this forecast says so plainly; No category is fine', () => {
+  const doc = newForecast('fBlank');
+  const poly = { type: 'Polygon', coordinates: [[[-98, 35], [-97, 35], [-97, 36], [-98, 35]]] };
+  const none = { ...doc, features: [newFeature('zone', poly, { category: null })] };
+  assert.ok(!publishProblems(none).errors.some((e) => /category/i.test(e)), 'No category exports');
+  const stale = { ...doc, features: [newFeature('zone', poly, { category: 'from-another-forecast' })] };
+  const e = publishProblems(stale).errors.find((x) => /category/i.test(x));
+  assert.ok(e && /isn't in this forecast/.test(e) && /No category/.test(e), e);
+});
+
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log(`  FAIL ${f}`);
 process.exit(failures.length ? 1 : 0);

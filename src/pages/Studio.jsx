@@ -37,7 +37,7 @@ import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
 import { forecastParts, postParts, briefingParts, calloutSig } from '../studio/composition/convert';
 import { drawBriefingFacts } from '../studio/briefing';
 import { drawPostLegend } from '../studio/posts';
-import { designFrom, applyDesign } from '../studio/composition/designs';
+import { designFrom, applyDesign, designFits } from '../studio/composition/designs';
 import { listDesigns, putDesign, deleteDesign } from '../studio/designStore';
 import { Inspector, LayerList, MapSection } from '../components/studio/composition/Inspector';
 import InlineText, { inlineEditable } from '../components/studio/composition/InlineText';
@@ -51,7 +51,7 @@ import { chartProblem } from '../studio/stats/draw';
 import { STAT_FONTS, MORE_FONTS } from '../studio/stats/fonts';
 import { THEMES, THEME_IDS } from '../studio/stats/themes';
 import { statsDocument, isStatTemplate, STAT_TEMPLATES, PRELIM_TEMPLATES, DEFAULT_EVENT, DEFAULT_STATE } from '../studio/stats/templates';
-import { STATE_NAMES } from '../studio/stats/catalog';
+import { STATE_NAMES, HAZARDS as STAT_HAZARDS } from '../studio/stats/catalog';
 import { buildBusiestDay } from '../studio/busiestDay';
 import { buildMonthRisk, buildSeasonSweep, HAZARDS } from '../studio/climo';
 import { buildYearVsYear } from '../studio/yearVsYear';
@@ -117,7 +117,7 @@ const withCalloutBase = (v) => {
   if (v?.callouts) v.calloutBase = JSON.stringify(v.callouts.map((c) => [c.text, c.at]));
   return v;
 };
-const freshHistory = () => ({ past: [], future: [], last: null, base: null, timer: 0, lastUserAt: 0 });
+const freshHistory = () => ({ past: [], future: [], last: null, base: null, timer: 0, lastUserAt: -Infinity });
 // "Warnings right now" leaves out river flood and marine warnings, which can
 // run for days and would crowd out the storms.
 const LIVE_SKIP = new Set(['Flood Warning', 'Special Marine Warning']);
@@ -395,7 +395,9 @@ export default function Studio() {
       remember('ws.studio.capStyle', next);
       return next;
     });
-  const [data, setData] = useState({ status: 'idle' });
+  // What the template's data loader last gave, tagged with the load it belongs to
+  // (loadKey, below). Read it as `data`, which is only ever the current load's.
+  const [loaded, setData] = useState({ status: 'idle', key: null });
   const [recording, setRecording] = useState(null); // progress 0..1 while recording
   const [message, setMessage] = useState(null);
   // Audio: your music and voiceover (files kept in this browser) and how they play.
@@ -499,6 +501,10 @@ export default function Studio() {
                       ? ['s']
                       : ['c', hazard]
   );
+  // Right after a change of template or setting, until the loader below runs,
+  // the stored data still belongs to the previous one (another template's
+  // data has other fields): never read it as this one's. (QA ST-004)
+  const data = useMemo(() => (loaded.key === loadKey ? loaded : { status: 'loading', key: loadKey }), [loaded, loadKey]);
   // Custom forecasts are graphics too (shapes, export), drawn from your own forecast.
   const isForecast = tplGroup === 'forecast';
   const isPost = tplGroup === 'posts' || isForecast;
@@ -512,7 +518,7 @@ export default function Studio() {
   // Load what the template needs, and the state outlines.
   useEffect(() => {
     let alive = true;
-    setData({ status: 'loading' });
+    setData({ status: 'loading', key: loadKey });
     // The warnings to pick from (with drawn areas), and the one picked (Warning on radar).
     const pickRadarWarning = async () => {
       let list;
@@ -589,7 +595,7 @@ export default function Studio() {
           : loadClim(hazard).then((clim) => ({ clim }));
     Promise.all([job, loadStates()])
       .then(([d, states]) => alive && setData({ status: 'ok', ...d, states, key: loadKey }))
-      .catch((err) => alive && setData({ status: 'error', error: err.message }));
+      .catch((err) => alive && setData({ status: 'error', error: err.message, key: loadKey }));
     return () => {
       alive = false;
     };
@@ -801,6 +807,7 @@ export default function Studio() {
     const local = (x) => (x == null ? x : Math.max(0, Math.min(it.len, Math.round((x - it.start) * 10) / 10)));
     return els.map((e) => ({ ...e, scene: it.uid, ...(e.time && !e.scene ? { time: { from: local(e.time.from), to: local(e.time.to) } } : {}) }));
   };
+  const histBoundary = useRef(null);
   const compEditor = useMemo(
     () =>
       createCompositionEditor({
@@ -819,6 +826,8 @@ export default function Studio() {
         redraw: () => requestAnimationFrame(() => redrawNow.current?.()),
         changed: () => setCompTick((n) => n + 1),
         notify: (text) => setMessage(text),
+        // A typed value (position, size, rotation) is its own undo step, however quickly the next follows (QA ST-114).
+        boundary: () => histBoundary.current?.(),
         clipboard: { get: () => clipboard.current, set: (v) => (clipboard.current = v) },
       }),
     [] // eslint-disable-line react-hooks/exhaustive-deps
@@ -826,7 +835,7 @@ export default function Studio() {
   const selIds = compEditor.state.sel;
   // The elements you added (everything but the template's own graphic).
   const userEls = useMemo(() => cdoc.elements.filter((e) => e.type !== 'template'), [cdoc]);
-  const compReport = useRef({ overflow: [], missing: [] });
+  const compReport = useRef({ overflow: [], missing: [], clipped: [] });
   // The areas layers are measured on, in frame pixels (call after the frame is set).
   const layerAreas = () => {
     const c = canvas.current;
@@ -859,7 +868,7 @@ export default function Studio() {
     if (p && scriptKey) {
       pending.current.edits = null;
       if (p.key === scriptKey) {
-        hist.current.lastUserAt = 0; // part of the restore, not a new change
+        hist.current.lastUserAt = -Infinity; // part of the restore, not a new change
         setEdits(p.list);
         setCaps(p.caps);
         setSceneItems(p.scenes || null);
@@ -929,6 +938,13 @@ export default function Studio() {
       if (cur.statsTemplate?.id !== template) startStatsTemplate(template);
       return;
     }
+    // Another template than the one a whole layout was applied on: the new template shows
+    // under your elements (opening a saved project of it changes nothing).
+    if (cur.layoutOn && cur.layoutOn !== template) {
+      const { layoutOn, statsTemplate, ...rest } = cur;
+      setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
+      return;
+    }
     if (cur.statsTemplate) {
       const { statsTemplate, ...rest } = cur;
       const layout = new Set(statsTemplate.ids || []);
@@ -951,9 +967,9 @@ export default function Studio() {
       .then((d) => {
         if (!alive) return;
         if (d) setTrackDay(d);
-        else setData({ status: 'error', error: "The NWS damage survey service couldn't be reached." });
+        else setData({ status: 'error', error: "The NWS damage survey service couldn't be reached.", key: loadKey });
       })
-      .catch(() => alive && setData({ status: 'error', error: "The NWS damage survey service couldn't be reached." }));
+      .catch(() => alive && setData({ status: 'error', error: "The NWS damage survey service couldn't be reached.", key: loadKey }));
     return () => {
       alive = false;
     };
@@ -1362,7 +1378,7 @@ export default function Studio() {
       else if (p.notify) setMessage('The data has changed since this project was saved, so your callouts were set back to the data.');
     } else if (prev?.callouts && prev !== video && prev.calloutBase === video.calloutBase) list = prev.callouts;
     if (list) {
-      if (p) hist.current.lastUserAt = 0; // a restore; carrying edits over is part of your change
+      if (p) hist.current.lastUserAt = -Infinity; // a restore; carrying edits over is part of your change
       video.callouts.splice(0, video.callouts.length, ...list.map((c) => ({ ...c, box: c.box && { ...c.box } })));
       setCalloutTick((n) => n + 1);
     }
@@ -1384,12 +1400,36 @@ export default function Studio() {
     }
     return `${def.body}, ${FONT}`;
   };
-  // Every font your elements use, loaded (before a file is made). -> the names of any that failed.
+  // Every font your elements use, loaded at the weights they're drawn in, before
+  // any file is made (an element's font loads on its own after you pick it, and
+  // a file made before it arrived came out in the fallback: QA ST-012).
+  // -> the names of any that failed.
   const elementFontsReady = async () => {
-    const ids = [...new Set(compRef.current.elements.flatMap((e) => [e.style?.font, e.style?.titleFont]).filter(Boolean))];
-    ids.forEach(fontFamilyOf);
+    const weights = new Map(); // font id -> weights drawn
+    for (const e of compRef.current.elements) {
+      if (e.hidden) continue;
+      for (const id of [e.style?.font, e.style?.titleFont].filter(Boolean)) {
+        if (!weights.has(id)) weights.set(id, new Set([700, 800]));
+        if (e.style?.weight) weights.get(id).add(e.style.weight);
+      }
+    }
+    const ids = [...weights.keys()];
+    ids.forEach(fontFamilyOf); // starts any not asked for yet
     const ok = await Promise.all(ids.map((id) => fontsLoading.current.get(id) || true));
+    await Promise.all(
+      ids.flatMap((id) => {
+        const own = kits.find((k) => k.font && kitFontId(k) === id);
+        const def = FONTS.find((f) => f.id === id) || (own ? kitFontDef(own) : null);
+        if (!def) return [];
+        return [...new Set([def.body, def.head].filter(Boolean))].flatMap((fam) => [...weights.get(id)].map((w) => document.fonts.load(`${w} 40px ${fam}`).catch(() => null)));
+      })
+    );
     return ids.filter((id, i) => ok[i] === false).map((id) => FONTS.find((f) => f.id === id)?.label || id);
+  };
+  // Before a file: fonts in, or a plain reason why not (never a silent fallback).
+  const fontsForExport = async () => {
+    const failed = await elementFontsReady();
+    if (failed.length) throw new Error(`Not saved: the font ${failed.join(', ')} couldn't be loaded. Check your connection and try again, or pick another font.`);
   };
   // Map panels' official products (mapData.js): shared, budgeted, with states.
   const [mapTick, setMapTick] = useState(0);
@@ -1862,7 +1902,7 @@ export default function Studio() {
       .flatMap((e) => {
         const s0 = bindingState(e);
         const name = e.name || (e.type === 'table' ? 'A table' : 'A weather value');
-        if (s0.status === 'loading') return [{ id: e.id, message: `${name} is still loading.` }];
+        if (s0.status === 'loading') return [{ id: e.id, message: `${name} is still loading.`, loading: true }];
         if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} is unavailable: ${s0.why} Pin an earlier value, choose another, or remove it.` }];
         return [];
       })
@@ -1876,7 +1916,7 @@ export default function Studio() {
               .flatMap((l) => {
                 const s0 = eventState(l.events);
                 const name = `${e.name || 'A map'}'s storm records`;
-                if (s0.status === 'loading') return [{ id: e.id, message: `${name} are still loading.` }];
+                if (s0.status === 'loading') return [{ id: e.id, message: `${name} are still loading.`, loading: true }];
                 if (s0.status === 'unavailable') return [{ id: e.id, message: `${name} can't be shown: ${s0.why} Change them or remove them.` }];
                 return [];
               })
@@ -1908,7 +1948,7 @@ export default function Studio() {
     const doc = compRef.current;
     const main = ctx.canvas === canvas.current;
     if (!doc.elements.some((e) => e.type !== 'template')) {
-      if (main && !onlyScene) compReport.current = sceneReport.current || { overflow: [], missing: [] };
+      if (main && !onlyScene) compReport.current = sceneReport.current || { overflow: [], missing: [], clipped: [] };
       return;
     }
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
@@ -2007,7 +2047,7 @@ export default function Studio() {
       const shown = doc.elements.filter((e) => e.type !== 'template' && !(transparentNow.current && bgEl(e))).map((e) => (e.id === typing ? { ...e, text: ' ', source: undefined } : e)); // (a bound title too: its words come from its source)
       const r = renderComposition(rc, { ...doc, elements: shown });
       if (main && onlyScene) sceneReport.current = r;
-      else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing] } : r;
+      else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing], clipped: [...(sceneReport.current.clipped || []), ...(r.clipped || [])] } : r;
     } finally {
       ctx.restore();
     }
@@ -2392,6 +2432,7 @@ export default function Studio() {
     }
     const busy = loadingProducts();
     if (busy.length) throw new Error(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
+    await fontsForExport();
     await compMaps.current?.ready();
     drawAt(0, true);
     // Sharp map tiles and radar (a forecast's reference imagery can take longer).
@@ -2423,6 +2464,9 @@ export default function Studio() {
       const { blob, name, missing } = await makeImage();
       await deliver(blob, name, 'Image');
       if (missing.length) setMessage((m) => `${m ? `${m} ` : ''}Left out of the image, as you chose: ${missing.join(', ')}.`);
+      // Text past the edge of the image is cut there (allowed: a bleed can be on purpose), said plainly.
+      const cut = (compReport.current.clipped || []).map((c) => compRef.current.elements.find((e) => e.id === c.id)).filter(Boolean);
+      if (cut.length) setMessage((m) => `${m ? `${m} ` : ''}Note: ${cut.map((e) => e.name || 'a text element').join(', ')} runs off the edge of the image, so part of it is cut off in the file.`);
       if (isForecast) setFcSaved(true);
     } catch (err) {
       setMessage(err.message);
@@ -2431,6 +2475,7 @@ export default function Studio() {
   // The video file: { blob, name }.
   const makeVideo = async () => {
     try {
+      await fontsForExport(); // (batches call this directly)
       await openExportClips();
       setFrame('video');
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
@@ -2477,6 +2522,7 @@ export default function Studio() {
     cancelExport.current = false;
     setRecording(0);
     try {
+      await fontsForExport();
       await compMaps.current?.ready();
       // The first frame, and a frame well into each of your scenes (each can have its own required pieces).
       const issues = [];
@@ -2640,13 +2686,17 @@ export default function Studio() {
       setKitId(found ? ds.kitId : null);
       if (ds.kitId && !found && notify) setMessage('The brand kit this project used was deleted, so it shows the Weather Spectrum look.');
     }
-    hist.current.lastUserAt = 0; // what follows is the restore, not a new change
+    hist.current.lastUserAt = -Infinity; // what follows is the restore, not a new change
   };
 
   // Undo history: a change made within 1.5 s of a click or key press is
   // yours; changes that follow on their own (data loading) aren't steps.
   // Each click (or drag) is its own step; typing is grouped, one step per pause.
   const [, setHistTick] = useState(0);
+  // Changes of yours: how many made, and how many the last save (or open) covers.
+  const changes = useRef({ made: 0, saved: 0 });
+  const isDirty = () => changes.current.made > changes.current.saved;
+  const settled = (upTo = changes.current.made) => (changes.current.saved = Math.max(changes.current.saved, upTo));
   const markUser = (e) => {
     const h = hist.current;
     if (e?.type === 'pointerdown') {
@@ -2676,6 +2726,7 @@ export default function Studio() {
   useEffect(() => {
     const h = hist.current;
     if (h.last !== null && !sameSnapshot(snapNow, h.last) && byUser) {
+      changes.current.made++;
       if (h.base != null && h.baseGesture !== h.gesture) commit(); // a new click: a new step
       if (h.base == null) {
         h.base = h.last;
@@ -2687,14 +2738,23 @@ export default function Studio() {
     }
     h.last = snapNow;
   }, [snapVer]); // eslint-disable-line react-hooks/exhaustive-deps
+  histBoundary.current = () => {
+    commit();
+    hist.current.gesture = (hist.current.gesture || 0) + 1;
+  };
   const step = (from, to) => {
     commit();
     const h = hist.current;
     if (!h[from].length) return;
     const st = h[from].pop();
+    changes.current.made++; // an undo or redo is a change of yours too
     h[to].push(h.last);
     h.last = st;
+    const keep = compEditor.state.sel.slice();
     applySnapshot(decodeSnapshot(st));
+    // What you had selected stays selected, if it's still there (QA ST-114).
+    const there = new Set((compRef.current?.elements || []).map((e) => e.id));
+    compEditor.state.sel = keep.filter((id) => there.has(id));
     setHistTick((n) => n + 1);
   };
   const undo = () => step('past', 'future');
@@ -2750,6 +2810,9 @@ export default function Studio() {
 
   // Saved projects (this browser). Untitled work isn't saved; once saved, every change is.
   const [project, setProject] = useState(null); // { id, name, created }
+  const projectRef = useRef(null);
+  projectRef.current = project;
+  const projRev = useRef(null); // the saved revision this tab has (projects.js)
   const [showProjects, setShowProjects] = useState(false);
   // The tour: once for a new visitor (after Studio has drawn), and from "Tour" any time.
   const [showTour, setShowTour] = useState(false);
@@ -2764,15 +2827,20 @@ export default function Studio() {
   }, []);
   const [saveState, setSaveState] = useState(null); // 'saving' | 'saved' | an error
   const labelNow = thumbMode ? THUMB_ITEM.label : TEMPLATES.find((x) => x.id === template).label;
-  const writeProject = (meta) =>
-    putProject({
-      ...meta,
-      updated: Date.now(),
-      template,
-      label: labelNow,
-      state: decodeSnapshot(snapNow),
-      preview: projectPreview(),
-    });
+  // expectRev: the saved revision this tab is editing (projects.js refuses the
+  // write if another tab saved in between). Left out for a brand-new project.
+  const writeProject = (meta, expectRev) =>
+    putProject(
+      {
+        ...meta,
+        updated: Date.now(),
+        template,
+        label: labelNow,
+        state: decodeSnapshot(snapNow),
+        preview: projectPreview(),
+      },
+      { expectRev }
+    );
   // The project's picture: the thumbnail, the graphic, or a video frame from
   // well into the video (the start is mostly titles and counts at zero).
   const projectPreview = () => {
@@ -2790,26 +2858,88 @@ export default function Studio() {
     const meta = { id: newProjectId(), name: `${labelNow}, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`, created: Date.now() };
     setSaveState('saving');
     try {
-      await writeProject(meta);
+      const upTo = changes.current.made;
+      const saved = await writeProject(meta);
+      projRev.current = saved.rev;
+      settled(upTo);
       setProject(meta);
       setSaveState('saved');
+      return true;
     } catch (err) {
       setSaveState(err.message);
+      return false;
     }
+  };
+  // Saves run one after another (each one knows the revision the last one made).
+  const saveChain = useRef(Promise.resolve());
+  const saveTimer = useRef(0);
+  const saveNow = () => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = 0;
+    const run = saveChain.current.then(async () => {
+      const meta = projectRef.current;
+      if (!meta) return;
+      const upTo = changes.current.made;
+      try {
+        const saved = await writeProject(meta, projRev.current);
+        projRev.current = saved.rev;
+        settled(upTo);
+        setSaveState('saved');
+      } catch (err) {
+        if (err?.name === 'ProjectConflict') await onConflict(meta, err.stored);
+        else setSaveState(err.message);
+      }
+    });
+    saveChain.current = run.catch(() => {});
+    return run;
+  };
+  // Another tab saved this project after this tab opened it. Changes made here
+  // are kept as a copy (the other tab's newer save stays as it is), so neither
+  // is lost; with no changes here, this tab shows the newer save.
+  const onConflict = async (meta, stored) => {
+    if (!isDirty()) {
+      await openProject(stored);
+      setMessage('This project was changed in another tab, so it now shows that newer version.');
+      return;
+    }
+    const copy = { id: newProjectId(), name: `${meta.name} (changes from this tab)`.slice(0, 80), created: Date.now() };
+    const upTo = changes.current.made;
+    const saved = await writeProject(copy);
+    projRev.current = saved.rev;
+    settled(upTo);
+    setProject(copy);
+    setSaveState('saved');
+    setMessage(`This project was also changed in another tab. Its newer version there was kept, and your changes here were saved as "${copy.name}", so nothing is lost.`);
   };
   const restoring = data.status === 'loading' || !!pending.current.edits || !!pending.current.callouts || (video?.draw && !imageryReady);
   useEffect(() => {
-    if (!project || restoring) return undefined;
+    // Only a change of yours is saved: opening a project, or its data loading,
+    // writes nothing (a write would also make other tabs' copies out of date).
+    if (!project || restoring || !isDirty()) return undefined;
     setSaveState('saving');
-    const id = setTimeout(
-      () =>
-        writeProject(project)
-          .then(() => setSaveState('saved'))
-          .catch((err) => setSaveState(err.message)),
-      1200
-    );
-    return () => clearTimeout(id);
+    saveTimer.current = setTimeout(saveNow, 1200);
+    return () => clearTimeout(saveTimer.current);
   }, [snapVer, project, restoring]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A change of yours waiting to be saved goes into storage before another
+  // project replaces it; untitled work asks first (Save, Discard, Keep editing).
+  const [leaving, setLeaving] = useState(null); // { go, what } while asking
+  const beforeReplacing = async (go, what) => {
+    if (projectRef.current) {
+      if (saveTimer.current || isDirty()) await saveNow();
+      return go();
+    }
+    if (!isDirty()) return go();
+    setLeaving({ go, what });
+  };
+  useEffect(() => {
+    const warn = (e) => {
+      if (projectRef.current ? !saveTimer.current : !isDirty()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
   const resetHistory = () => {
     clearTimeout(hist.current.timer);
     hist.current = freshHistory();
@@ -2823,7 +2953,13 @@ export default function Studio() {
     setShowProjects(false);
     setMessage(null);
     resetHistory();
+    clearTimeout(saveTimer.current);
+    saveTimer.current = 0;
     applySnapshot(migrateSnapshot(p.state), true);
+    projRev.current = p.rev ?? null;
+    settled();
+    // Saved by an older version: stored again in the current form once it has opened (checked like any save).
+    if ((p.state.v || 1) < SNAPSHOT_VERSION) changes.current.made++;
     setProject({ id: p.id, name: p.name, created: p.created });
     setSaveState('saved');
     setTime(0);
@@ -2839,6 +2975,10 @@ export default function Studio() {
   const newProject = () => {
     stop();
     setShowProjects(false);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = 0;
+    projRev.current = null;
+    settled();
     setProject(null);
     setSaveState(null);
     setMessage(null);
@@ -2910,6 +3050,8 @@ export default function Studio() {
   // A statistics template's settings: its look, and what it's about (a year, a state, an event's dates).
   const statsNeeds = STAT_TEMPLATES.find((x) => x.id === template)?.needs || [];
   const statsP = cdoc.statsTemplate || {};
+  // The first year the template's records cover (hail and wind reports start in 1955): never offer earlier ones (QA ST-010).
+  const statsFirstYear = Math.max(1950, ...cdoc.elements.flatMap((e) => [e.data?.q?.hazard, e.data?.qy?.hazard]).filter((h) => STAT_HAZARDS[h]).map((h) => STAT_HAZARDS[h].first));
   const finalYear = statsApi.finalYear();
   const statsControls = (
     <div className="space-y-2">
@@ -2933,11 +3075,17 @@ export default function Studio() {
                 {y} so far (preliminary)
               </option>
             ))}
-            {Array.from({ length: finalYear - 1950 + 1 }, (_, i) => finalYear - i).map((y) => (
+            {Array.from({ length: finalYear - statsFirstYear + 1 }, (_, i) => finalYear - i).map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>
             ))}
+            {/* A project saved on a year before the records start: shown as what it is. */}
+            {statsP.year && statsP.year < statsFirstYear && (
+              <option value={statsP.year} disabled>
+                {statsP.year} (no records before {statsFirstYear})
+              </option>
+            )}
           </select>
         </div>
       )}
@@ -4645,7 +4793,7 @@ export default function Studio() {
     const first = sel && doc.elements.find((e) => e.id === sel[0]);
     const name = kind === 'component' ? first?.name || 'My component' : `${activeInfo.label} layout, ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     try {
-      await putDesign(designFrom(doc, { name, kind, ids: sel }));
+      await putDesign(designFrom(doc, { name, kind, ids: sel, where: { studio, parts: video?.parts?.kind || null } }));
       await reloadDesigns();
       setMessage(kind === 'component' ? `Saved "${name}" to Elements > Yours.` : `Saved this layout to Elements > Yours. Its data, times and kept values aren't in it: they come fresh each time.`);
     } catch (err) {
@@ -4653,9 +4801,12 @@ export default function Studio() {
     }
   };
   // Can this design go on what's open now? (A customized forecast needs a forecast.)
-  const canApply = (d) => d.kind === 'component' || d.overTemplate || (d.templateKind === 'forecast' && isForecast && !!fx.doc);
+  const designHere = () => ({ studio, parts: video?.parts?.kind || null, templateShown: !!video?.draw && !thumbMode && compRef.current.elements.some((e) => e.type === 'template'), forecast: isForecast && !!fx.doc });
+  const fitOf = (d) => designFits(d, designHere());
+  const canApply = (d) => fitOf(d).ok;
   const applyMyDesign = (d) => {
-    if (!canApply(d)) return setMessage('This layout was made from a custom forecast. Open Custom forecasts to use it.');
+    const fit = fitOf(d);
+    if (!fit.ok) return setMessage(fit.why);
     const a = applyDesign(d, { offset: d.kind === 'component' ? 24 : 0 });
     if (d.kind === 'component') return addElements(a.elements);
     const cur = compRef.current;
@@ -4664,7 +4815,13 @@ export default function Studio() {
       // Your elements over this template, as in the design (any elements of yours here now are replaced).
       const tpl = cur.elements.filter((e) => e.type === 'template');
       setComp({ ...cur, elements: [...tpl, ...a.elements], variants: a.variants, canvas: { ...cur.canvas, ...a.canvas, background: cur.canvas.background } });
-    } else setComp({ ...cur, kind: d.templateKind, canvas: a.canvas, variants: a.variants, elements: a.elements });
+    } else {
+      // A whole layout of its own: it takes the place of what's here. The template stays in the
+      // document, hidden under it, so another template can show again later; a statistics
+      // template's own layout is replaced, so leaving it takes nothing of yours away.
+      const tpl = cur.elements.filter((e) => e.type === 'template').map((e) => ({ ...e, hidden: true }));
+      setComp({ ...cur, kind: d.templateKind, canvas: a.canvas, variants: a.variants, elements: [...tpl, ...a.elements], layoutOn: template, ...(cur.statsTemplate ? { statsTemplate: { ...cur.statsTemplate, ids: [] } } : {}) });
+    }
     compEditor.actions.clear();
     setMessage(`Applied "${d.name}". Its weather values are live, and a forecast's words and times are this forecast's own.`);
   };
@@ -4995,11 +5152,15 @@ export default function Studio() {
   );
   // What has to be fixed before saving (each opens its element). Shown with the template's settings
   // and while editing an element, so picking a problem never hides the list.
+  // One list for everything that reads "ready" or "not ready": the export runs
+  // the same checks (plus contrast, measured on the frame it saves).
+  const saveIssues = video?.draw && !thumbMode ? frameIssues(false) : [];
+  const dataLoading = saveIssues.some((p) => p.loading); // the Save button says so before it's pressed
   const issuesList =
     video?.draw &&
     !thumbMode &&
     (() => {
-      const issues = frameIssues(false);
+      const issues = saveIssues;
       return issues.length ? (
         <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
           {issues.map((p) => (
@@ -5074,7 +5235,7 @@ export default function Studio() {
       {issuesList}
       {elementWords}
       <PaletteContext.Provider value={brandPalette}>
-        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} stats={statsApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
+        <Inspector editor={compEditor} doc={cdoc} format={shapeNow.current} selIds={selIds} overflow={compReport.current.overflow} clipped={compReport.current.clipped || []} fonts={fontChoices} duration={duration} isVideo={isVideo} map={mapApi} data={dataApi} stats={statsApi} onBrand={kit ? applyBrand : null} motion={isVideo ? motionApi : null} />
       </PaletteContext.Provider>
       <div className="flex flex-wrap gap-1.5">
         <button type="button" className={chip(false)} onClick={() => saveDesign('component')} title="Keep the selected element or group to reuse (Elements > Yours)">
@@ -5293,7 +5454,13 @@ export default function Studio() {
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
-      {isForecast && fx.doc && <ForecastChecklist problems={fx.problems} />}
+      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [...new Set([...fx.problems.errors, ...saveIssues.map((p) => p.message)])], warnings: fx.problems.warnings }} />}
+      {!isForecast && saveIssues.length > 0 && (
+        <p className="text-xs leading-snug text-amber-200" role="status" aria-label="Not ready to save">
+          {saveIssues[0].message}
+          {saveIssues.length > 1 ? ` (${saveIssues.length - 1} more to fix)` : ''}
+        </p>
+      )}
       {video?.draw && video.still && (
         <label className="flex items-center gap-2 text-xs text-slate-300">
           <span className="text-slate-400">Save as</span>
@@ -5307,8 +5474,8 @@ export default function Studio() {
         </label>
       )}
       {video?.draw && video.still && (
-        <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady || fcBlocked} className={primary}>
-          {!fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : fcBlocked ? 'Finish the forecast to save' : 'Save image'}
+        <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady || fcBlocked || dataLoading} className={primary}>
+          {!fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : dataLoading ? 'Loading data...' : fcBlocked ? 'Finish the forecast to save' : 'Save image'}
         </button>
       )}
       {isVideo && !thumbMode && (
@@ -5438,7 +5605,10 @@ export default function Studio() {
           {project ? (
             <input
               value={project.name}
-              onChange={(e) => setProject((pr) => ({ ...pr, name: e.target.value }))}
+              onChange={(e) => {
+                changes.current.made++;
+                setProject((pr) => ({ ...pr, name: e.target.value }));
+              }}
               maxLength={80}
               className="w-24 min-w-0 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm font-semibold text-white hover:border-slate-700 focus:border-slate-600 focus:bg-slate-900 focus:outline-none sm:w-60"
               aria-label="Project name"
@@ -5510,6 +5680,7 @@ export default function Studio() {
                 onRenameMedia={renameFile}
                 onDeleteMedia={deleteFile}
                 canApply={canApply}
+                whyNot={(d) => fitOf(d).why}
                 onUseDesign={applyMyDesign}
                 onDeleteDesign={removeDesign}
                 onAddImage={() => layerFile.current?.click()}
@@ -5517,8 +5688,10 @@ export default function Studio() {
                 canClip={isVideo}
                 assets={projectAssets}
                 onReuseAsset={reuseAsset}
-                templatesView={(query) => (
+                templatesView={(query, noMatch) => (
                   <nav className="pb-3">
+                    {/* No template matches: said, with a way back (QA ST-015). */}
+                    {query && !CATEGORIES[studio].some((cat) => cat.ids.some((id) => { const it = id === 'thumb' ? THUMB_ITEM : TEMPLATES.find((x) => x.id === id); return `${it.label} ${it.blurb} ${cat.label}`.toLowerCase().includes(query); })) && <div className="px-3 pt-3">{noMatch('templates')}</div>}
                     {CATEGORIES[studio].map((cat) => {
                       const ids = cat.ids.filter((id) => {
                         const it = id === 'thumb' ? THUMB_ITEM : TEMPLATES.find((x) => x.id === id);
@@ -5925,6 +6098,43 @@ export default function Studio() {
       )}
       {clipInput}
       {menu && <ContextMenu at={menu} items={menuItems()} onClose={() => setMenu(null)} />}
+      {leaving && (
+        <div className="fixed inset-0 z-[55] flex items-center justify-center bg-black/70 p-4">
+          <div role="alertdialog" aria-modal="true" aria-label="Unsaved changes" className="w-full max-w-md space-y-3 rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
+            <h2 className="text-base font-semibold text-white">Save what you&apos;re working on first?</h2>
+            <p className="text-sm leading-snug text-slate-300">
+              This piece isn&apos;t saved yet. {leaving.what === 'new' ? 'Starting a new project' : 'Opening that project'} replaces it, and your changes can&apos;t be undone after that.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className={chip(false)} onClick={() => setLeaving(null)}>
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className={chip(false)}
+                onClick={() => {
+                  const { go } = leaving;
+                  setLeaving(null);
+                  go();
+                }}
+              >
+                Discard changes
+              </button>
+              <button
+                type="button"
+                className={chip(true)}
+                onClick={async () => {
+                  const { go } = leaving;
+                  setLeaving(null);
+                  if (await saveAsProject()) go();
+                }}
+              >
+                Save, then continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {refChoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div role="alertdialog" aria-modal="true" aria-label="A reference layer couldn't be loaded" className="w-full max-w-md space-y-3 rounded-xl border border-slate-700 bg-slate-950 p-5 shadow-2xl">
@@ -5994,9 +6204,9 @@ export default function Studio() {
       )}
       {showProjects && <ProjectsPanel
           currentId={project?.id}
-          onOpen={openProject}
+          onOpen={(p) => beforeReplacing(() => openProject(p), 'open')}
           onDuplicate={duplicateProject}
-          onNew={newProject}
+          onNew={() => beforeReplacing(newProject, 'new')}
           onClose={() => setShowProjects(false)}
           onRestored={() => {
             reloadDesigns();

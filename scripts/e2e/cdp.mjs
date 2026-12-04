@@ -44,6 +44,11 @@ export async function launch({ port = 9333, width = 1400, height = 1000, profile
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   } else await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const errors = [];
+  // "Leave site?" (Studio asks before unsaved work is left): a test navigating away
+  // confirms it, as a person choosing to leave would. Other dialogs are left alone.
+  listeners.push((m) => {
+    if (m.method === 'Page.javascriptDialogOpening' && m.params.type === 'beforeunload') send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+  });
   listeners.push((m) => {
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));

@@ -102,7 +102,7 @@ export function publishProblems(doc, { brandName = '', now = new Date() } = {}) 
   const used = new Set(shown.map((f) => f.properties.category).filter(Boolean));
   const missing = (doc.categories || []).filter((x) => used.has(x.id) && (doc.legend?.hidden || []).includes(x.id));
   if (missing.length) errors.push(`The legend leaves out ${missing.map((x) => `"${x.label}"`).join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} on the map.`);
-  if (shown.some((f) => f.properties.category && !(doc.categories || []).some((x) => x.id === f.properties.category))) errors.push('An area belongs to a category that was removed. Give it a category.');
+  if (shown.some((f) => f.properties.category && !(doc.categories || []).some((x) => x.id === f.properties.category))) errors.push("An area's category isn't in this forecast (it was removed, or came from another forecast). Select the area and pick a category, or No category to use its own colors.");
   if (doc.legend?.show === false && used.size) errors.push('Turn the legend on: the map has categories it has to explain.');
   for (const w of wordingProblems(doc)) errors.push(`${w.where}: ${w.problem}`);
   // Every official layer in the image is credited in full; four is what the credit line has room for.
