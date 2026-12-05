@@ -356,6 +356,9 @@ export default function Studio() {
   useEffect(() => remember('ws.studio.alertColors', alertColors), [alertColors]);
   const [threatKind, setThreatKind] = useState('torn');
   const [threatDay, setThreatDay] = useState(1);
+  // The threat outlook's look: area color strength (0.3-1) and hatching weight (hatch.js).
+  const [threatFill, setThreatFill] = useState(0.6);
+  const [threatHatch, setThreatHatch] = useState('medium');
   const [satRegion, setSatRegion] = useState('us');
   // Warning on radar: live or a past tornado warning; one panel or two.
   const [radarSrc, setRadarSrc] = useState('live');
@@ -658,7 +661,7 @@ export default function Studio() {
           return buildRadarWarning(own ? { ...data.post.warn, color: own } : data.post.warn, data.post.radar, po);
         }
         if (template === 'bAlerts') return buildAlertsBriefing(data.post, { ...po, alertColor: alertColors[data.post.event] }, alertsWide);
-        if (template === 'bThreat') return buildThreatBriefing(data.post, po);
+        if (template === 'bThreat') return buildThreatBriefing(data.post, { ...po, threatLook: { fill: threatFill, hatch: threatHatch } });
         if (template === 'bSat') return buildSatelliteBriefing(data.post, po);
         if (template === 'bTracks') return buildTracksBriefing(data.post, po, tracksBusiest);
         if (template === 'pSevere') return buildSeverePost(data.post, po);
@@ -697,7 +700,7 @@ export default function Studio() {
       return { error: err.message };
     }
   };
-  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
+  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, threatFill, threatHatch, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -2672,7 +2675,7 @@ export default function Studio() {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -2701,7 +2704,7 @@ export default function Studio() {
     remember('ws.studio.template', st.template);
     setThumbMode(!!st.thumbMode);
     const d = st.data || {};
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
     const w = st.words || {};
     setHook(w.hook || '');
@@ -3411,6 +3414,28 @@ export default function Studio() {
               {l}
             </button>
           ))}
+        </div>
+      )}
+      {template === 'bThreat' && (
+        <div className="space-y-1.5">
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <span className="w-20 shrink-0 text-slate-400">Area color</span>
+            <input type="range" min="0.3" max="1" step="0.05" value={threatFill} onChange={(e) => setThreatFill(Number(e.target.value))} className="flex-1 accent-sky-400" aria-label="Outlook area color strength" />
+            <span className="w-9 text-right tabular-nums text-slate-400">{Math.round(threatFill * 100)}%</span>
+          </label>
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="w-20 shrink-0 text-slate-400">Hatching</span>
+            {[
+              ['light', 'Light'],
+              ['medium', 'Medium'],
+              ['bold', 'Bold'],
+            ].map(([id, l]) => (
+              <button key={id} type="button" className={chip(threatHatch === id)} aria-pressed={threatHatch === id} onClick={() => setThreatHatch(id)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-snug text-slate-500">SPC&apos;s own colors and hatching patterns; this sets how strongly they show over the map. Intensity groups stay told apart by their pattern (single lines, crossed, close crossed).</p>
         </div>
       )}
       {(template === 'bTracks' || uses === 'tracks') && trackControls}

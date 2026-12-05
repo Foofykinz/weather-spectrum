@@ -93,7 +93,7 @@ export function factsStrip(ctx, legend = [], lines = []) {
           // The hatching itself, on a light swatch, as on the map.
           ctx.fillStyle = '#e5e7eb';
           ctx.fill();
-          ctx.fillStyle = hatchFor(+it.hatch || 1);
+          ctx.fillStyle = hatchFor(+it.hatch || 1, it.hatchWeight);
           ctx.fill();
           ctx.strokeStyle = 'rgba(0,0,0,0.7)';
           ctx.lineWidth = 2;
@@ -556,7 +556,11 @@ export function buildThreatBriefing({ geo, day, kind }, opts) {
   const b = boxOf(topRings, 0, 0, [0, 0]);
   let at = [(b.w + b.e) / 2, (b.s + b.n) / 2];
   if (!inside(topRings, at[0], at[1])) at = topRings[0][Math.floor(topRings[0].length / 2)];
-  const sigLayer = sig.length ? [{ id: 'sig', key: 'sig', items: worldItems(sig, (f) => ({ level: hatchLevel(f) })), fill: (it) => hatchFor(it.level), stroke: () => '#000000', lineWidth: 2 }] : [];
+  // Your look for the outlook (opts.threatLook): how strong the area colors are (0.3-1; SPC's
+  // own colors at 60% over the map by default) and how heavy the hatching is (hatch.js).
+  const fillA = Math.max(0.3, Math.min(1, Number(opts.threatLook?.fill) || 0.6));
+  const hw = opts.threatLook?.hatch || 'medium';
+  const sigLayer = sig.length ? [{ id: 'sig', key: `sig|${hw}`, items: worldItems(sig, (f) => ({ level: hatchLevel(f) })), fill: (it) => hatchFor(it.level, hw), stroke: () => '#000000', lineWidth: hw === 'bold' ? 2 : hw === 'light' ? 1.25 : 1.6 }] : [];
   const cig = sig.some((f) => /^CIG/.test(f.properties.LABEL));
   const levels = [...new Set(sig.map(hatchLevel))];
   const spec = {
@@ -565,14 +569,14 @@ export function buildThreatBriefing({ geo, day, kind }, opts) {
     color: accent,
     cam,
     rings,
-    layers: [fillLayer('threat', worldItems(probs, (f) => ({ color: colorOf(f) })), (it) => hexA(it.color, 0.6), (it) => it.color, 3), ...sigLayer],
+    layers: [{ ...fillLayer('threat', worldItems(probs, (f) => ({ color: colorOf(f) })), (it) => hexA(it.color, fillA), (it) => it.color, 3), key: `threat|${fillA}` }, ...sigLayer],
     callouts: [{ text: `${t.callout}\nup to ${pct(top)}% chance`, at, color: accent }],
     legend: [
       ...[...new Set(probs.map(pct))].map((v) => ({ color: colorOf(probs.find((f) => pct(f) === v)), label: `${v}%` })),
       ...(cig
-        ? levels.map((n) => ({ color: '#1f2937', label: `Intensity group ${n}`, hatch: n }))
+        ? levels.map((n) => ({ color: '#1f2937', label: `Intensity group ${n}`, hatch: n, hatchWeight: hw }))
         : sig.length
-          ? [{ color: '#1f2937', label: kind === 'torn' ? 'EF2+ possible' : kind === 'hail' ? '2 in+ possible' : kind === 'wind' ? '75 mph+ possible' : 'Significant severe', hatch: 1 }]
+          ? [{ color: '#1f2937', label: kind === 'torn' ? 'EF2+ possible' : kind === 'hail' ? '2 in+ possible' : kind === 'wind' ? '75 mph+ possible' : 'Significant severe', hatch: 1, hatchWeight: hw }]
           : []),
     ],
     lines: [
