@@ -1,4 +1,5 @@
-// Studio's first-visit tour: shown once to a new visitor, every card lights
+// Studio's editor tour (since the creative experience work, opened from Learn > "A tour of the
+// editor"; the home screen offers the hands-on intro to new visitors instead). Every card lights
 // up the part it's about (desktop) or sits in the middle (phone), always
 // fully on screen; Next, Back, Skip, Esc and the arrow keys; seen is
 // remembered; "Tour" shows it again; Studio's own keys stay out of it.
@@ -24,11 +25,19 @@ for (const mobile of [false, true]) {
     b.eval(`(() => { const d = document.querySelector('[role=dialog][aria-label="Studio tour"]'); if (!d) return null; const c = d.querySelector('.ws-tour-pop'); const r = c.getBoundingClientRect(); const s = d.querySelector('.ws-tour-spot'); const btns = [...c.querySelectorAll('button')].filter(x => x.offsetHeight); const oneLine = btns.every(x => x.offsetHeight < 44); return { kicker: c.querySelector('p').firstChild.textContent, title: c.querySelector('h2').innerText, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, spot: !!s, oneLine, focus: document.activeElement?.textContent?.trim() }; })()`);
   const click = (text) => b.eval(`[...document.querySelectorAll('[aria-label="Studio tour"] button')].find(x => x.textContent.trim() === ${JSON.stringify(text)}).click()`);
   try {
+    const openTour = async () => {
+      await b.eval(`document.querySelector('button[aria-label="Learn"]').click()`);
+      await b.waitFor(`!!document.querySelector('[aria-label="Learn Studio"]')`, 10000).catch(() => {});
+      await b.eval(`[...document.querySelectorAll('[aria-label="Learn Studio"] button')].find(x => x.textContent.includes('A tour of the editor')).click()`);
+      await b.waitFor(`!!document.querySelector('[aria-label="Studio tour"]')`, 15000).catch(() => {});
+      await b.sleep(500);
+    };
     await b.goto(`${BASE}/studio`);
-    await b.waitFor(`!!document.querySelector('[aria-label="Studio tour"]')`, 15000).catch(() => {});
-    await b.sleep(500);
+    await b.sleep(2500);
+    ok(`${tag}: the tour doesn't cover the editor on its own (the home screen has the intro)`, !(await b.eval(`!!document.querySelector('[aria-label="Studio tour"]')`)));
+    await openTour();
     const first = await card();
-    ok(`${tag}: a new visitor gets the tour`, !!first && /Welcome/i.test(first.kicker), JSON.stringify(first));
+    ok(`${tag}: Learn opens the tour`, !!first && /Welcome/i.test(first.kicker), JSON.stringify(first));
     ok(`${tag}: the first button has the focus`, first?.focus === 'Show me around', first?.focus);
     await shot('0');
     const seen = [];
@@ -60,10 +69,9 @@ for (const mobile of [false, true]) {
     await b.sleep(2000);
     ok(`${tag}: not shown again on its own`, !(await card()));
     if (!mobile) {
-      // "Tour" in the top bar; Esc skips; keys don't reach Studio's editor while it's open.
-      await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Tour').click()`);
-      await b.sleep(500);
-      ok('desktop: "Tour" shows it again', !!(await card()));
+      // Learn shows it again; Esc skips; keys don't reach Studio's editor while it's open.
+      await openTour();
+      ok('desktop: Learn shows it again', !!(await card()));
       await b.key('ArrowRight');
       await b.sleep(300);
       ok('desktop: keys go to the tour', (await card())?.kicker === 'Getting started');

@@ -98,7 +98,7 @@ try {
   await b.sleep(500);
   ok('typing over it makes it your title (the Title field shows it)', (await b.eval(`document.querySelector('input[aria-label=Title]')?.value`)) === 'Warm Thursday ahead');
   // After Customize layout: the title element, typed over the same way.
-  await clickText('button', 'Customize layout');
+  await clickText('button', 'Edit full design');
   await b.sleep(1000);
   const title = await b.eval(`__studio.comp().elements.find(e => e.type === 'text' && e.source?.template === 'title')?.id`);
   await dbl(title);

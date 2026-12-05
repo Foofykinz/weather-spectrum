@@ -375,8 +375,8 @@ try {
   await clickText('button', '24 hours');
   await b.sleep(600);
   await clickText('button', 'Landscape 16:9');
-  await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Customize layout')`, 30000).catch(() => {});
-  await clickText('button', 'Customize layout');
+  await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Edit full design')`, 30000).catch(() => {});
+  await clickText('button', 'Edit full design');
   await b.sleep(1200);
   const credit = await b.eval(`__studio.comp().elements.find(e => e.type === 'credit')?.id || null`);
   await b.eval(`(() => { __studio.compEditor.actions.select([${JSON.stringify(credit)}]); __studio.markUser(); __studio.compEditor.actions.hide(true); __studio.compEditor.actions.select([]); return 1; })()`);

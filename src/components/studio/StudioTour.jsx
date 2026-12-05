@@ -29,7 +29,7 @@ const STEPS = [
     target: '[aria-label="Preview"] canvas',
     kicker: 'Customize anything',
     title: 'Move, resize, restyle and add elements',
-    body: 'Click anything on the preview to select it, drag it to move it, and pull the handles to resize or turn it. The panel on the right restyles it. Elements adds text, arrows, shapes, pictures, maps, weather values and tables. Customize layout turns a whole template into parts you can move.',
+    body: 'Click anything on the preview to select it, drag it to move it, and pull the handles to resize or turn it. The panel on the right restyles it. Elements adds text, arrows, shapes, pictures, maps, weather values and tables. Edit full design turns a whole template into parts you can move.',
   },
   {
     icon: PenTool,

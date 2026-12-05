@@ -1,0 +1,51 @@
+# Studio creative experience: progress
+
+Resume here. The plan is in docs/studio-creative-experience-plan.md and the report in docs/studio-creative-experience-report.md. Nothing in this work is pushed; pushing needs the owner's approval.
+
+| Milestone | State |
+|---|---|
+| 0 Baseline and discovery | Done December 5, 2026. Unit tests: 7 of 7 suites (232 tests) at d60eccb |
+| 1 Design foundation | Done: `components/studio/ui.jsx` (Btn, ModeBar, EmptyState, Hint), "Edit full design" wording, mode bar, Export in the top bar |
+| 2 Home and rapid workflows | Done: home screen, recipes, `?template=` and `?warning=` links, the radar popup link, quick bar, the "straight into the editor" setting |
+| 3 Intro and learning | Done: hands-on intro (6 steps on real 2024 records), learning center (15 lessons, 26 shortcuts, search); the tour moved into Learn |
+| 4 Editor | Partly done: the mode bar; statistics now say they're editable; one-time tips (see below) |
+| 5 Gallery | Done for statistics (10 designs made by Studio) and the Studio-made samples (8); video examples not done (see "Not done") |
+| 6 Forecast and statistics | Statistics questions on home (8). Forecast steps: the existing ForecastGuide is kept as is |
+| 7 Video | Not started beyond lessons and home pathways (see "Not done") |
+| 8 Mobile | Home and intro checked at 390 px (emulated); the existing phone drawers are unchanged |
+| 9 Polish and report | Report written; regression results in the report |
+
+## How it fits together
+
+- **`pages/Studio.jsx`:**
+  - The default export is now a small wrapper. It shows `StudioHome` first, unless a link says where to go or `ws.studio.home.skip` is set. Then it mounts `StudioEditor` (the old `Studio`) with `initial` set to a recipe.
+  - Recipes: `{ template, theme, format, year, state, from, to, warning, intro, open, studio, thumb, project }`.
+    - In the editor, `applyRecipe(r)` applies one behind `beforeReplacing`. Unsaved work is asked about; an open project is saved and left as it is.
+    - `recipeExtras(r)` handles the intro and opening the brand kits, designs or projects.
+    - `pendingStats` carries a recipe's statistics settings into the first layout.
+- **`components/studio/home/`:**
+  - StudioHome: the home screen and the gallery (`Gallery` export).
+  - StudioIntro.
+  - LearnCenter.
+  All are lazy.
+- **`studio/gallery.js`:** the gallery list. The pictures come from `scripts/e2e/make-gallery.mjs`, which opens each recipe in Studio and saves the canvas, into `public/studio/gallery/`. Run it again when templates or themes change.
+- **Radar:** `components/radar/RadarMap.jsx` `studioLink(w)` adds a "Make a graphic in Studio" link to the popup of a warning still in effect.
+- **Tests:** `scripts/e2e/studio-home.mjs` (29 checks). `cdp.mjs` now skips the home screen unless a test passes `home: true`, so older suites run as before. `studio-tour.mjs` opens the tour from Learn. Suites that clicked "Customize layout" now click "Edit full design".
+- **Stored settings (localStorage):**
+  - `ws.studio.home.skip`
+  - `ws.studio.intro.v1` (done or skip)
+  - `ws.studio.hints` (one-time tips)
+  The tour key is unchanged.
+
+## Log
+
+- December 5: baseline, inventory and plan. M1 to M3 and the gallery built. studio-home 29/29; studio-tour 29/29 after the change. Gallery pictures made: 12 (10 gallery, plus 2 intro-only looks).
+
+## Not done (with reasons)
+
+- **Video gallery examples, storyboard thumbnails, motion previews:** these need video frames made by Studio for each example, and a scene-thumbnail renderer in the timeline. Not started. It's the next piece of work (M7).
+- **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.
+- **Speech transcription:** captions come from the script. Adding transcription would need a local model or a paid service; neither was added.
+- **High-resolution and custom-size export:** map panels cache in composition pixels (docs/studio-composition.md). This needs output-pixel caches; not started.
+- **Recurring series ("My series"):** designs and next-forecast copies already cover reuse. A series model (a design plus a data recipe, refreshed each time) isn't built yet.
+- **Real devices, Safari and Firefox:** not available in this environment. Phone checks are Chrome emulation only.

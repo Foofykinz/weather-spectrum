@@ -42,7 +42,7 @@ try {
     await clickText('button', shapeBtn[f]);
     await b.sleep(1500);
     const before = await grab();
-    await clickText('button', 'Customize layout');
+    await clickText('button', 'Edit full design');
     await b.sleep(1200);
     const after = await grab();
     writeFileSync(`${OUT}/convert-${f}-template.png`, Buffer.from(before.split(',')[1], 'base64'));
@@ -67,7 +67,7 @@ try {
   // ---------- Customized once, every shape keeps the template's own arrangement.
   await clickText('button', shapeBtn['4x5']);
   await b.sleep(1000);
-  await clickText('button', 'Customize layout');
+  await clickText('button', 'Edit full design');
   await b.sleep(1000);
   for (const f of ['1x1', '9x16', '16x9']) {
     await clickText('button', shapeBtn[f]);
@@ -96,7 +96,7 @@ try {
   // ---------- Customized: still the forecast, every part editable.
   await clickText('button', shapeBtn['4x5']);
   await b.sleep(1000);
-  await clickText('button', 'Customize layout');
+  await clickText('button', 'Edit full design');
   await b.sleep(1000);
   const map = await b.eval(`__studio.comp().elements.find(e => e.type === 'map')`);
   // Move the map panel down 40 px and make it narrower: a point drawn on it still lands on its lon/lat.
@@ -250,7 +250,7 @@ console.log(results.join('\n'));
       }
       await click('button', shapeBtn['4x5']);
       await g.sleep(1200);
-      await click('button', 'Customize layout');
+      await click('button', 'Edit full design');
       await g.sleep(1200);
       const els = await g.eval(`__studio.comp().elements.map(e => e.type)`);
       ok2(`${label}: customized into parts (map, credit and the rest)`, !els.includes('template') && els.includes('map') && els.includes('credit'), els.join(','));
@@ -318,7 +318,7 @@ console.log(results.join('\n'));
       }
       await click('button', shapeBtn['4x5']);
       await g.sleep(1500);
-      await click('button', 'Customize layout');
+      await click('button', 'Edit full design');
       await g.sleep(1200);
       const els = await g.eval(`__studio.comp().elements`);
       ok2(`${label}: customized into parts`, !els.some((e) => e.type === 'template') && els.some((e) => e.type === 'map') && els.some((e) => e.type === 'credit'), els.map((e) => e.type).join(','));
@@ -482,7 +482,7 @@ console.log(results.join('\n'));
       }
       await click('button', shapeBtn['4x5']);
       await g.sleep(2000);
-      await click('button', 'Customize layout');
+      await click('button', 'Edit full design');
       await g.sleep(1500);
       const els = await g.eval(`__studio.comp().elements`);
       const maps = els.filter((e) => e.type === 'map');

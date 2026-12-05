@@ -492,7 +492,16 @@ function warningHtml(w) {
     + (tags.length ? `<br>${tags.map((t) => (/EMERGENCY/.test(t) ? `<b style="color:#f87171">${esc(t)}</b>` : esc(t))).join('<br>')}` : '')
     + `<br><span style="color:#94a3b8">${esc(w.office)}. Issued ${esc(fmtTime(w.sent))}</span>`
     + fullText(w.text, w.link)
+    + studioLink(w)
     + '</div>';
+}
+
+// A warning still in effect: straight into Studio's Warning on radar graphic with it picked
+// (/studio?warning=<key>; Studio says so, and puts nothing in its place, if it has ended by then).
+function studioLink(w) {
+  const end = w.ends instanceof Date ? w.ends.getTime() : Date.parse(w.ends);
+  if (!w.key || !(end > Date.now())) return '';
+  return `<br><a href="/studio?warning=${encodeURIComponent(w.key)}" data-studio-warning="${esc(w.key)}" style="display:inline-block;margin-top:6px;padding:4px 8px;border-radius:6px;background:linear-gradient(90deg,#f97316,#fbbf24);color:#0b1220;font-weight:700;text-decoration:none">Make a graphic in Studio</a>`;
 }
 
 function watchHtml(w) {

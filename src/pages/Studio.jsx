@@ -1,6 +1,6 @@
 import { hatchFor } from '../studio/hatch';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X } from 'lucide-react';
+import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X, Home } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
@@ -60,6 +60,10 @@ import SUMMARY from '../seo/climatology-summary.json';
 const loadRecorder = () => import('../studio/record');
 const BrandKitEditor = lazy(() => import('../components/studio/BrandKitEditor'));
 const StudioTour = lazy(() => import('../components/studio/StudioTour'));
+const StudioHome = lazy(() => import('../components/studio/home/StudioHome'));
+const LearnCenter = lazy(() => import('../components/studio/home/LearnCenter'));
+const StudioIntro = lazy(() => import('../components/studio/home/StudioIntro'));
+const INTRO_KEY = 'ws.studio.intro.v1'; // (home/StudioIntro.jsx) finished or skipped
 const TOUR_KEY = 'ws.studio.tour.v1'; // (StudioTour.jsx) seen: not shown again on its own
 import { newKit, kitTheme, useImage, kitFontDef, kitFontId, ensureKitFont, drawWatermark } from '../studio/brandKits';
 import { useKits, setActiveKit, saveKit as storeKit, removeKit as dropKit, reloadKits } from '../brand/kits';
@@ -83,6 +87,8 @@ import useForecast from '../components/studio/forecast/useForecast';
 import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
+import { toolOf } from '../studio/forecast/editor.js';
+import { ModeBar, Hint, btnClass } from '../components/studio/ui';
 import { relayout } from '../studio/stats/relayout';
 import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
 import { designation as forecastDesignation } from '../studio/forecast/integrity';
@@ -111,7 +117,20 @@ const FONTS = [...POST_FONTS, ...STAT_FONTS, ...MORE_FONTS];
 
 const NO_ITEMS = [];
 // A saved project's warning that can't be found: shown as unavailable, never replaced by another.
-const MISSING_WARNING = "The warning saved with this project isn't available any more (it has ended, or isn't in the record for this date). Nothing has been put in its place: pick a warning from the list to continue.";
+const MISSING_WARNING = "The warning you picked (here, on the radar or in a saved project) isn't available any more: it has ended, or isn't in the record for this date. Nothing has been put in its place: pick a warning from the list to continue.";
+// Starting points (docs/studio-creative-experience-plan.md, "one way to start something").
+const isStillTemplate = (id) => ['posts', 'forecast'].includes(TEMPLATES.find((x) => x.id === id)?.group);
+const statsOver = (r) => Object.fromEntries(['theme', 'year', 'state', 'from', 'to'].filter((k) => r?.[k] != null && r[k] !== '').map((k) => [k, k === 'year' ? Number(r[k]) : r[k]]));
+// /studio?template=sMonths&theme=cinematic&format=1x1&year=2024, /studio?warning=<VTEC key>, /studio?intro=1.
+function recipeFromUrl() {
+  if (typeof window === 'undefined') return null;
+  const q = new URLSearchParams(window.location.search);
+  if (q.get('warning')) return { template: 'bRadar', warning: q.get('warning'), from: 'radar' };
+  const r = Object.fromEntries(['template', 'theme', 'format', 'year', 'state', 'from', 'to', 'intro'].filter((k) => q.get(k)).map((k) => [k, q.get(k)]));
+  if (r.template && !TEMPLATES.some((x) => x.id === r.template)) delete r.template;
+  if (r.theme && !THEME_IDS.includes(r.theme)) delete r.theme;
+  return Object.keys(r).length ? r : null;
+}
 // A briefing's callouts as built from the data: saved or carried-over callout
 // edits go back only onto the same data.
 const withCalloutBase = (v) => {
@@ -207,7 +226,7 @@ function AlertColorPick({ event, fallback, colors, onColors }) {
   );
 }
 
-export default function Studio() {
+function StudioEditor({ initial = null }) {
   const renderAt = performance.now(); // when this update started (see the undo history)
   const now = useMemo(() => new Date(), []);
   const [template, setTemplateState] = useState(() => {
@@ -215,6 +234,8 @@ export default function Studio() {
     const q = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('forecast') : null;
     const isFc = (id) => TEMPLATES.some((x) => x.id === id && x.group === 'forecast');
     if (q) return isFc(q) ? q : isFc(remembered('ws.studio.last.forecast', null)) ? remembered('ws.studio.last.forecast', null) : 'fBlank';
+    // A starting point from the home screen, the gallery, the intro or a link (?template=, ?warning=).
+    if (initial?.template && TEMPLATES.some((x) => x.id === initial.template)) return initial.template;
     const t = remembered('ws.studio.template', 'top3');
     return TEMPLATES.some((x) => x.id === t) ? t : 'top3';
   });
@@ -226,6 +247,8 @@ export default function Studio() {
     const g = TEMPLATES.find((x) => x.id === t).group;
     remember(`ws.studio.last.${g === 'posts' || g === 'forecast' ? g : 'video'}`, t);
   };
+  // A starting point's statistics settings, used by the first layout (see the statistics effect).
+  const pendingStats = useRef(initial?.template && isStatTemplate(initial.template) ? statsOver(initial) : null);
   // YouTube thumbnail (a Posts item): made from one of the videos, so the
   // template stays that video while the Posts tab is shown.
   const [thumbMode, setThumbMode] = useState(false);
@@ -362,7 +385,7 @@ export default function Studio() {
   const [satRegion, setSatRegion] = useState('us');
   // Warning on radar: live or a past tornado warning; one panel or two.
   const [radarSrc, setRadarSrc] = useState('live');
-  const [radarKey, setRadarKey] = useState(null);
+  const [radarKey, setRadarKey] = useState(() => initial?.warning || null); // (?warning=: the warning picked on the radar)
   const [radarDate, setRadarDate] = useState('2024-05-06');
   const [radarPanes, setRadarPanes] = useState('ref');
   const [radarProd, setRadarProd] = useState('ref'); // the loop video's product
@@ -446,7 +469,7 @@ export default function Studio() {
   const [time, setTime] = useState(0);
 
   const uses = TEMPLATES.find((x) => x.id === template).uses;
-  const [format, setFormatState] = useState(() => (FORMATS[remembered('ws.studio.format', '9x16')] ? remembered('ws.studio.format', '9x16') : '9x16'));
+  const [format, setFormatState] = useState(() => (initial?.format && FORMATS[initial.format] && !isStillTemplate(initial.template) ? initial.format : FORMATS[remembered('ws.studio.format', '9x16')] ? remembered('ws.studio.format', '9x16') : '9x16'));
   const setFormat = (f) => {
     setFormatState(f);
     remember('ws.studio.format', f);
@@ -456,7 +479,7 @@ export default function Studio() {
   setVideoFormat(vFormat, { noMap: uses === 'yoy' });
   const vSize = FORMATS[vFormat].size;
   // Graphics have their own shape (4:5 as they came).
-  const [gFormat, setGFormatState] = useState(() => (FORMATS[remembered('ws.studio.gformat', '4x5')] ? remembered('ws.studio.gformat', '4x5') : '4x5'));
+  const [gFormat, setGFormatState] = useState(() => (initial?.format && FORMATS[initial.format] && isStillTemplate(initial.template) ? initial.format : FORMATS[remembered('ws.studio.gformat', '4x5')] ? remembered('ws.studio.gformat', '4x5') : '4x5'));
   const setGFormat = (f) => {
     setGFormatState(f);
     remember('ws.studio.gformat', f);
@@ -966,7 +989,10 @@ export default function Studio() {
       setMessage(`Your layout${layoutName ? ` "${layoutName}"` : ''} was made for ${layoutStudio === 'graphics' ? 'Graphics' : layoutStudio === 'forecast' ? 'Custom forecasts' : 'Video'}, so it was taken off here. Undo (Ctrl+Z) puts it back.`);
     }
     if (isStatTemplate(template)) {
-      if (cur.statsTemplate?.id !== template) startStatsTemplate(template);
+      // A starting point's settings (a design style, a year...) apply to the first layout only.
+      const over = pendingStats.current;
+      pendingStats.current = null;
+      if (cur.statsTemplate?.id !== template || over) startStatsTemplate(template, over || {}, { fresh: !!over });
       return;
     }
     // Another template than the one a whole layout was applied on: the new template shows
@@ -2884,12 +2910,9 @@ export default function Studio() {
   const projRev = useRef(null); // the saved revision this tab has (projects.js)
   const [showProjects, setShowProjects] = useState(false);
   // The tour: once for a new visitor (after Studio has drawn), and from "Tour" any time.
+  // Not shown on its own any more: the home screen offers the hands-on intro; the tour is in Learn.
   const [showTour, setShowTour] = useState(false);
-  useEffect(() => {
-    if (remembered(TOUR_KEY, false)) return undefined;
-    const id = setTimeout(() => setShowTour(true), 900);
-    return () => clearTimeout(id);
-  }, []);
+  const [showLearn, setShowLearn] = useState(false);
   const closeTour = useCallback(() => {
     remember(TOUR_KEY, true);
     setShowTour(false);
@@ -3110,6 +3133,123 @@ export default function Studio() {
     setThumbMode(false);
     setTemplate(id);
   };
+  // A starting point (the home screen, the gallery, the intro): a new piece from a template,
+  // a design style, a shape or a warning, or a saved project. Work that isn't saved is asked
+  // about first, and an open project is saved and left as it is (never turned into the new piece).
+  const [showHome, setShowHome] = useState(false);
+  const [quick, setQuick] = useState(() => initial?.from === 'radar'); // the quick bar for a warning from the radar
+  const applyRecipe = (r) => {
+    setShowHome(false);
+    if (r.project) return beforeReplacing(() => openProject(r.project), 'open');
+    if (!r.template && !r.studio && !r.thumb) return undefined;
+    const go = () => {
+      if (projectRef.current) newProject();
+      if (r.warning) {
+        setRadarSrc('live');
+        setRadarKey(r.warning);
+      }
+      if (r.format && FORMATS[r.format]) (isStillTemplate(r.template) ? setGFormat : setFormat)(r.format);
+      if (r.thumb) return pick('thumb');
+      if (!r.template) return switchStudio(r.studio);
+      if (isStatTemplate(r.template)) {
+        if (r.template === template && !thumbMode) startStatsTemplate(r.template, statsOver(r), { fresh: true });
+        else pendingStats.current = statsOver(r);
+      }
+      pick(r.template);
+      return undefined;
+    };
+    const then = () => {
+      go();
+      recipeExtras(r);
+    };
+    if (r.open && !r.template && !r.thumb) return recipeExtras(r); // (a panel to open: nothing replaced)
+    return projectRef.current || isDirty() ? beforeReplacing(then, 'new') : then();
+  };
+  // What a starting point opens once it's there: the intro, the brand kits, your designs, the projects.
+  const recipeExtras = (r) => {
+    if (r.intro) {
+      introStyle.current = remembered('ws.studio.style', null);
+      setIntro(true);
+    }
+    if (r.open === 'projects') setShowProjects(true);
+    if (r.open === 'designs') {
+      setLibTab('elements');
+      setPanels({ leftOpen: true });
+      if (isPhone()) setSheet('library');
+    }
+    if (r.open === 'brand') {
+      if (!kits.length) setKitEditor({ kit: newKit({ kitName: 'My brand', style: { ...style } }), isNew: true });
+      else requestAnimationFrame(() => document.querySelector('[data-section="brand"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }
+  };
+  // The hands-on intro (home/StudioIntro.jsx): a real sample, untitled (never saved unless you save it).
+  const [intro, setIntro] = useState(false);
+  const introStyle = useRef(null); // your remembered text style, put back when the intro ends
+  const INTRO_RECIPE = { template: 'sMonths', theme: 'broadcast', format: '4x5', year: 2024, intro: true };
+  const startIntro = () => applyRecipe(INTRO_RECIPE);
+  const endIntro = (how) => {
+    setIntro(false);
+    remember(INTRO_KEY, how);
+    // The example identities change the piece, not your defaults for next time.
+    if (introStyle.current) remember('ws.studio.style', introStyle.current);
+    else {
+      try {
+        localStorage.removeItem('ws.studio.style');
+      } catch {
+        // nothing to put back
+      }
+    }
+  };
+  const introApi = intro
+    ? {
+        doc: cdoc,
+        view: () => compEditor.view(),
+        theme: pieceTheme(cdoc),
+        themes: THEME_IDS.map((id) => [id, THEMES[id].label]),
+        setTheme: (id) => statsApi.theme(id, true),
+        select: (id) => {
+          compEditor.actions.select([id]);
+          canvas.current?.focus?.();
+        },
+        moveBy: (id, dx, dy) => {
+          const el = compEditor.view().find((e) => e.id === id);
+          if (!el) return;
+          markUser();
+          compEditor.actions.select([id]);
+          compEditor.actions.setBox(id, { ...el.box, x: el.box.x + dx, y: el.box.y + dy });
+        },
+        scaleBy: (id, k) => {
+          const el = compEditor.view().find((e) => e.id === id);
+          if (!el) return;
+          markUser();
+          compEditor.actions.select([id]);
+          compEditor.actions.setBox(id, { ...el.box, w: el.box.w * k, h: el.box.h * k });
+        },
+        openElements: () => {
+          setLibTab('elements');
+          setPanels({ leftOpen: true });
+          if (isPhone()) setSheet('library');
+        },
+        add: (id) => {
+          markUser();
+          addPreset(id);
+        },
+        brand: (st) => setTextStyle(st),
+        saveDesign: () => saveDesign('layout'),
+        home: () => setShowHome(true),
+        sampleNote: "This sample uses real records: 2024's tornadoes by month (NOAA/NWS Storm Prediction Center, final). It isn't saved unless you save it.",
+      }
+    : null;
+  // The starting point Studio opened with (the home screen or a link): the rest of it, once.
+  const initialDone = useRef(false);
+  useEffect(() => {
+    if (initialDone.current || !initial) return;
+    initialDone.current = true;
+    if (initial.project) openProject(initial.project);
+    else if (initial.thumb) pick('thumb');
+    else if (initial.studio && !initial.template) switchStudio(initial.studio);
+    recipeExtras(initial);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const activeInfo = thumbMode ? THUMB_ITEM : TEMPLATES.find((x) => x.id === template);
   const formatText = thumbMode ? 'YouTube thumbnail, 1280 x 720' : isPost ? `${FORMATS[gFormat].label} graphic, ${gSize[0]} x ${gSize[1]}` : `${FORMATS[format].label} video, ${vSize[0]} x ${vSize[1]}`;
   const aspect = thumbMode ? 16 / 9 : isPost ? gSize[0] / gSize[1] : vSize[0] / vSize[1];
@@ -5633,7 +5773,7 @@ export default function Studio() {
             <option value="png">PNG (sharpest)</option>
             <option value="jpeg">JPEG (smaller file)</option>
             <option value="transparent" disabled={!canTransparent()}>
-              PNG, transparent background{canTransparent() ? '' : ' (after Customize layout)'}
+              PNG, transparent background{canTransparent() ? '' : ' (after Edit full design)'}
             </option>
           </select>
         </label>
@@ -5731,6 +5871,22 @@ export default function Studio() {
     </div>
   );
 
+  // The editing mode that's on, for the mode bar over the canvas (docs/studio-creative-experience-plan.md, M1).
+  const fcTool = isForecast && fx.doc ? fx.editor.state.tool : null;
+  const activeMode = inlineEdit
+    ? { title: 'Typing on the canvas', detail: 'Enter starts a new line. Ctrl+Enter or clicking away keeps your words; Esc puts them back.', tone: 'violet' }
+    : mapMode && mapEl(mapMode)
+    ? { title: 'Editing map view', detail: "Dragging moves the geography inside this map, not the map's box. Scroll or pinch to zoom. The map's place in the design stays put.", onDone: () => setMapMode(null) }
+    : camMode
+    ? { title: 'Framing the map', detail: 'Drag the preview to move the map; scroll or pinch to zoom.', onDone: () => setCamMode(false) }
+    : fcTool && fcTool !== 'select'
+    ? {
+        title: fcTool === 'pan' ? 'Moving the map' : `Drawing: ${toolOf(fcTool)?.label || fcTool}`,
+        detail: fcTool === 'pan' ? 'Drag to move the map; scroll or pinch to zoom. Your shapes stay where they are on the ground.' : `${toolOf(fcTool)?.tip || ''} Press V or Done to go back to selecting shapes.`.trim(),
+        tone: 'amber',
+        onDone: () => fx.editor.setTool('select'),
+      }
+    : null;
   return (
     <div
       className="bg-slate-950 text-slate-200"
@@ -5744,7 +5900,10 @@ export default function Studio() {
     >
       {/* Top bar: studio, project, undo. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-3 py-2 sm:px-4 sm:py-2.5">
-        <h1 className="hidden text-lg font-bold text-white sm:block">Studio</h1>
+        <button type="button" onClick={() => setShowHome(true)} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-slate-300 hover:bg-slate-800 hover:text-white" title="Studio home: start something new, your projects, inspiration" aria-label="Studio home">
+          <Home className="h-4 w-4" aria-hidden="true" />
+          <h1 className="hidden text-lg font-bold text-white sm:block">Studio</h1>
+        </button>
         <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto" role="tablist" aria-label="Studio">
           {[
             ['video', 'Video'],
@@ -5801,9 +5960,9 @@ export default function Studio() {
             <Redo2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
             <span className="hidden sm:inline">Redo</span>
           </button>
-          <button type="button" className={chip(false)} onClick={() => setShowTour(true)} title="A quick tour of Studio" aria-label="Tour">
+          <button type="button" className={chip(showLearn)} onClick={() => setShowLearn(true)} title="Lessons, the intro, the editor tour and keyboard shortcuts" aria-label="Learn">
             <HelpCircle className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">Tour</span>
+            <span className="hidden sm:inline">Learn</span>
           </button>
           <button type="button" className={chip(false)} onClick={() => setShowProjects(true)} data-tour="projects" aria-label="Projects">
             <FolderOpen className="h-4 w-4 sm:hidden" aria-hidden="true" />
@@ -5816,6 +5975,20 @@ export default function Studio() {
               <span className="sm:hidden">Save</span>
             </button>
           )}
+          {/* Export: the finished file (saving the editable project is Save project / Projects). */}
+          <button
+            type="button"
+            className={`${btnClass('primary', 'sm')} hidden lg:inline-flex`}
+            onClick={() => {
+              const box = document.querySelector('[data-export]');
+              box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              box?.querySelector('button:not([disabled]), select')?.focus();
+            }}
+            title="Download the finished image or video"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Export
+          </button>
         </div>
       </div>
 
@@ -5916,6 +6089,40 @@ export default function Studio() {
             <div className="w-full max-w-3xl space-y-2">
               <ForecastGuide fx={fx} saved={fcSaved} />
               <ForecastToolbar fx={fx} onZoom={zoomStep} />
+            </div>
+          )}
+          {/* Arrived from the radar with a warning: ready to post, with the two ways on (M2, rapid workflow). */}
+          {quick && template === 'bRadar' && !thumbMode && (
+            <div className="flex w-full max-w-3xl flex-wrap items-center gap-2 rounded-lg border border-orange-400/40 bg-orange-500/10 px-3 py-2" role="status" data-quick-bar>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-white">{data.status === 'loading' ? 'Loading the warning you picked on the radar...' : radarPick?.warn ? `Ready to post: ${radarPick.warn.title}` : 'The warning you picked is no longer in effect'}</p>
+                <p className="text-xs text-slate-300">{radarPick?.warn ? `${kit ? `Your brand kit "${kit.kitName}" is on it` : 'Add a brand kit any time in the panel'}; shape: ${FORMATS[gFormat].label}.` : 'Pick another warning in Data, or start over from the radar.'}</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['4x5', '1x1', '9x16', '16x9'].map((id) => (
+                  <button key={id} type="button" className={chip(gFormat === id)} aria-pressed={gFormat === id} onClick={() => setGFormat(id)} title={GRAPHIC_USES[id]}>
+                    {FORMATS[id].label}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className={btnClass('primary', 'sm')} disabled={!radarPick?.warn || !imageryReady || !fontReady || dataLoading} onClick={saveImage}>
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Save image
+              </button>
+              {templateShown() && video?.parts && (
+                <button type="button" className={btnClass('secondary', 'sm')} onClick={customizeLayout}>
+                  Edit full design
+                </button>
+              )}
+              <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => setQuick(false)} aria-label="Hide this bar">
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {/* The editing mode that's on (anything other than picking elements), what dragging does, and the way out. */}
+          {!thumbMode && activeMode && (
+            <div className="w-full max-w-3xl">
+              <ModeBar {...activeMode} />
             </div>
           )}
           {!thumbMode && (
@@ -6045,9 +6252,9 @@ export default function Studio() {
                     className="w-full rounded-lg border border-sky-400/60 bg-sky-400/10 px-3 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-400/20"
                     title={isForecast ? 'Turns the title, map, legend, designation, times, credit and branding into elements you can arrange freely. Your forecast and its rules stay the same.' : 'Turns the title, map, legend, facts, credit and branding into elements you can arrange freely. They keep following the data.'}
                   >
-                    Customize layout
+                    Edit full design
                   </button>
-                  <p className="mt-1 text-[11px] leading-snug text-slate-500">Every part becomes something you can move, resize and restyle. Undo puts the template back.</p>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500">Move, resize and restyle every part of this graphic, and add your own. Your weather information stays connected. Undo puts the template back.</p>
                 </div>
               )}
               {video?.still && !thumbMode && (
@@ -6373,6 +6580,35 @@ export default function Studio() {
           <StudioTour onClose={closeTour} />
         </Suspense>
       )}
+      {introApi && (
+        <Suspense fallback={null}>
+          <StudioIntro api={introApi} onClose={endIntro} />
+        </Suspense>
+      )}
+      {showHome && (
+        <Suspense fallback={null}>
+          <StudioHome overlay onStart={applyRecipe} onClose={() => setShowHome(false)} />
+        </Suspense>
+      )}
+      {showLearn && (
+        <Suspense fallback={null}>
+          <LearnCenter
+            onClose={() => setShowLearn(false)}
+            onTour={() => {
+              setShowLearn(false);
+              setShowTour(true);
+            }}
+            onIntro={() => {
+              setShowLearn(false);
+              startIntro();
+            }}
+            onStart={(r) => {
+              setShowLearn(false);
+              applyRecipe(r);
+            }}
+          />
+        </Suspense>
+      )}
       {showProjects && <ProjectsPanel
           currentId={project?.id}
           onOpen={(p) => beforeReplacing(() => openProject(p), 'open')}
@@ -6386,4 +6622,26 @@ export default function Studio() {
         />}
     </div>
   );
+}
+
+// Studio: the home screen ("What will you create today?") first, unless a link says where
+// to go (?template=, ?warning=, ?forecast=) or you chose to open straight into the editor.
+const HOME_SKIP = 'ws.studio.home.skip';
+export default function Studio() {
+  const [start] = useState(() => recipeFromUrl());
+  const direct = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('forecast');
+  const [recipe, setRecipe] = useState(start);
+  const [entered, setEntered] = useState(() => !!start || direct || remembered(HOME_SKIP, false));
+  if (!entered)
+    return (
+      <Suspense fallback={<div className="min-h-[60vh] bg-slate-950" />}>
+        <StudioHome
+          onStart={(r) => {
+            setRecipe(r);
+            setEntered(true);
+          }}
+        />
+      </Suspense>
+    );
+  return <StudioEditor initial={recipe} />;
 }

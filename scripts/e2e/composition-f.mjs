@@ -159,7 +159,7 @@ try {
   const jpg = await waitFile(/\.jpg$/);
   const jb = jpg ? readFileSync(`${DL}/${jpg}`) : null;
   ok('saved as JPEG', !!jb && jb[0] === 0xff && jb[1] === 0xd8, jpg || 'none');
-  await clickText('button', 'Customize layout');
+  await clickText('button', 'Edit full design');
   await b.sleep(1200);
   ok('after Customize layout, transparent PNG can be chosen', !(await b.eval(`document.querySelector('select[aria-label="Image file type"] option[value=transparent]').disabled`)));
   await setSelect('Image file type', 'transparent');

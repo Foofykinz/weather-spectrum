@@ -1,0 +1,141 @@
+// The creative experience (docs/studio-creative-experience-plan.md): the home screen, links that
+// skip it, starting points (recipes), the hands-on intro, the learning center, the mode bar.
+// node scripts/e2e/studio-home.mjs <scratch>   (dev server on 5199, or BASE)
+import { launch } from './cdp.mjs';
+import { mkdirSync, rmSync } from 'node:fs';
+
+const OUT = process.argv[2] || 'tmp-e2e';
+const BASE = process.env.BASE || 'http://127.0.0.1:5199';
+mkdirSync(OUT, { recursive: true });
+let pass = 0;
+let fail = 0;
+const ok = (name, cond, extra = '') => {
+  if (cond) pass++;
+  else fail++;
+  console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${!cond && extra ? ` (${extra})` : ''}`);
+};
+
+const profile = `${OUT}/profile-studio-home`;
+rmSync(profile, { recursive: true, force: true });
+const b = await launch({ profile, port: 9431, home: true });
+const crashes = () => b.errors.filter((e) => /TypeError|ReferenceError|SyntaxError|RangeError/.test(String(e)));
+const has = (sel) => b.eval(`!!document.querySelector(${JSON.stringify(sel)})`);
+const text = (t) => b.eval(`document.body.textContent.includes(${JSON.stringify(t)})`);
+const clickText = (tag, t) => b.eval(`(() => { const x = [...document.querySelectorAll(${JSON.stringify(tag)})].find((e) => e.textContent.trim().includes(${JSON.stringify(t)}) && !e.disabled); if (!x) return false; x.click(); return true; })()`);
+try {
+  // Home on arrival.
+  await b.goto(`${BASE}/studio`);
+  await b.waitFor(`!!document.querySelector('[data-studio-home]')`, 20000).catch(() => {});
+  ok('home: shown on arrival', await has('[data-studio-home]'));
+  ok('home: the question and the promise', (await text('What will you create today?')) && (await text('Real weather data. Powerful creative tools. Your imagination.')));
+  ok('home: breaking weather, official and your own forecasts kept apart', (await text('Breaking weather')) && (await text('Official forecasts')) && (await text('Your own forecast')));
+  ok('home: questions the records can answer', await text('Which months have the most tornadoes?'));
+  ok('home: inspiration gallery with editable designs', (await b.eval(`document.querySelectorAll('[data-gallery]').length`)) >= 10);
+  ok('home: no editor canvas behind it (nothing loads for a template)', !(await has('[aria-label="Preview"] canvas')));
+  await b.shot(`${OUT}/home-desktop.png`);
+
+  // A gallery design opens as a new, untitled piece with its style and shape.
+  await b.eval(`document.querySelector('[data-gallery="months-cinematic"] button').click()`);
+  await b.waitFor(`!!document.querySelector('[aria-label="Preview"] canvas') && window.__studio?.comp?.().statsTemplate?.id === 'sMonths'`, 30000).catch(() => {});
+  const st = await b.eval(`(() => { const c = __studio.comp(); return { id: c.statsTemplate?.id, theme: c.statsTemplate?.theme, year: c.statsTemplate?.year }; })()`);
+  ok('gallery: opens the design in the editor (sMonths, Dark cinematic, 2024)', st.id === 'sMonths' && st.theme === 'cinematic' && st.year === 2024, JSON.stringify(st));
+  ok('gallery: untitled (no project written)', await text('Untitled'));
+  ok('gallery: the shape it was made in (square... here 4:5)', await b.eval(`document.querySelector('[aria-label="Preview"] canvas').width === 1080 && document.querySelector('[aria-label="Preview"] canvas').height === 1350`));
+
+  // Home from the editor: an overlay, and the editor's work stays.
+  ok('editor: Home button', await has('button[aria-label="Studio home"]'));
+  await b.eval(`document.querySelector('button[aria-label="Studio home"]').click()`);
+  await b.waitFor(`!!document.querySelector('[data-studio-home][role=dialog]')`, 5000).catch(() => {});
+  ok('editor: home opens over the editor', await has('[data-studio-home][role=dialog]'));
+  await b.key('Escape');
+  await b.sleep(200);
+  ok('editor: Esc closes home, editor unchanged', !(await has('[data-studio-home]')) && (await b.eval(`__studio.comp().statsTemplate?.theme`)) === 'cinematic');
+
+  // Learn: lessons, shortcuts, search.
+  await b.eval(`document.querySelector('button[aria-label="Learn"]').click()`);
+  await b.waitFor(`!!document.querySelector('[aria-label="Learn Studio"]')`, 5000).catch(() => {});
+  ok('learn: opens with lessons and shortcuts', (await text('Make your first graphic')) && (await text('Keyboard shortcuts')));
+  await b.eval(`(() => { const i = document.querySelector('[aria-label="Learn Studio"] input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'group'); i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+  await b.sleep(150);
+  ok('learn: search finds the group shortcut', (await text('Ctrl+G / Ctrl+Shift+G')) && !(await text('Produce your first Reel')));
+
+  // The intro, from Learn: a real sample, step by step.
+  await clickText('button', 'The hands-on intro');
+  await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'possible'`, 20000).catch(() => {});
+  ok('intro: starts with "Same weather. Endless possibilities."', await text('Same weather. Endless possibilities.'));
+  await clickText('button', 'Try it yourself');
+  await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'style'`, 5000).catch(() => {});
+  const before = await b.eval(`__studio.comp().statsTemplate?.theme`);
+  await clickText('[data-intro] button', 'Clean minimalist');
+  await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'move'`, 6000).catch(() => {});
+  ok('intro: a style change counts and moves on', (await b.eval(`document.querySelector('[data-intro]').dataset.intro`)) === 'move', before);
+  await b.eval(`document.querySelector('[data-intro] button[aria-label="Move down the headline"]').click()`);
+  await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'add'`, 6000).catch(() => {});
+  ok('intro: moving the headline (button alternative) counts', (await b.eval(`document.querySelector('[data-intro]').dataset.intro`)) === 'add');
+  const n0 = await b.eval(`__studio.comp().elements.length`);
+  await clickText('[data-intro] button', '+ Arrow');
+  await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'brand'`, 6000).catch(() => {});
+  ok('intro: adding an element counts', (await b.eval(`__studio.comp().elements.length`)) > n0 && (await b.eval(`document.querySelector('[data-intro]').dataset.intro`)) === 'brand');
+  const styleBefore = await b.eval(`localStorage.getItem('ws.studio.style')`);
+  await clickText('[data-intro] button', 'Classic');
+  await clickText('[data-intro] button', 'Next');
+  await b.sleep(200);
+  ok('intro: celebrates', await text('Look what you made.'));
+  await clickText('[data-intro] button', 'Keep creating');
+  await b.sleep(200);
+  ok('intro: closes, your remembered text style is put back', !(await has('[data-intro]')) && (await b.eval(`localStorage.getItem('ws.studio.style')`)) === styleBefore, `${styleBefore}`);
+  ok('intro: still untitled (nothing saved)', await text('Untitled'));
+
+  // Links skip home.
+  await b.goto(`${BASE}/studio?template=sHail&theme=editorial&format=1x1&year=2023`);
+  await b.waitFor(`window.__studio?.comp?.().statsTemplate?.id === 'sHail'`, 30000).catch(() => {});
+  const l = await b.eval(`(() => { const c = __studio.comp(); return { theme: c.statsTemplate?.theme, year: c.statsTemplate?.year, w: document.querySelector('[aria-label="Preview"] canvas').width, h: document.querySelector('[aria-label="Preview"] canvas').height, home: !!document.querySelector('[data-studio-home]') }; })()`);
+  ok('link ?template=: skips home, opens with its style, year and shape', !l.home && l.theme === 'editorial' && l.year === 2023 && l.w === 1080 && l.h === 1080, JSON.stringify(l));
+  await b.goto(`${BASE}/studio?warning=XXXX.TO.W.9999`);
+  await b.waitFor(`!!document.querySelector('[data-quick-bar]')`, 30000).catch(() => {});
+  await b.waitFor(`!/Loading the warning/.test(document.querySelector('[data-quick-bar]')?.innerText || 'Loading the warning')`, 30000).catch(() => {});
+  ok('link ?warning=: skips home, quick bar shown', (await has('[data-quick-bar]')) && !(await has('[data-studio-home]')));
+  const qb = await b.eval(`document.querySelector('[data-quick-bar]')?.innerText || ''`);
+  ok('link ?warning= (ended or unknown): says so, nothing put in its place', /no longer in effect/.test(qb) || /No warnings with a drawn area/.test(await b.eval('document.body.innerText')), qb.slice(0, 120));
+
+  // Skipping home: remembered.
+  await b.goto(`${BASE}/studio`);
+  await b.waitFor(`!!document.querySelector('[data-studio-home]')`, 20000).catch(() => {});
+  await b.eval(`(() => { const x = [...document.querySelectorAll('label')].find((l) => l.textContent.includes('straight into the editor')); x.querySelector('input').click(); return 1; })()`);
+  await b.goto(`${BASE}/studio`);
+  await b.waitFor(`!!document.querySelector('[aria-label="Preview"] canvas')`, 20000).catch(() => {});
+  ok('home: "straight into the editor" is remembered', !(await has('[data-studio-home]')) && (await has('[aria-label="Preview"] canvas')));
+
+  // Mode bar: editing a map view says so, with a way out.
+  await b.goto(`${BASE}/studio?template=sBlank&format=16x9`);
+  await b.waitFor(`window.__studio?.comp?.().statsTemplate?.id === 'sBlank'`, 30000).catch(() => {});
+  await b.eval(`(() => { const lib = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Elements'); lib?.click(); return 1; })()`);
+  await b.sleep(300);
+  await b.eval(`(() => { const x = [...document.querySelectorAll('aside button')].find((e) => e.textContent.includes('A map of the lower 48')); x?.click(); return !!x; })()`);
+  await b.sleep(600);
+  await clickText('button', 'Move the map');
+  await b.sleep(300);
+  ok('mode bar: "Editing map view" with Done', (await text('Editing map view')) && (await has('[data-mode-bar] button')));
+  await b.eval(`document.querySelector('[data-mode-bar] button').click()`);
+  await b.sleep(200);
+  ok('mode bar: Done leaves the mode', !(await text('Editing map view')));
+
+  // Phone: home works touch-first.
+  ok('no uncaught errors', crashes().length === 0, crashes().slice(0, 2).join(' | '));
+} catch (e) {
+  ok(`ran without crashing: ${e.message}`, false);
+} finally {
+  await b.close();
+}
+const m = await launch({ profile: `${OUT}/profile-studio-home-m`, port: 9432, home: true, mobile: true });
+try {
+  await m.goto(`${BASE}/studio`);
+  await m.waitFor(`!!document.querySelector('[data-studio-home]')`, 20000).catch(() => {});
+  const w = await m.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`);
+  ok('phone: home fits the width (no sideways scroll)', w);
+  await m.shot(`${OUT}/home-phone.png`);
+} finally {
+  await m.close();
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
