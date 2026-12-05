@@ -161,6 +161,13 @@ try {
   const w = await m.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`);
   ok('phone: home fits the width (no sideways scroll)', w);
   await m.shot(`${OUT}/home-phone.png`);
+  // The mode bar on a phone sits under the canvas, never over it (it covered the text being typed).
+  await m.goto(`${BASE}/studio?forecast=fSevere`);
+  await m.waitFor(`!!window.__fx?.getDoc()`, 30000).catch(() => {});
+  await m.eval(`__fx.editor.setTool('polygon')`);
+  await m.sleep(400);
+  const r = await m.eval(`(() => { const bar = [...document.querySelectorAll('[data-mode-bar]')].find((x) => x.offsetParent); const c = document.querySelector('[aria-label="Preview"] canvas').getBoundingClientRect(); if (!bar) return null; const b = bar.getBoundingClientRect(); return { below: b.top >= c.bottom - 1, n: [...document.querySelectorAll('[data-mode-bar]')].filter((x) => x.offsetParent).length }; })()`);
+  ok('phone: the mode bar shows once, under the canvas (not over your work)', r?.below && r.n === 1, JSON.stringify(r));
 } finally {
   await m.close();
 }

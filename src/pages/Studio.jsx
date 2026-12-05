@@ -6211,8 +6211,8 @@ function StudioEditor({ initial = null }) {
             )}
             {/* The editing mode that's on (anything other than picking elements), what dragging does, and the way out.
                 It floats over the top of the canvas: never moves the canvas (QA ST-006), and clicks go through it except on Done. */}
-            {!thumbMode && activeMode && (
-              <div className="pointer-events-none sticky top-2 z-20 h-0">
+            {!thumbMode && activeMode && !inlineEdit && (
+              <div className="pointer-events-none sticky top-2 z-20 hidden h-0 lg:block">
                 <div className="mx-2">
                   <ModeBar {...activeMode} floating />
                 </div>
@@ -6245,6 +6245,13 @@ function StudioEditor({ initial = null }) {
               {(data.status === 'error' || video?.error) && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-red-300">{data.error || video.error}</div>}
             </div>
             </Viewport>
+            {/* Phones, and typing on the canvas anywhere: the mode bar goes under the canvas, so it never covers
+                what you're working on (owner's report, December 5) and never moves the canvas (it's below it). */}
+            {!thumbMode && activeMode && (
+              <div className={`mt-2 ${inlineEdit ? '' : 'lg:hidden'}`}>
+                <ModeBar {...activeMode} />
+              </div>
+            )}
           </div>
 
           {video?.still && video.cam && !video.forecast && <div className="w-full max-w-3xl">{framingBar}</div>}
