@@ -30,7 +30,7 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
   All are lazy.
 - **`studio/gallery.js`:** the gallery list. The pictures come from `scripts/e2e/make-gallery.mjs`, which opens each recipe in Studio and saves the canvas, into `public/studio/gallery/`. Run it again when templates or themes change.
 - **Radar:** `components/radar/RadarMap.jsx` `studioLink(w)` adds a "Make a graphic in Studio" link to the popup of a warning still in effect.
-- **Tests:** `scripts/e2e/studio-home.mjs` (49 checks). `cdp.mjs` now skips the home screen unless a test passes `home: true`, so older suites run as before. `studio-tour.mjs` opens the tour from Learn. Suites that clicked "Customize layout" now click "Edit full design".
+- **Tests:** `scripts/e2e/studio-home.mjs` (50 checks). `cdp.mjs` now skips the home screen unless a test passes `home: true`, so older suites run as before. `studio-tour.mjs` opens the tour from Learn. Suites that clicked "Customize layout" now click "Edit full design".
 - **Stored settings (localStorage):**
   - `ws.studio.home.skip`
   - `ws.studio.intro.v1` (done or skip)
@@ -52,10 +52,12 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5 (after M9): gallery video examples (3), made by `scripts/e2e/make-gallery-video.mjs` with Studio's own Save video plus ffmpeg; recipes carry `data` settings (`applyDataSettings`, shared with project restore); "1 mile" wording. studio-home 49/49.
 
+- December 5: My series as New edition (Projects and home), `studio/series.js` with 6 unit tests; studio-home 50/50.
+
 ## Not done (with reasons)
 
 - **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.
 - **Speech transcription:** captions come from the script. Adding transcription would need a local model or a paid service; neither was added.
 - **High-resolution and custom-size export:** map panels cache in composition pixels (docs/studio-composition.md). This needs output-pixel caches; not started.
-- **Recurring series ("My series"):** designs and next-forecast copies already cover reuse. A series model (a design plus a data recipe, refreshed each time) isn't built yet.
+- **Series, further:** New edition is built (`studio/series.js`); a named series list or schedule isn't.
 - **Real devices, Safari and Firefox:** not available in this environment. Phone checks are Chrome emulation only.

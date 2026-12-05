@@ -17,6 +17,8 @@ What this work did **not** cover is in section 12: high-resolution export, a rec
 ## 1b. Polish pass (M9) and after
 
 - **Video examples in the gallery** (after M9): three videos saved by Studio itself, with Watch and a Videos filter (section 3).
+- **My series: New edition** (after M9). Any saved project can make a new edition, from Projects or under it on the home screen: a new project with the same design, brand and words, whose data that followed "now" moves on to now. "This year" becomes this year, "this month" this month, "this day in history" today, a storm day from the last two weeks becomes the newest surveyed day, and a warning picked then is picked again from those in effect now. Anything chosen on a past moment (a historic storm day, a past year, a past radar case) stays, and the message lists what moved and what was kept. Statistics designs keep their year (the final records change once a year). Forecasts keep "Next forecast". Script lines and callouts written for the old data are set aside by the existing rule. Rules: `src/studio/series.js`, unit-tested in scripts/test-studio.mjs.
+  - **Decision:** a series is a project you make editions of, not a new kind of saved thing, so nothing new needs learning or storing. A named "series" list with a schedule would be a later step if you want it.
 - **Wording fix found while making them:** Tornado tracks and This day in history said "1 miles wide"; they now say "1 mile" (and "1 yard") for exactly one.
 
 - **Words on buttons everywhere new:** Learn (Close; the intro, tour and "show the tips again" buttons), the home screen's "Back to the editor", the intro card ("Smaller", "Skip intro") and the one-time tips ("Got it") no longer use icons, following your call on the home screen. Drawing tools in the forecast toolbar and the eye and lock toggles in layer lists keep their icons: they are tool palettes with names on hover, not buttons with words to replace. You agreed they stay.
@@ -212,7 +214,7 @@ forecast-m6, not run in the earlier passes, is included and passed. render-parit
 ## 12. Not done, and why (ordered as the next work)
 
 1. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). Safari on iPhone (the keyboard and dvh units especially) needs a real-device check.
-2. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
+2. **Series, further:** New edition is done. A named series list, reminders or a schedule aren't.
 3. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.
 4. **High-resolution and custom-size export:** needs output-pixel map caches (docs/studio-composition.md). Naive upscaling was deliberately not done.
 5. **Speech transcription:** captions are from the script. Real transcription would need a local model (a large download) or a paid service; neither was added.

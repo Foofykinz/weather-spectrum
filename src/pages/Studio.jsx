@@ -94,6 +94,7 @@ import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
 import { toolOf } from '../studio/forecast/editor.js';
+import { nextEdition, editionMessage } from '../studio/series';
 import { ModeBar, Hint, btnClass, SectionJump } from '../components/studio/ui';
 import { relayout } from '../studio/stats/relayout';
 import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
@@ -3116,6 +3117,20 @@ function StudioEditor({ initial = null }) {
     const fc = st.forecast;
     return putProject({ ...p, id: newProjectId(), name: `${p.name} (${fc ? 'next forecast' : 'copy'})`, created: Date.now(), updated: Date.now(), state: fc ? { ...st, forecast: forNewPeriod(fc) } : st });
   };
+  // A new edition ("My series", studio/series.js): the same design and words, with the data that
+  // followed "now" moved on to now; saved as its own project and opened, saying what moved.
+  // A forecast's next edition is its next forecast period.
+  const newEdition = async (entry) => {
+    const p = entry.state ? entry : await getProject(entry.id).catch(() => null);
+    if (!p?.state) return setMessage("That project couldn't be opened: it's no longer saved in this browser.");
+    const st = migrateSnapshot(p.state);
+    if (st.forecast) return duplicateProject(p).then(openProject);
+    const e = nextEdition(st, p.updated || p.created || Date.now(), new Date());
+    const rec = await putProject({ ...p, id: newProjectId(), name: e.name(p.name), created: Date.now(), updated: Date.now(), state: e.state });
+    await openProject(rec);
+    setMessage(`New edition of "${p.name}". ${editionMessage(e)}`);
+    return rec;
+  };
   const newProject = () => {
     stop();
     setShowProjects(false);
@@ -3192,7 +3207,7 @@ function StudioEditor({ initial = null }) {
   const [quick, setQuick] = useState(() => initial?.from === 'radar'); // the quick bar for a warning from the radar
   const applyRecipe = (r) => {
     setShowHome(false);
-    if (r.project) return beforeReplacing(() => openProject(r.project), 'open');
+    if (r.project) return beforeReplacing(() => (r.edition ? newEdition(r.project) : openProject(r.project)), 'open');
     if (!r.template && !r.studio && !r.thumb) return undefined;
     const go = () => {
       if (projectRef.current) newProject();
@@ -3300,7 +3315,7 @@ function StudioEditor({ initial = null }) {
     if (initialDone.current || !initial) return;
     initialDone.current = true;
     if (initial.data && !initial.project) applyDataSettings(initial.data); // (a gallery video: its storm day, year or date)
-    if (initial.project) openProject(initial.project);
+    if (initial.project) (initial.edition ? newEdition : openProject)(initial.project);
     else if (initial.thumb) pick('thumb');
     else if (initial.studio && !initial.template) switchStudio(initial.studio);
     recipeExtras(initial);
@@ -6841,6 +6856,7 @@ function StudioEditor({ initial = null }) {
           currentId={project?.id}
           onOpen={(p) => beforeReplacing(() => openProject(p), 'open')}
           onDuplicate={duplicateProject}
+          onEdition={(p) => beforeReplacing(() => newEdition(p), 'open')}
           onNew={() => beforeReplacing(newProject, 'new')}
           onClose={() => setShowProjects(false)}
           onRestored={() => {

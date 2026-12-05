@@ -89,7 +89,7 @@ function Storage({ onRestored }) {
 const when = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // "My projects": every saved project in this browser, newest first.
-export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, onClose, onRestored }) {
+export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onEdition, onNew, onClose, onRestored }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(null); // id waiting for "Delete?"
@@ -169,6 +169,11 @@ export default function ProjectsPanel({ currentId, onOpen, onDuplicate, onNew, o
                         >
                           {p.forecast ? 'Next forecast' : 'Copy'}
                         </button>
+                        {!p.forecast && onEdition && (
+                          <button type="button" className={btn} onClick={() => onEdition(p)} title="The same design and words with today's data: what followed the day it was saved moves on to now, saved as a new project">
+                            New edition
+                          </button>
+                        )}
                         <button type="button" className={btn} onClick={() => setConfirm(p.id)}>
                           Delete
                         </button>

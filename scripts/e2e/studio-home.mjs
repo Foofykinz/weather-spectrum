@@ -172,6 +172,20 @@ try {
   ok('captions: say where they come from (the script, not your voice)', await b.eval(`/Hook and script/.test(document.querySelector('[data-caption-source]')?.textContent || '')`));
 
   // Phone: home works touch-first.
+  // My series: a new edition of a saved project (rules in scripts/test-studio.mjs).
+  await b.goto(`${BASE}/studio?template=top3&format=9x16`);
+  await b.waitFor(`!!document.querySelector('button[aria-label="Save project"]')`, 30000).catch(() => {});
+  await b.sleep(1500);
+  await b.eval(`document.querySelector('button[aria-label="Save project"]').click()`);
+  await b.waitFor(`!!document.querySelector('input[aria-label="Project name"]')`, 10000).catch(() => {});
+  const firstName = await b.eval(`document.querySelector('input[aria-label="Project name"]')?.value`);
+  await b.eval(`document.querySelector('button[aria-label="Projects"]').click()`);
+  await b.waitFor(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'New edition')`, 10000).catch(() => {});
+  await b.eval(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'New edition').click()`);
+  await b.waitFor(`/edition of/.test(document.querySelector('input[aria-label="Project name"]')?.value || '')`, 15000).catch(() => {});
+  await b.sleep(500);
+  const ed = await b.eval(`(async () => { const { listProjects } = await import('/src/studio/projects.js'); const l = await listProjects(); return { n: l.length, names: l.map((x) => x.name), now: document.querySelector('input[aria-label="Project name"]')?.value, msg: /New edition of/.test(document.body.innerText) }; })()`);
+  ok('series: New edition makes and opens a new project, the first kept as it was', ed.n === 2 && ed.names.includes(firstName) && /, edition of \d{4}-\d\d-\d\d$/.test(ed.now) && ed.msg, JSON.stringify(ed));
   ok('no uncaught errors', crashes().length === 0, crashes().slice(0, 2).join(' | '));
 } catch (e) {
   ok(`ran without crashing: ${e.message}`, false);

@@ -315,7 +315,8 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {recent.map((p) => (
-                <button key={p.id} type="button" onClick={() => onStart({ project: p })} className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 text-left hover:border-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">
+                <div key={p.id} className="flex flex-col gap-1.5" data-recent={p.id}>
+                <button type="button" onClick={() => onStart({ project: p })} className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 text-left hover:border-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">
                   <div className="aspect-video overflow-hidden bg-slate-900">{p.preview ? <img src={p.preview} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center text-xs text-slate-600">No preview</div>}</div>
                   <div className="p-2.5">
                     <p className="truncate text-sm font-semibold text-white">{p.name}</p>
@@ -324,8 +325,13 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
                     </p>
                   </div>
                 </button>
+                <Btn variant="quiet" size="sm" onClick={() => onStart({ project: p, edition: true })} title={p.forecast ? 'A copy for the next forecast period: the drawing and design are kept, the times start empty' : "The same design and words with today's data, as a new project"}>
+                  {p.forecast ? 'Next forecast' : 'New edition'}
+                </Btn>
+                </div>
               ))}
             </div>
+            <p className="text-[11px] text-slate-500">Made something you post again and again? <span className="text-slate-300">New edition</span> keeps the design and your words and moves its data on to today.</p>
           </section>
         )}
 

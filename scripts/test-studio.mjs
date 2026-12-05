@@ -9,6 +9,7 @@ import { spreadTowns } from '../src/studio/spreadTowns.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
+import { nextEdition, editionMessage } from '../src/studio/series.js';
 
 let passed = 0;
 const failures = [];
@@ -216,6 +217,51 @@ test('named towns are spread across the area, not all one metro', () => {
   // A small area: nearby towns can both be named (at least 25 miles apart).
   const small = [[[-97.0, 32.6], [-96.5, 32.6], [-96.5, 33.0], [-97.0, 33.0], [-97.0, 32.6]]];
   assert.deepEqual(spreadTowns(towns.slice(0, 4), small, 4).map((t) => t.name), ['Dallas', 'Fort Worth']);
+});
+
+// ---------- New editions ("My series", src/studio/series.js).
+const at = (s) => new Date(`${s}T15:00:00`);
+test('an edition moves "this year" on, and keeps a year chosen in the past', () => {
+  const a = nextEdition({ data: { kind: 'year', year: 2025 } }, at('2025-06-01'), at('2026-03-02'));
+  assert.equal(a.state.data.year, 2026);
+  assert.match(a.moved.join(), /2025 to 2026/);
+  const b = nextEdition({ data: { kind: 'year', year: 2011 } }, at('2025-06-01'), at('2026-03-02'));
+  assert.equal(b.state.data.year, 2011);
+  assert.match(b.kept.join(), /2011/);
+});
+test('an edition moves "this month" on (with its year)', () => {
+  const e = nextEdition({ data: { kind: 'month', year: 2026, month: 4 } }, at('2026-04-20'), at('2026-05-03'));
+  assert.equal(e.state.data.month, 5);
+  assert.equal(e.state.data.year, 2026);
+  assert.match(e.moved.join(), /April 2026 to May 2026/);
+});
+test('this day in history moves to today, and the tornado picked for that date goes', () => {
+  const e = nextEdition({ data: { histMo: 4, histDy: 27, histKey: 'abc' } }, at('2026-04-27'), at('2026-05-03'));
+  assert.deepEqual([e.state.data.histMo, e.state.data.histDy, e.state.data.histKey], [5, 3, null]);
+  const kept = nextEdition({ data: { histMo: 4, histDy: 27, histKey: 'abc' } }, at('2026-05-01'), at('2026-05-03'));
+  assert.equal(kept.state.data.histKey, 'abc');
+});
+test('a recent storm day becomes "the newest"; a historic one is kept', () => {
+  assert.equal(nextEdition({ data: { trackDay: '2026-04-28' } }, at('2026-05-01'), at('2026-05-10')).state.data.trackDay, null);
+  const old = nextEdition({ data: { trackDay: '2011-04-27' } }, at('2026-05-01'), at('2026-05-10'));
+  assert.equal(old.state.data.trackDay, '2011-04-27');
+  assert.match(old.kept.join(), /2011-04-27/);
+});
+test('warnings picked then are picked again from the ones in effect now; a past radar case stays', () => {
+  const e = nextEdition({ data: { liveKey: 'K', radarKey: 'R', radarSrc: 'live' } }, at('2026-05-01'), at('2026-05-02'));
+  assert.equal(e.state.data.liveKey, null);
+  assert.equal(e.state.data.radarKey, null);
+  assert.equal(nextEdition({ data: { radarKey: 'R', radarSrc: 'past' } }, at('2026-05-01'), at('2026-05-02')).state.data.radarKey, 'R');
+});
+test('an edition keeps the design and words, and does not change the saved state', () => {
+  const st = { data: { year: 2026 }, words: { title: 'Mine' }, composition: { elements: [1], statsTemplate: { id: 'sMonths', year: 2024 } } };
+  const e = nextEdition(st, at('2026-05-01'), at('2026-05-02'));
+  assert.equal(e.state.words, st.words);
+  assert.equal(e.state.composition, st.composition);
+  assert.equal(st.data.year, 2026);
+  assert.match(e.kept.join(), /statistics year 2024/);
+  assert.equal(e.name('Daily tornado count, edition of 2026-05-01'), 'Daily tornado count, edition of 2026-05-02');
+  assert.match(editionMessage(e), /Kept as chosen/);
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);
