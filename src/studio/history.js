@@ -76,7 +76,8 @@ export function buildOnThisDay(t, dayCount, states, opts = {}) {
   // Times are Central Standard Time in the database (tz 3); GMT when tz is 9.
   const [hh, mm] = t.time.split(':').map(Number);
   const clock = `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'} ${t.tz === 9 ? 'GMT' : 'CST'}`;
-  const widthText = t.wid >= 880 ? `${Math.round((t.wid / 1760) * 10) / 10} miles` : `${fmt(t.wid)} yards`;
+  const wMi = Math.round((t.wid / 1760) * 10) / 10;
+  const widthText = t.wid >= 880 ? `${wMi} ${wMi === 1 ? 'mile' : 'miles'}` : `${fmt(t.wid)} ${t.wid === 1 ? 'yard' : 'yards'}`;
   const hasTrack = t.len > 0 && (t.elat !== t.slat || t.elon !== t.slon);
 
   const SEG = { hook: [0, 3.5], track: [3.5, 10], stats: [10, 16.5] };
@@ -99,7 +100,7 @@ export function buildOnThisDay(t, dayCount, states, opts = {}) {
     { at: SEG.hook, text: `On ${weekday}, ${dateLabel}, ${t.rating === 'Unrated' ? 'a tornado' : `an ${t.rating} tornado`} touched down in ${listNames(stateNames)}${city ? `, passing near ${city.name}, ${STATES[city.st] || city.st}` : ''}.` },
     {
       at: SEG.track,
-      text: hasTrack ? `It was on the ground for ${t.len} miles, and up to ${widthText} wide.` : `The record gives its starting point; ${t.len ? `its path was ${t.len} miles long` : 'no path length is listed'}.`,
+      text: hasTrack ? `It was on the ground for ${t.len} ${t.len === 1 ? 'mile' : 'miles'}, and up to ${widthText} wide.` : `The record gives its starting point; ${t.len ? `its path was ${t.len} ${t.len === 1 ? 'mile' : 'miles'} long` : 'no path length is listed'}.`,
     },
     {
       at: SEG.stats,

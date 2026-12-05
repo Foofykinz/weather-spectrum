@@ -1,6 +1,6 @@
 # Studio creative experience: report (December 5, 2026)
 
-For the product owner. Plan: docs/studio-creative-experience-plan.md. Resume point: docs/studio-creative-experience-progress.md. Pushed to main in stages with your approval: ab8355a (M0 to M5), 72f326d (M7 and the phone typing-bar fix), 855ddc0 (M8). The polish pass (M9) is committed locally until you approve its push.
+For the product owner. Plan: docs/studio-creative-experience-plan.md. Resume point: docs/studio-creative-experience-progress.md. Pushed to main in stages with your approval: ab8355a (M0 to M5), 72f326d (M7 and the phone typing-bar fix), 855ddc0 (M8), 7d4c156 (M9).
 
 ## 1. Summary
 
@@ -12,11 +12,14 @@ New visitors get a **hands-on intro** in the real editor on real records: restyl
 
 Video got a **storyboard**, motion previews and visible **camera moves** (section 3b). Phones got **words instead of icons**, **half-height drawers** that keep the whole design in view, and section jumps (section 3c).
 
-What this work did **not** cover is in section 12: video gallery examples, high-resolution export, a recurring-series model, real devices, Safari and Firefox. The progress file keeps the remaining work in order.
+What this work did **not** cover is in section 12: high-resolution export, a recurring-series model, real devices, Safari and Firefox. The progress file keeps the remaining work in order.
 
-## 1b. Polish pass (M9)
+## 1b. Polish pass (M9) and after
 
-- **Words on buttons everywhere new:** Learn (Close; the intro, tour and "show the tips again" buttons), the home screen's "Back to the editor", the intro card ("Smaller", "Skip intro") and the one-time tips ("Got it") no longer use icons, following your call on the home screen. Drawing tools in the forecast toolbar and the eye and lock toggles in layer lists keep their icons: they are tool palettes with names on hover, not buttons with words to replace. Say if you want those changed too.
+- **Video examples in the gallery** (after M9): three videos saved by Studio itself, with Watch and a Videos filter (section 3).
+- **Wording fix found while making them:** Tornado tracks and This day in history said "1 miles wide"; they now say "1 mile" (and "1 yard") for exactly one.
+
+- **Words on buttons everywhere new:** Learn (Close; the intro, tour and "show the tips again" buttons), the home screen's "Back to the editor", the intro card ("Smaller", "Skip intro") and the one-time tips ("Got it") no longer use icons, following your call on the home screen. Drawing tools in the forecast toolbar and the eye and lock toggles in layer lists keep their icons: they are tool palettes with names on hover, not buttons with words to replace. You agreed they stay.
 - Learn's intro button is shorter ("Hands-on intro (1 minute)") so it fits on one line.
 - The report screenshots in docs/studio-creative-experience/ were taken again with the current build.
 
@@ -31,7 +34,7 @@ What this work did **not** cover is in section 12: video gallery examples, high-
 
 Screenshots of the implemented interface, all taken from the running app, are in `docs/studio-creative-experience/`:
 - home-desktop.jpg, home-phone.jpg
-- gallery-desktop.jpg
+- gallery-desktop.jpg, gallery-videos-desktop.jpg
 - intro-1, intro-2-style and intro-6-done, each in desktop and phone versions
 - learn-desktop.jpg
 - forecast-mode-desktop.jpg
@@ -50,6 +53,7 @@ Screenshots of the implemented interface, all taken from the running app, are in
   - **8 Studio-made samples** that already existed on the Weather Graphics page, each labeled for what it is. Examples: "Example from a past warning. Opens with the warnings in effect now." and "Sample drawing, not a forecast."
   - Every card has **Open editable design** and **How it was made** (the techniques used).
   - Opening a design always makes a new untitled piece. Opening a sample with live data starts the template with *today's* data, so an expired warning or old date is never carried over.
+  - **3 video examples saved by Studio** (`scripts/e2e/make-gallery-video.mjs`, which opens each recipe and uses Studio's own Save video, then shrinks the MP4 for the web with ffmpeg, a tool on the build machine only): Tornado tracks for May 6, 2024 (SPC's official record), the top 3 tornado-warned states of 2025, and the tornado season month by month (1996 to 2025 average). All use fixed past days or final years, so they never go stale. Cards say "Video", have **Watch** (plays in the card, muted until you turn the sound on) and a **Videos** filter; "How it was made" says the file was made smaller for the page. Opening one starts the template on the same day or year (a recipe can now carry data settings, applied by the same code that restores a project). 101 to 536 KB per video, 18 to 50 KB per still.
   - "Tornadoes by month (the starting template)" sits beside the four designs made from it, as a before and after.
 - **Hands-on intro** (`StudioIntro.jsx`): six steps, in a docked card (not a modal) over the real editor, on 2024's tornadoes by month (final SPC records, labeled).
   1. Four Studio-made looks of the same data, with "Try it yourself" or "Skip and start creating".
@@ -77,7 +81,7 @@ Screenshots of the implemented interface, all taken from the running app, are in
   - A one-time tip explains quick edits against Edit full design.
   - **Statistics now say they're editable:** "Every part of this graphic is already yours to edit... Changing the data below keeps your edits."
   - **Design styles are now visible swatches** as well as the existing list.
-  - **Mode bar:** "Editing map view" (dragging moves the geography, not the box), "Framing the map", "Typing on the canvas", and "Drawing: <tool>" with the tool's tip. Each has **Done** where there's a way out. It floats over the canvas so it never moves the canvas while you draw (QA ST-006 stays fixed), and clicks pass through it.
+  - **Mode bar:** "Editing map view" (dragging moves the geography, not the box), "Framing the map", "Typing on the canvas", and "Drawing: <tool>" with the tool's tip. Each has **Done** where there's a way out. On desktop it floats over the canvas so it never moves the canvas while you draw (QA ST-006 stays fixed), and clicks pass through it. On phones, and whenever you're typing, it sits under the canvas so it never covers your words.
   - One-time tips for forecast drawing and for motion in videos.
 - **Phone top bar:** Home and the three studio tabs share one row; the project name and actions are on the next.
 
@@ -130,7 +134,7 @@ Without rebuilding anything:
 
 ## 6. Tests
 
-- New: `scripts/e2e/studio-home.mjs`, 29 checks:
+- New: `scripts/e2e/studio-home.mjs`, 46 checks:
   - Home: shown on arrival, its wording, sections and gallery; no editor underneath.
   - Gallery opens the right template, style, year and shape, untitled.
   - Home over the editor, and Esc, leave the editor unchanged.
@@ -139,7 +143,8 @@ Without rebuilding anything:
   - Links: `?template=` with style, year and shape; `?warning=` with an unknown key shows the quick bar and says it isn't in effect.
   - "Straight into the editor" is remembered.
   - Mode bar shown, and Done leaves the mode.
-  - Phone: home has no sideways scroll.
+  - Video: storyboard, motion Preview, camera start and end views, Play the move, footage and caption wording.
+  - Phone: home has no sideways scroll; the mode bar sits under the canvas; words on buttons; half-height drawers with the design above; section jumps; Taller.
 - Updated:
   - `studio-tour.mjs` (29 checks): the tour opens from Learn and no longer pops up.
   - Suites that clicked "Customize layout" now click "Edit full design" (composition-d, composition-f, studio-qa).
@@ -199,17 +204,16 @@ forecast-m6, not run in the earlier passes, is included and passed. render-parit
 
 ## 11. Remaining limitations
 
-- The gallery has no video examples yet. Making them needs rendered frames per example.
+- The gallery has three video examples; more can be added to `src/studio/gallery.js` and made with `make-gallery-video.mjs` (needs ffmpeg on the machine).
 - Live-data samples show the weather from the day they were made, and are labeled so.
 - On phones the intro card covers the lower part of the canvas. It can be made smaller, and it scrolls within 42% of the screen height.
 - Phone drawers at half height shrink the design to fit above them; on a short phone that preview is small (about 220 px tall on a 390 × 844 screen). Taller trades the preview for room.
 
 ## 12. Not done, and why (ordered as the next work)
 
-1. **Video gallery examples:** short videos made by Studio for the gallery (a recording step in make-gallery.mjs).
-2. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). Safari on iPhone (the keyboard and dvh units especially) needs a real-device check.
-3. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
-4. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.
-5. **High-resolution and custom-size export:** needs output-pixel map caches (docs/studio-composition.md). Naive upscaling was deliberately not done.
-6. **Speech transcription:** captions are from the script. Real transcription would need a local model (a large download) or a paid service; neither was added.
-7. **Current conditions template:** a new data source; your decision.
+1. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). Safari on iPhone (the keyboard and dvh units especially) needs a real-device check.
+2. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
+3. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.
+4. **High-resolution and custom-size export:** needs output-pixel map caches (docs/studio-composition.md). Naive upscaling was deliberately not done.
+5. **Speech transcription:** captions are from the script. Real transcription would need a local model (a large download) or a paid service; neither was added.
+6. **Current conditions template:** a new data source; your decision.

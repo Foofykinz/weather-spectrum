@@ -37,6 +37,17 @@ try {
   ok('home: inspiration gallery with editable designs', (await b.eval(`document.querySelectorAll('[data-gallery]').length`)) >= 10);
   ok('home: no editor canvas behind it (nothing loads for a template)', !(await has('[aria-label="Preview"] canvas')));
   await b.shot(`${OUT}/home-desktop.png`);
+  // Video examples: their own filter, and Watch plays the real file in the card.
+  await b.eval(`[...document.querySelectorAll('[role=radio]')].find((x) => x.textContent.trim() === 'Videos').click()`);
+  await b.sleep(200);
+  const vids = await b.eval(`[...document.querySelectorAll('[data-gallery]')].map((x) => x.dataset.gallery)`);
+  ok('gallery: a Videos filter with the video examples', vids.length === 3 && vids.includes('tracks-reel'), JSON.stringify(vids));
+  await b.eval(`[...document.querySelectorAll('[data-gallery="top3-reel"] button')].find((x) => x.textContent.trim() === 'Watch').click()`);
+  await b.waitFor(`(document.querySelector('[data-gallery-video]')?.readyState || 0) >= 2`, 15000).catch(() => {});
+  const vv = await b.eval(`(() => { const v = document.querySelector('[data-gallery-video]'); return v ? { ready: v.readyState, dur: Math.round(v.duration), w: v.videoWidth, src: v.getAttribute('src') } : null; })()`);
+  ok('gallery: Watch plays the example (a real MP4 made by Studio)', vv && vv.ready >= 2 && vv.dur > 20 && vv.w === 360, JSON.stringify(vv));
+  await b.eval(`[...document.querySelectorAll('[role=radio]')].find((x) => x.textContent.trim() === 'Everything').click()`);
+  await b.sleep(200);
 
   // A gallery design opens as a new, untitled piece with its style and shape.
   await b.eval(`document.querySelector('[data-gallery="months-cinematic"] button').click()`);
@@ -173,6 +184,14 @@ try {
   await m.waitFor(`!!document.querySelector('[data-studio-home]')`, 20000).catch(() => {});
   const w = await m.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`);
   ok('phone: home fits the width (no sideways scroll)', w);
+  // A video example opened straight from home: its own storm day, not the newest one.
+  await m.eval(`[...document.querySelectorAll('[role=radio]')].find((x) => x.textContent.trim() === 'Videos').click()`);
+  await m.sleep(200);
+  await m.eval(`[...document.querySelectorAll('[data-gallery="tracks-reel"] button')].find((x) => x.textContent.trim() === 'Open editable design').click()`);
+  await m.waitFor(`document.querySelector('input[aria-label="Storm day"]')?.value === '2024-05-06'`, 30000).catch(() => {});
+  await m.sleep(1500);
+  const day = await m.eval(`(() => ({ day: document.querySelector('input[aria-label="Storm day"]')?.value, w: document.querySelector('[aria-label="Preview"] canvas')?.width, h: document.querySelector('[aria-label="Preview"] canvas')?.height }))()`);
+  ok('gallery video: opens Tornado tracks on its own day (May 6, 2024), vertical', day.day === '2024-05-06' && day.w === 1080 && day.h === 1920, JSON.stringify(day));
   await m.shot(`${OUT}/home-phone.png`);
   // The mode bar on a phone sits under the canvas, never over it (it covered the text being typed).
   await m.goto(`${BASE}/studio?forecast=fSevere`);

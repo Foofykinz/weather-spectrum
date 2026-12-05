@@ -4,6 +4,8 @@
 // - kind 'stats': drawn from the final historical records by scripts/e2e/make-gallery.mjs, which
 //   opens each recipe in Studio and saves its canvas. Opening one builds the same design live,
 //   as a new untitled piece (nothing shared is changed).
+// - kind 'video': saved with Studio's own "Save video" by scripts/e2e/make-gallery-video.mjs, from
+//   fixed past days and final years (so the example never goes stale), shrunk for the web.
 // - kind 'sample': the Studio-made pictures the Weather Graphics page already shows
 //   (public/examples/studio). Their weather is from the day they were made; opening one starts
 //   the same template with today's data (or, for your own forecasts, an empty map to draw on).
@@ -25,9 +27,14 @@ export const TECHNIQUES = {
   live: 'Live official data: the template fills with the current product when you open it.',
   draw: 'Your own drawing: areas, lines and symbols you draw are kept on the ground, so they stay put in every shape. Labeled as an independent forecast.',
   refs: 'Official reference layers: SPC, WPC, NWS, NEXRAD or GOES under your drawing, each with its own credit and time.',
+  scenes: 'Scenes and camera moves: each scene can be reordered, trimmed or given its own start and end view.',
+  script: 'Script and captions written from the data: edit any line and its captions follow.',
+  motion: 'Motion: elements come in and go out with the motion you pick, previewed on the canvas.',
 };
 
 const stats = (id, title, recipe, techniques, blurb) => ({ id, kind: 'stats', title, blurb, recipe, techniques, preview: `${GALLERY_DIR}/${id}.webp` });
+// still: where in the video (0 to 1) the card's picture is taken.
+const video = (id, title, recipe, techniques, blurb, still = 0.5) => ({ id, kind: 'video', title, blurb, recipe, techniques, preview: `${GALLERY_DIR}/${id}.webp`, video: `${GALLERY_DIR}/${id}.mp4`, still });
 const sample = (id, title, recipe, techniques, blurb, file, note) => ({ id, kind: 'sample', title, blurb, recipe, techniques, preview: `${S}/${file}.webp`, note });
 
 export const GALLERY = [
@@ -41,6 +48,9 @@ export const GALLERY = [
   stats('state-broadcast', 'State climatology profile', { template: 'sState', theme: 'broadcast', format: '16x9', state: 'OK' }, ['statemap', 'chart', 'cards'], "One state's tornadoes: when, where and how many."),
   stats('yoy-social', 'Year against year', { template: 'sYoy', theme: 'social', format: '4x5', year: 2024 }, ['chart', 'bound', 'style'], 'Month by month, 2024 against 2023, with the change.'),
   stats('months-broadcast', 'Tornadoes by month (the starting template)', { template: 'sMonths', theme: 'broadcast', format: '4x5', year: 2024 }, ['bound', 'chart'], 'The template as it starts, for comparison with the designs made from it.'),
+  video('tracks-reel', 'Storm day tornado tracks', { template: 'tracksReel', format: '9x16', data: { trackDay: '2024-05-06', trackDays: 1 } }, ['scenes', 'script', 'bound'], "Every surveyed path of May 6, 2024 drawing on, then the strongest up close (SPC's official record).", 0.7),
+  video('top3-reel', 'Top 3 tornado-warned states', { template: 'top3', format: '9x16', data: { kind: 'year', year: 2025 } }, ['scenes', 'script', 'motion'], 'The three states with the most tornado warnings in 2025, counted up one by one.', 0.97),
+  video('sweep-reel', 'Tornado season, month by month', { template: 'sweep', format: '16x9', data: { hazard: 'tornado' } }, ['scenes', 'script', 'bound'], 'Where tornadoes happen through the year, from the long-term records, for a landscape video.', 0.62),
   sample('radar-warning', 'Warning on radar', { template: 'bRadar' }, ['live', 'parts', 'shapes'], 'A warning over its radar scan.', 'tornado-warning-on-radar', 'Example from a past warning. Opens with the warnings in effect now.'),
   sample('severe-risk', 'Severe risk outlook', { template: 'pSevere' }, ['live', 'parts'], "SPC's risk levels, ready to brand.", 'severe-risk', "Example from a past outlook. Opens with today's."),
   sample('satellite', 'Satellite image', { template: 'bSat' }, ['live', 'parts'], 'The latest GOES GeoColor image.', 'satellite', 'Example from an earlier image. Opens with the latest.'),

@@ -2769,13 +2769,16 @@ function StudioEditor({ initial = null }) {
   if (!sameSnapshot(snapEntry, snapRef.current.entry)) snapRef.current = { entry: snapEntry, ver: snapRef.current.ver + 1 };
   const snapNow = snapRef.current.entry;
   const snapVer = snapRef.current.ver;
+  // A template's data settings (a project's, or a starting point's): only the ones given change.
+  const applyDataSettings = (d) => {
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
+    Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
+  };
   const applySnapshot = (st, notify = false) => {
     setTemplateState(st.template);
     remember('ws.studio.template', st.template);
     setThumbMode(!!st.thumbMode);
-    const d = st.data || {};
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
-    Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
+    applyDataSettings(st.data || {});
     const w = st.words || {};
     setHook(w.hook || '');
     setBrief((b) => ({ ...b, title: w.title || '', subtitle: w.subtitle || '', facts: w.facts || '', headerStyle: st.design?.headerStyle || b.headerStyle }));
@@ -3198,6 +3201,7 @@ function StudioEditor({ initial = null }) {
         setRadarKey(r.warning);
       }
       if (r.format && FORMATS[r.format]) (isStillTemplate(r.template) ? setGFormat : setFormat)(r.format);
+      if (r.data) applyDataSettings(r.data); // (a gallery video: its storm day, year or date)
       if (r.thumb) return pick('thumb');
       if (!r.template) return switchStudio(r.studio);
       if (isStatTemplate(r.template)) {
@@ -3214,6 +3218,7 @@ function StudioEditor({ initial = null }) {
     if (r.open && !r.template && !r.thumb) return recipeExtras(r); // (a panel to open: nothing replaced)
     return projectRef.current || isDirty() ? beforeReplacing(then, 'new') : then();
   };
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, recipe: (r) => applyRecipe(r) }; // (scripts/e2e/make-gallery-video.mjs)
   // What a starting point opens once it's there: the intro, the brand kits, your designs, the projects.
   const recipeExtras = (r) => {
     if (r.intro) {
@@ -3294,6 +3299,7 @@ function StudioEditor({ initial = null }) {
   useEffect(() => {
     if (initialDone.current || !initial) return;
     initialDone.current = true;
+    if (initial.data && !initial.project) applyDataSettings(initial.data); // (a gallery video: its storm day, year or date)
     if (initial.project) openProject(initial.project);
     else if (initial.thumb) pick('thumb');
     else if (initial.studio && !initial.template) switchStudio(initial.studio);

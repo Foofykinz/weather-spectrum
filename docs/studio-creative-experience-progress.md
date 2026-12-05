@@ -9,7 +9,7 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 | 2 Home and rapid workflows | Done: home screen, recipes, `?template=` and `?warning=` links, the radar popup link, quick bar, the "straight into the editor" setting |
 | 3 Intro and learning | Done: hands-on intro (6 steps on real 2024 records), learning center (15 lessons, 26 shortcuts, search); the tour moved into Learn |
 | 4 Editor | Partly done: the mode bar; statistics now say they're editable; one-time tips (see below) |
-| 5 Gallery | Done for statistics (10 designs made by Studio) and the Studio-made samples (8); video examples not done (see "Not done") |
+| 5 Gallery | Done: statistics (10 designs made by Studio), Studio-made samples (8), video examples (3, saved by Studio) |
 | 6 Forecast and statistics | Statistics questions on home (8). Forecast steps: the existing ForecastGuide is kept as is |
 | 7 Video | Done: a storyboard over the timeline (each scene's picture from the video, its number, length and name; click to go there), motion samples and Preview for entrances and exits, camera moves shown as start and end pictures with "Play the move" and a line on what each camera choice does, footage named as "footage scene" (full frame) or "footage in a box" (over the picture), and captions say at the top where they come from. Video gallery examples still not done (see below) |
 | 8 Mobile | Done (Chrome emulation, 390 × 844): words instead of icons in the phone top and bottom bars; drawers open at half height with the design fitted whole above them, Taller/Shorter and drag on the top edge; a row of section jumps in Properties (`SectionJump` in ui.jsx); the bottom bar hides while typing; the typing bar sits under the canvas (4f007fb). Real devices not tested |
@@ -30,7 +30,7 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
   All are lazy.
 - **`studio/gallery.js`:** the gallery list. The pictures come from `scripts/e2e/make-gallery.mjs`, which opens each recipe in Studio and saves the canvas, into `public/studio/gallery/`. Run it again when templates or themes change.
 - **Radar:** `components/radar/RadarMap.jsx` `studioLink(w)` adds a "Make a graphic in Studio" link to the popup of a warning still in effect.
-- **Tests:** `scripts/e2e/studio-home.mjs` (46 checks). `cdp.mjs` now skips the home screen unless a test passes `home: true`, so older suites run as before. `studio-tour.mjs` opens the tour from Learn. Suites that clicked "Customize layout" now click "Edit full design".
+- **Tests:** `scripts/e2e/studio-home.mjs` (49 checks). `cdp.mjs` now skips the home screen unless a test passes `home: true`, so older suites run as before. `studio-tour.mjs` opens the tour from Learn. Suites that clicked "Customize layout" now click "Edit full design".
 - **Stored settings (localStorage):**
   - `ws.studio.home.skip`
   - `ws.studio.intro.v1` (done or skip)
@@ -50,9 +50,10 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5 (M9): polish and final full run, 29/29 suites.
 
+- December 5 (after M9): gallery video examples (3), made by `scripts/e2e/make-gallery-video.mjs` with Studio's own Save video plus ffmpeg; recipes carry `data` settings (`applyDataSettings`, shared with project restore); "1 mile" wording. studio-home 49/49.
+
 ## Not done (with reasons)
 
-- **Video gallery examples:** these need short videos made by Studio for each example (a recording step in make-gallery.mjs). Not started; the storyboard and motion previews are done.
 - **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.
 - **Speech transcription:** captions come from the script. Adding transcription would need a local model or a paid service; neither was added.
 - **High-resolution and custom-size export:** map panels cache in composition pixels (docs/studio-composition.md). This needs output-pixel caches; not started.

@@ -92,8 +92,9 @@ const GALLERY_FILTERS = [
   ['stats', 'Statistics and history'],
   ['live', 'Breaking and official'],
   ['own', 'Your own forecasts'],
+  ['video', 'Videos'],
 ];
-const galleryGroup = (g) => (g.kind === 'stats' ? 'stats' : TEMPLATES.find((x) => x.id === g.recipe.template)?.group === 'forecast' ? 'own' : 'live');
+const galleryGroup = (g) => (g.kind === 'video' ? 'video' : g.kind === 'stats' ? 'stats' : TEMPLATES.find((x) => x.id === g.recipe.template)?.group === 'forecast' ? 'own' : 'live');
 
 function Preview({ src, alt, className = '' }) {
   const [bad, setBad] = useState(false);
@@ -108,12 +109,21 @@ function Preview({ src, alt, className = '' }) {
 
 function GalleryCard({ g, onStart }) {
   const [how, setHow] = useState(false);
+  const [watching, setWatching] = useState(false); // a video example playing in the card
   return (
     <article className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60" data-gallery={g.id}>
-      <button type="button" onClick={() => onStart({ ...g.recipe })} className="group relative block aspect-[4/5] overflow-hidden" aria-label={`Open "${g.title}" as an editable design`}>
-        <Preview src={g.preview} alt={`${g.title}, made in Studio`} className="h-full w-full transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
-        <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">Made in Studio</span>
-      </button>
+      {watching ? (
+        <div className="relative aspect-[4/5] overflow-hidden bg-black">
+          {/* Muted to start (browsers allow that to play by itself); the controls turn the sound on. */}
+          <video src={g.video} poster={g.preview} className="h-full w-full object-contain" controls autoPlay muted playsInline preload="metadata" aria-label={`${g.title}, a video made in Studio`} data-gallery-video />
+        </div>
+      ) : (
+        <button type="button" onClick={() => onStart({ ...g.recipe })} className="group relative block aspect-[4/5] overflow-hidden" aria-label={`Open "${g.title}" as an editable design`}>
+          <Preview src={g.preview} alt={`${g.title}, made in Studio`} className="h-full w-full transition-transform duration-300 group-hover:scale-[1.02] motion-reduce:transition-none" />
+          <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">Made in Studio</span>
+          {g.video && <span className="absolute right-2 top-2 rounded bg-orange-500/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">Video</span>}
+        </button>
+      )}
       <div className="flex flex-1 flex-col gap-2 p-3">
         <div>
           <h3 className="text-sm font-semibold text-white">{g.title}</h3>
@@ -126,12 +136,18 @@ function GalleryCard({ g, onStart }) {
               <li key={t}>{TECHNIQUES[t]}</li>
             ))}
             <li className="text-slate-500">Starts from: {labelOf(g.recipe.template)}. Opens as a new, untitled piece; this example is never changed.</li>
+            {g.video && <li className="text-slate-500">Saved with Studio&apos;s Save video, then made smaller for this page (Studio saves full size).</li>}
           </ul>
         )}
         <div className="mt-auto flex flex-wrap gap-1.5">
           <Btn variant="primary" size="sm" onClick={() => onStart({ ...g.recipe })}>
             Open editable design
           </Btn>
+          {g.video && (
+            <Btn variant="secondary" size="sm" onClick={() => setWatching((v) => !v)} aria-pressed={watching}>
+              {watching ? 'Stop' : 'Watch'}
+            </Btn>
+          )}
           <Btn variant="quiet" size="sm" onClick={() => setHow((v) => !v)} aria-expanded={how}>
             How it was made
           </Btn>

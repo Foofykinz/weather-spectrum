@@ -39,7 +39,9 @@ function ratingSentence(ratingsDesc, deaths, injuries, all) {
   }
   return text.trim();
 }
-const widthText = (yd) => (yd >= 880 ? `${mi1(yd / 1760)} miles` : `${fmt(yd)} yards`);
+// "1 mile", "1.5 miles", "1 yard" (one only for exactly one).
+const miles = (n) => `${n} ${n === 1 ? 'mile' : 'miles'}`;
+const widthText = (yd) => (yd >= 880 ? miles(mi1(yd / 1760)) : `${fmt(yd)} ${yd === 1 ? 'yard' : 'yards'}`);
 const ratingWidth = (mag) => [6, 7, 8.5, 10, 12, 13.5][Math.max(0, mag)];
 
 // Counts by rating as bars: chip, rating, a bar as long as its share of the
@@ -178,7 +180,7 @@ export function buildTracksReel(data, states, opts = {}, busiestOnly = false) {
     },
     {
       at: SEG.top,
-      text: `The strongest was ${named(top) ? `the ${named(top)} ${top.rating}` : `${/^E?F[0-9]/.test(top.rating) ? `an ${top.rating}` : 'a tornado'} ${place(top)}`}${top.len ? `, on the ground for ${mi1(top.len)} miles` : ''}${top.wid ? ` and up to ${widthText(top.wid)} wide` : ''}.${top.fat ? ` It killed ${say(top.fat)} ${top.fat === 1 ? 'person' : 'people'}.` : ''}`,
+      text: `The strongest was ${named(top) ? `the ${named(top)} ${top.rating}` : `${/^E?F[0-9]/.test(top.rating) ? `an ${top.rating}` : 'a tornado'} ${place(top)}`}${top.len ? `, on the ground for ${miles(mi1(top.len))}` : ''}${top.wid ? ` and up to ${widthText(top.wid)} wide` : ''}.${top.fat ? ` It killed ${say(top.fat)} ${top.fat === 1 ? 'person' : 'people'}.` : ''}`,
     },
     {
       at: SEG.sum,
