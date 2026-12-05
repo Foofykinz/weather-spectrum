@@ -1,6 +1,6 @@
 # Studio creative experience: progress
 
-Resume here. The plan is in docs/studio-creative-experience-plan.md and the report in docs/studio-creative-experience-report.md. Pushed up to 72f326d; later commits are local until the owner approves a push.
+Resume here. The plan is in docs/studio-creative-experience-plan.md and the report in docs/studio-creative-experience-report.md. Pushed up to 855ddc0; later commits are local until the owner approves a push.
 
 | Milestone | State |
 |---|---|
@@ -13,7 +13,7 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 | 6 Forecast and statistics | Statistics questions on home (8). Forecast steps: the existing ForecastGuide is kept as is |
 | 7 Video | Done: a storyboard over the timeline (each scene's picture from the video, its number, length and name; click to go there), motion samples and Preview for entrances and exits, camera moves shown as start and end pictures with "Play the move" and a line on what each camera choice does, footage named as "footage scene" (full frame) or "footage in a box" (over the picture), and captions say at the top where they come from. Video gallery examples still not done (see below) |
 | 8 Mobile | Done (Chrome emulation, 390 × 844): words instead of icons in the phone top and bottom bars; drawers open at half height with the design fitted whole above them, Taller/Shorter and drag on the top edge; a row of section jumps in Properties (`SectionJump` in ui.jsx); the bottom bar hides while typing; the typing bar sits under the canvas (4f007fb). Real devices not tested |
-| 9 Polish and report | Report updated for M7 and M8. Next: a polish pass over everything, then the final regression run |
+| 9 Polish and report | Done: words on the remaining new buttons (tool palettes keep icons, the owner's call), screenshots retaken, final full run 29/29 suites, report finished |
 
 ## How it fits together
 
@@ -47,6 +47,8 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 - December 5 (later): the owner reported the tip bar covering the headline while typing on a phone; fixed (4f007fb), checked by a new phone test. M7 finished: start and end camera views (drawn with the scene thumbnails, in the video's own shape), Play the move, camera help lines, footage wording (Scenes, Elements, Media), the caption source at the top of Captions. studio-home 40/40.
 
 - December 5 (M8): phone editor. studio-home 46/46.
+
+- December 5 (M9): polish and final full run, 29/29 suites.
 
 ## Not done (with reasons)
 

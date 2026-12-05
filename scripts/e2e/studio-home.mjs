@@ -64,7 +64,7 @@ try {
   ok('learn: search finds the group shortcut', (await text('Ctrl+G / Ctrl+Shift+G')) && !(await text('Produce your first Reel')));
 
   // The intro, from Learn: a real sample, step by step.
-  await clickText('button', 'The hands-on intro');
+  await clickText('button', 'Hands-on intro');
   await b.waitFor(`document.querySelector('[data-intro]')?.dataset.intro === 'possible'`, 20000).catch(() => {});
   ok('intro: starts with "Same weather. Endless possibilities."', await text('Same weather. Endless possibilities.'));
   await clickText('button', 'Try it yourself');

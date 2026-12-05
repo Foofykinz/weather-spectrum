@@ -1,6 +1,6 @@
 # Studio creative experience: report (December 5, 2026)
 
-For the product owner. Plan: docs/studio-creative-experience-plan.md. Resume point: docs/studio-creative-experience-progress.md. Everything here is committed locally and **not pushed or deployed**.
+For the product owner. Plan: docs/studio-creative-experience-plan.md. Resume point: docs/studio-creative-experience-progress.md. Pushed to main in stages with your approval: ab8355a (M0 to M5), 72f326d (M7 and the phone typing-bar fix), 855ddc0 (M8). The polish pass (M9) is committed locally until you approve its push.
 
 ## 1. Summary
 
@@ -10,7 +10,15 @@ Every way of starting uses one mechanism (a "recipe"). Each start is a new, unti
 
 New visitors get a **hands-on intro** in the real editor on real records: restyle, move, add, brand, done. The **Learn** panel holds lessons, the editor tour and the shortcuts. **Radar now hands a live warning straight to Studio**, which opens ready to save.
 
-What this pass did **not** cover is in section 12: video storyboard and motion previews, mobile editing beyond layout fixes, high-resolution export, a recurring-series model, real devices, Safari and Firefox. The brief is larger than one pass; the progress file keeps the remaining work in order.
+Video got a **storyboard**, motion previews and visible **camera moves** (section 3b). Phones got **words instead of icons**, **half-height drawers** that keep the whole design in view, and section jumps (section 3c).
+
+What this work did **not** cover is in section 12: video gallery examples, high-resolution export, a recurring-series model, real devices, Safari and Firefox. The progress file keeps the remaining work in order.
+
+## 1b. Polish pass (M9)
+
+- **Words on buttons everywhere new:** Learn (Close; the intro, tour and "show the tips again" buttons), the home screen's "Back to the editor", the intro card ("Smaller", "Skip intro") and the one-time tips ("Got it") no longer use icons, following your call on the home screen. Drawing tools in the forecast toolbar and the eye and lock toggles in layer lists keep their icons: they are tool palettes with names on hover, not buttons with words to replace. Say if you want those changed too.
+- Learn's intro button is shorter ("Hands-on intro (1 minute)") so it fits on one line.
+- The report screenshots in docs/studio-creative-experience/ were taken again with the current build.
 
 ## 2. The new journey
 
@@ -117,7 +125,7 @@ Without rebuilding anything:
 | Gallery picture weight | 8.9 to 33 KB each (WebP, 480 px), loaded lazily | 12 files |
 | Home screen | Loads no template data: no editor or canvas until you pick something (tested) | Projects, designs and kits read from IndexedDB |
 
-| Studio editor bundle (production build, same machine) | 796.2 KB (268.7 KB gzip) at d60eccb, now 811.2 KB (273.6 KB gzip): +15 KB (+4.9 KB gzip) | `vite build` |
+| Studio editor bundle (production build, same machine) | 796.2 KB at d60eccb; 811.2 KB after M0 to M5; 819.2 KB after M7 and M8: +23 KB in all | `vite build` |
 | New screens, each lazily loaded and fetched only when used | StudioHome 18.2 KB (5.9 gzip), StudioIntro 10.1 KB (3.7), LearnCenter 11.8 KB (4.8) | Same build |
 
 ## 6. Tests
@@ -177,26 +185,24 @@ Bundle sizes: see section 5.
 
 ## 10. Regression results (final run)
 
-Unit tests (`node scripts/test-all.mjs`): 7 of 7 suites, 232 tests. These are the same counts as the baseline.
+Final full run after M9 (December 5, 2026, `node scripts/test-all.mjs --e2e` against the dev server): **29 of 29 suites passed**.
 
-Browser suites against the dev server:
+- Unit: test-stats 50, test-composition 88, test-studio 16, test-forecast 40, test-radar 19, test-entitlements 9, worker 10 (232 tests, the same as the baseline).
+- Browser: composition-a 20, composition-b 31, composition-c 37, composition-d 97, composition-e 24, composition-f 29, forecast-m1 26, forecast-m2 21, forecast-m3 38, forecast-m4 20, forecast-m5 13, forecast-m6 38, forecast-seo 14, inline-text 18, stats-studio 35, stats-events 17, studio-audit 15, studio-tour 29, studio-qa 59, studio-home 46, admin-auth 11, radar-smoke 3.
 
-| Result | Suites |
-|---|---|
-| All passed | composition-a 20, composition-b 31, composition-c 37, composition-d 97, composition-e 24, composition-f 29, forecast-m1 26, forecast-m2 21, forecast-m3 38, forecast-m5 13, forecast-seo 14, inline-text 18, stats-studio 35, stats-events 17, studio-audit 15, studio-tour 29, studio-qa 59, studio-home 29, radar-smoke 3 |
-| Failed, then fixed and rerun green | forecast-m4: 20/20 after the fix |
+Failures met along the way, all caused by this work and fixed before this run:
+- forecast-m1 ("draft has 3 points"): the first mode bar moved the map when a tool was picked (it would have brought back QA ST-006). The bar now floats over the canvas on desktop and sits under it on phones.
+- forecast-m4: a forecast tip pushed the map down; it moved into the panel.
+- composition-b (phone drawer height): expected a drawer over half the screen; drawers now open at 45% on purpose (M8), and the check was updated to match.
 
-The forecast-m4 failure was caused by this work. The new forecast tip sat above the map and pushed it down, so the test's southern points fell below the window. A real user would have lost the same map space. The tip moved to the panel, and forecast-m1, m3, m4 and studio-home were rerun green.
-
-An earlier failure was also caused by this work: forecast-m1, "draft has 3 points". The first mode bar sat in the page flow and moved the map when a drawing tool was picked, which would have brought back QA ST-006. The bar now floats over the canvas, and forecast-m1 is 26/26.
-
-Not run this pass: forecast-m6 (an every-template sweep and performance check) and render-parity. The template renderers weren't changed; their outputs are covered by the composition and stats suites above.
+forecast-m6, not run in the earlier passes, is included and passed. render-parity isn't part of the runner and wasn't run; the template renderers weren't changed.
 
 ## 11. Remaining limitations
 
 - The gallery has no video examples yet. Making them needs rendered frames per example.
 - Live-data samples show the weather from the day they were made, and are labeled so.
-- On phones the intro card covers the lower part of the canvas. It can be collapsed, and it scrolls within 42% of the screen height.
+- On phones the intro card covers the lower part of the canvas. It can be made smaller, and it scrolls within 42% of the screen height.
+- Phone drawers at half height shrink the design to fit above them; on a short phone that preview is small (about 220 px tall on a 390 × 844 screen). Taller trades the preview for room.
 
 ## 12. Not done, and why (ordered as the next work)
 

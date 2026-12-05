@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Check, ChevronDown, ChevronUp } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { SAME_WEATHER } from '../../../studio/gallery';
 import { Btn, btnClass } from '../ui';
 
@@ -85,11 +85,11 @@ export default function StudioIntro({ api, onClose }) {
           Intro · {step + 1} of {STEPS.length}
         </span>
         <span className="flex-1" />
-        <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white" onClick={() => setSmall((v) => !v)} aria-label={small ? 'Show the intro card' : 'Make the intro card small'} aria-expanded={!small}>
-          {small ? <ChevronUp className="h-4 w-4" aria-hidden="true" /> : <ChevronDown className="h-4 w-4" aria-hidden="true" />}
+        <button type="button" className="rounded px-2 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white" onClick={() => setSmall((v) => !v)} title={small ? 'Show the intro card' : 'Make the intro card small'} aria-expanded={!small}>
+          {small ? 'Show' : 'Smaller'}
         </button>
-        <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white" onClick={() => onClose('skip')} aria-label="Close the intro">
-          <X className="h-4 w-4" aria-hidden="true" />
+        <button type="button" className="rounded px-2 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white" onClick={() => onClose('skip')} title="Close the intro">
+          Skip intro
         </button>
       </div>
       {!small && (

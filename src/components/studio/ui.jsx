@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
 
 // Studio's shared interface pieces (docs/studio-creative-experience-plan.md, section 5).
 // One primary action per area; secondary actions outlined; quiet ones as text.
@@ -116,8 +115,8 @@ export function Hint({ id, title, children, onLearn, learnLabel = 'Show me how' 
           {learnLabel}
         </button>
       )}
-      <button type="button" onClick={close} className="absolute right-1.5 top-1.5 rounded p-1 text-violet-200 hover:bg-violet-400/20" aria-label="Dismiss tip">
-        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      <button type="button" onClick={close} className="absolute right-1.5 top-1.5 rounded px-1.5 py-0.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-400/20">
+        Got it
       </button>
     </div>
   );

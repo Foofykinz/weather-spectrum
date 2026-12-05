@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Search, Play, Compass, Keyboard, RotateCcw } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Btn } from '../ui';
 import { resetHints } from '../ui';
 
@@ -73,18 +73,16 @@ export default function LearnCenter({ lesson = null, onClose, onTour, onIntro, o
       <div ref={box} role="dialog" aria-modal="true" aria-label="Learn Studio" className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-3">
           <h2 className="flex-1 text-lg font-bold text-white">Learn Studio</h2>
-          <button type="button" onClick={onClose} className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close">
-            <X className="h-5 w-5" aria-hidden="true" />
+          <button type="button" onClick={onClose} className="rounded px-2 py-1.5 text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white">
+            Close
           </button>
         </div>
         <div className="space-y-4 overflow-y-auto px-4 py-4">
           <div className="grid gap-2 sm:grid-cols-2">
             <Btn variant="primary" onClick={onIntro} className="justify-start">
-              <Play className="h-4 w-4" aria-hidden="true" />
-              The hands-on intro (about a minute)
+              Hands-on intro (1 minute)
             </Btn>
             <Btn onClick={onTour} className="justify-start">
-              <Compass className="h-4 w-4" aria-hidden="true" />
               A tour of the editor
             </Btn>
           </div>
@@ -125,7 +123,6 @@ export default function LearnCenter({ lesson = null, onClose, onTour, onIntro, o
           </section>
           <section aria-labelledby="learn-keys">
             <h3 id="learn-keys" className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
-              <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
               Keyboard shortcuts
             </h3>
             {!keys.length && <p className="text-sm text-slate-400">No shortcuts match “{q}”.</p>}
@@ -144,7 +141,6 @@ export default function LearnCenter({ lesson = null, onClose, onTour, onIntro, o
             <p className="mt-1 text-[11px] text-slate-500">On a Mac, Cmd works wherever Ctrl is shown.</p>
           </section>
           <Btn variant="quiet" size="sm" onClick={resetHints}>
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Show the one-time tips again
           </Btn>
         </div>

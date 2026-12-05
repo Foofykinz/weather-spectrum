@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
 import { TEMPLATES } from '../../../studio/registry';
 import { FINAL_YEAR } from '../../../studio/stats/defaults';
 import { GALLERY, TECHNIQUES } from '../../../studio/gallery';
@@ -263,8 +263,8 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
         {/* Hero */}
         <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-[radial-gradient(ellipse_at_top_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(56,189,248,0.14),transparent_55%)] px-5 py-8 sm:px-10 sm:py-12">
           {overlay && (
-            <button type="button" onClick={onClose} className="absolute right-3 top-3 rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white" aria-label="Back to the editor">
-              <X className="h-5 w-5" aria-hidden="true" />
+            <button type="button" onClick={onClose} className="absolute right-3 top-3 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 hover:text-white">
+              Back to the editor
             </button>
           )}
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-orange-300">Weather Spectrum Studio</p>
