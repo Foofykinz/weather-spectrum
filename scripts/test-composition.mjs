@@ -655,6 +655,38 @@ test('frame checks: required pieces may not cover one another', () => {
   const apart = applyCommand(d, { type: 'setBox', id: 'v', box: { x: 100, y: 1180, w: 800, h: 40 } });
   assert.deepEqual(probs(apart), []);
 });
+test('frame checks: every problem carries a fix, and applying the fixes leaves nothing to fix', () => {
+  const applyFixes = (d, list) => {
+    for (const q of list) {
+      if (q.fix.box) d = applyCommand(d, { type: 'setBox', id: q.id, box: q.fix.box });
+      if (q.fix.style) d = applyCommand(d, { type: 'update', id: q.id, patch: { style: q.fix.style } });
+      if (q.fix.opacity != null) d = applyCommand(d, { type: 'update', id: q.id, patch: { opacity: q.fix.opacity } });
+    }
+    return d;
+  };
+  const cases = [
+    { box: { x: 40, y: 1320, w: 1000, h: 60 } }, // off the bottom edge
+    { box: { x: -30, y: 600, w: 1200, h: 60 } }, // wider than the image
+    { style: { size: 10, color: '#ffffff' } },
+    { opacity: 0.3 },
+    { style: { size: 24, color: '#1e293b' } },
+    { opacity: 0.2, style: { size: 9, color: '#0f172a' }, box: { x: 900, y: 1300, w: 400, h: 80 } }, // all at once
+  ];
+  for (const patch of cases) {
+    const d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: [newElement('validity', { id: 'v', text: 'Valid Tue', box: { x: 40, y: 1260, w: 1000, h: 60 }, style: { size: 24, color: '#ffffff' }, ...patch })] });
+    const before = probs(d);
+    assert.ok(before.length && before.every((q) => q.fix?.what), JSON.stringify(patch));
+    // Fixing one problem can show the next (a box narrowed for the edge, then the size): at most twice.
+    let after = probs(applyFixes(d, before));
+    if (after.length) after = probs(applyFixes(applyFixes(d, before), after));
+    assert.deepEqual(after, [], JSON.stringify({ patch, after }));
+  }
+  // Overlapping required pieces: one is moved clear.
+  const d = credited({}, [newElement('designation', { id: 'ds', text: 'Independent forecast', box: { x: 40, y: 1260, w: 1000, h: 60 }, style: { size: 24, color: '#ffffff' } }), newElement('validity', { id: 'v', text: 'Valid Tue', box: { x: 100, y: 1270, w: 800, h: 40 }, style: { size: 24, color: '#ffffff' } })]);
+  const over = probs(d);
+  assert.ok(over.every((q) => q.fix));
+  assert.deepEqual(probs(applyFixes(d, over)), []);
+});
 test('designs keep the design only: pinned values go back to live, no template, pictures listed', () => {
   let d = newComposition({ format: '4x5' });
   d = applyCommand(d, { type: 'add', elements: [newElement('template', { id: 'template' }), ...presetElements('mapPair', { w: 1080, h: 1350 }), newElement('value', { id: 'v', bind: { source: 'warnings', field: '*', mode: 'pinned', pinned: { text: '12', retrieved: '2026-12-02T10:00:00Z' } } }), newElement('image', { id: 'img', asset: 'a1' })] });

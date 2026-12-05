@@ -2003,11 +2003,36 @@ function StudioEditor({ initial = null }) {
     const same = (q) => q.id === first.id && q.message === first.message;
     const doc = compRef.current;
     const measured = !frameIssues(false).some(same);
-    return refuse(text, () => (measured ? compRef.current === doc : frameIssues(false).some(same)));
+    // Every problem that has a fix: offered as "Fix it and save" (only when all of them do).
+    const fixes = issues.every((q) => q.fix) ? issues : null;
+    return Object.assign(refuse(text, () => (measured ? compRef.current === doc : frameIssues(false).some(same))), { fixes });
   };
   const showError = (err) => {
     setMessage(err.message);
-    refusal.current = err.still ? { text: err.message, still: err.still } : null;
+    refusal.current = err.still ? { text: err.message, still: err.still, fixes: err.fixes || null } : null;
+  };
+  // The save that was refused, to make again once it's fixed.
+  const lastSave = useRef(null);
+  // "Fix it and save": each problem's own fix (integrity.js), applied as ordinary edits (undo puts
+  // them back), then the same save again. The checks run again as always.
+  const fixAndSave = async () => {
+    const r = refusal.current;
+    if (!r?.fixes) return;
+    const A = compEditor.actions;
+    const done = [];
+    markUser(); // your edit: an undo step and unsaved work, however the button was pressed
+    for (const q of r.fixes) {
+      const f = q.fix;
+      if (f.box) A.setBox(q.id, f.box);
+      if (f.style) A.update(q.id, { style: f.style });
+      if (f.opacity != null) A.update(q.id, { opacity: f.opacity });
+      if (!done.includes(f.what)) done.push(f.what);
+    }
+    refusal.current = null;
+    setMessage(`Fixed: ${done.join('; ')}. Saving...`);
+    await new Promise((res) => setTimeout(res, 50)); // (drawn with the changes first)
+    const again = lastSave.current;
+    if (again) await again({ fixed: done });
   };
   useEffect(() => {
     const r = refusal.current;
@@ -2644,12 +2669,14 @@ function StudioEditor({ initial = null }) {
     }
     return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}${scale > 1 ? '-large' : ''}${type === 'transparent' ? '-transparent' : ''}.${type === 'jpeg' ? 'jpg' : 'png'}`, missing };
   };
-  const saveImage = async () => {
+  const saveImage = async ({ fixed = null } = {}) => {
+    lastSave.current = saveImage;
     setMessage(null);
     try {
       if ((await askAboutRefs()) === 'cancel') return setMessage('Not saved.');
       const { blob, name, missing } = await makeImage();
       await deliver(blob, name, 'Image');
+      if (fixed?.length) setMessage((m) => `Fixed: ${fixed.join('; ')}. ${m || ''}`.trim());
       if (missing.length) setMessage((m) => `${m ? `${m} ` : ''}Left out of the image, as you chose: ${missing.join(', ')}.`);
       // Text past the edge of the image is cut there (allowed: a bleed can be on purpose), said plainly.
       const cut = (compReport.current.clipped || []).map((c) => compRef.current.elements.find((e) => e.id === c.id)).filter(Boolean);
@@ -2729,7 +2756,8 @@ function StudioEditor({ initial = null }) {
       }
     }
   };
-  const save = async () => {
+  const save = async ({ fixed = null } = {}) => {
+    lastSave.current = save;
     stop();
     setMessage(null);
     const busy = loadingProducts();
@@ -2750,7 +2778,7 @@ function StudioEditor({ initial = null }) {
       if (issues.length) throw refuseFor(issues);
       const { blob, name, label: madeAs, why } = await makeVideo({ scale: videoScaleNow() });
       // The file's type, said every time; and why it isn't an MP4 when it isn't.
-      const what = ` Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}`;
+      const what = `${fixed?.length ? ` Fixed first: ${fixed.join('; ')}.` : ''} Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}`;
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
       if (shareToSave()) {
@@ -6129,6 +6157,14 @@ function StudioEditor({ initial = null }) {
       )}
       {recording != null && <p className="text-xs text-slate-400">Keep this tab open until the video is made.</p>}
       {message && <p className="text-xs text-emerald-300">{message}</p>}
+      {message && refusal.current?.fixes && message === refusal.current.text && (
+        <div className="flex flex-wrap items-center gap-2" data-fix-save>
+          <button type="button" className="rounded-md border border-sky-400/60 bg-sky-400/15 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-400/25" onClick={fixAndSave} disabled={recording != null}>
+            Fix it and save
+          </button>
+          <span className="text-[11px] leading-snug text-slate-400">{[...new Set(refusal.current.fixes.map((q) => q.fix.what))].join('; ')}. Undo puts it back.</span>
+        </div>
+      )}
     </div>
   );
 

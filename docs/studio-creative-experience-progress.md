@@ -60,6 +60,8 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5: large (4K) videos: Video size choice, `makeVideo({ scale })` with the pixel ratio, H.264 level 5.1 and `bitrateFor` in record.js, scenes.js drawn at the ratio (cards, footage scenes, crossfades). `video-large.mjs` (needs ffmpeg on the machine; skips without it).
 
+- December 5: Fix it and save (integrity.js problems carry `fix`; Studio `fixAndSave`, `lastSave`). The iPhone check is dropped (the owner has no iPhone).
+
 ## Not done (with reasons)
 
 - **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.

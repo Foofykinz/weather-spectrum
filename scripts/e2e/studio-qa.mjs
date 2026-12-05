@@ -391,9 +391,21 @@ try {
   const offEdge = await bodyHas('/runs off the edge of the image/');
   ok('ST-008: designation off the image: the problem shows and "Ready to save" does not', offEdge && !readyNow, `ready ${readyNow}, offEdge ${offEdge}`);
   const n0 = files().length;
+  const before0 = files();
   await clickText('button', 'Save image').catch(() => {});
   await b.sleep(2500);
   ok('ST-008: Save reports the same problem and saves nothing', files().length === n0 && (await bodyHas('/Not saved: .*runs off the edge/')));
+  // The way past it is one tap: "Fix it and save" moves it inside and saves (the checks run again).
+  ok('Fix it: offered with the refusal, saying what it will change', await bodyHas('/Fix it and save/') && (await bodyHas('/moved inside the image/')));
+  await clickText('button', 'Fix it and save');
+  for (let i = 0; i < 40 && files().length === n0; i++) await b.sleep(250);
+  const fixedBox = await b.eval(`(() => { const e = __studio.compEditor.view(__studio.comp()).find((x) => x.id === ${JSON.stringify(desig)}); const c = document.querySelector('[aria-label=Preview] canvas'); return e.box.x >= 0 && e.box.x + e.box.w <= c.width; })()`);
+  ok('Fix it: the designation is moved inside and the image saves, saying what was fixed', files().length === n0 + 1 && fixedBox && (await bodyHas('/Fixed: .*moved inside the image/')), `${files().length - n0} files, inside ${fixedBox}`);
+  // (The next save has the same name: this file is cleared so that one is seen as new.)
+  for (const f of files().filter((x) => !before0.includes(x))) rmSync(`${DL}/${f}`, { force: true });
+  await b.eval(`__studio.undo(), 1`);
+  await b.sleep(600);
+  ok('Fix it: Undo puts it back where it was', await bodyHas('/runs off the edge of the image/'), await b.eval(`JSON.stringify(__studio.compEditor.view(__studio.comp()).find((x) => x.id === ${JSON.stringify(desig)})?.box)`));
   await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.setBox(${JSON.stringify(desig)}, { x: 760 }); return 1; })()`);
   await b.sleep(900);
   ok('ST-008: put back, "Ready to save" returns and the old "Not saved" goes', (await bodyHas('/Ready to save/')) && !(await bodyHas('/Not saved: .*runs off the edge/')));
@@ -413,7 +425,7 @@ try {
   const before117 = files();
   await clickText('button', 'Save image');
   const f117 = await waitNewFile(before117, 30000);
-  ok('ST-117: Save goes ahead without asking about a layer that has nothing to draw', !!f117 && !(await b.eval(`!!document.querySelector('[role=alertdialog]')`)), f117 || 'no file');
+  ok('ST-117: Save goes ahead without asking about a layer that has nothing to draw', !!f117 && !(await b.eval(`!!document.querySelector('[role=alertdialog]')`)), f117 || `no file; ${(await b.eval(`document.querySelector('[data-export]')?.innerText || ''`)).slice(-300)}`);
   if (f117) unlinkSync(`${DL}/${f117}`);
   await b.eval(`(${eroBox}).click(), 1`);
   await b.sleep(500);

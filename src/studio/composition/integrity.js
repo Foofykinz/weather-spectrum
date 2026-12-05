@@ -3,11 +3,14 @@
 // legends; not source credits, which never stop a save) has to be fully on the canvas,
 // big enough to read, opaque enough, in enough contrast with what's behind
 // it, and not covered by anything you added. Problems block the export and
-// say what to change; nothing is fixed silently.
+// say what to change; nothing is fixed silently. Each problem also carries the
+// change that would fix it (fix), which Studio applies only when you ask
+// ("Fix it and save"): the checks stay the same, the way past them is one tap.
 //
 // frameProblems({ doc, size: [w, h], elements (boxes in this shape),
 //   hasWords(el), background(el) -> [r, g, b] | null })
-//   -> [{ id, message }]
+//   -> [{ id, message, fix?: { box?, style?, opacity?, what } }]
+//   (box: the element's box in this shape; what: the change, in words.)
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
 import { REQUIRED_TYPES } from './document.js';
@@ -55,10 +58,10 @@ export function frameProblems({ doc, size, elements, hasWords = () => true, back
     if (!REQUIRED_TYPES.has(el.type) || !hasWords(el)) continue;
     const name = el.name || NAMES[el.type];
     const b = elementBounds(el);
-    if (b.x < -1 || b.y < -1 || b.x + b.w > w + 1 || b.y + b.h > h + 1) out.push({ id: el.id, message: `${name} runs off the edge of the image. Move it fully inside.` });
+    if (b.x < -1 || b.y < -1 || b.x + b.w > w + 1 || b.y + b.h > h + 1) out.push({ id: el.id, message: `${name} runs off the edge of the image. Move it fully inside.`, fix: insideFix(el, b, w, h, name) });
     const px = (el.style?.size || 24) * k;
-    if (px < minPx) out.push({ id: el.id, message: `${name} is too small to read (${Math.round(px)} px; at least ${Math.round(minPx)} px in this shape).` });
-    if ((el.opacity ?? 1) < MIN_OPACITY) out.push({ id: el.id, message: `${name} is too faint. Make it at least ${MIN_OPACITY * 100}% opaque.` });
+    if (px < minPx) out.push({ id: el.id, message: `${name} is too small to read (${Math.round(px)} px; at least ${Math.round(minPx)} px in this shape).`, fix: { style: { size: Math.ceil(minPx / k) }, what: `${name} made ${Math.ceil(minPx)} px` } });
+    if ((el.opacity ?? 1) < MIN_OPACITY) out.push({ id: el.id, message: `${name} is too faint. Make it at least ${MIN_OPACITY * 100}% opaque.`, fix: { opacity: MIN_OPACITY, what: `${name} made ${MIN_OPACITY * 100}% opaque` } });
     const text = rgbaOf(el.style?.color || '#ffffff');
     const behind = el.style?.fill ? (() => {
       const f = rgbaOf(el.style.fill);
@@ -67,13 +70,35 @@ export function frameProblems({ doc, size, elements, hasWords = () => true, back
     })() : background(el);
     if (text && behind) {
       const ratio = contrast(over(text, behind), behind);
-      if (ratio < MIN_CONTRAST) out.push({ id: el.id, message: `${name} doesn't stand out from what's behind it (contrast ${ratio.toFixed(1)}:1; at least ${MIN_CONTRAST}:1). Change its color or give it a background.` });
+      // The fix: white words on a dark band of their own (over 15:1 whatever is behind).
+      if (ratio < MIN_CONTRAST) out.push({ id: el.id, message: `${name} doesn't stand out from what's behind it (contrast ${ratio.toFixed(1)}:1; at least ${MIN_CONTRAST}:1). Change its color or give it a background.`, fix: { style: { color: '#ffffff', fill: 'rgba(8,12,22,0.88)' }, what: `${name} given white words on a dark background` } });
     }
   }
   // Required pieces may not cover one another either (a designation on top of the times hides both).
   const req = elements.filter((el) => REQUIRED_TYPES.has(el.type) && !hidden.has(el.id) && hasWords(el));
   for (let i = 0; i < req.length; i++)
     for (let j = i + 1; j < req.length; j++)
-      if (intersects(elementBounds(req[i]), elementBounds(req[j]))) out.push({ id: req[j].id, message: `${req[j].name || NAMES[req[j].type] || 'Required information'} overlaps ${req[i].name || NAMES[req[i].type] || 'other required information'}. Move one so both can be read.` });
+      if (intersects(elementBounds(req[i]), elementBounds(req[j]))) out.push({ id: req[j].id, message: `${req[j].name || NAMES[req[j].type] || 'Required information'} overlaps ${req[i].name || NAMES[req[i].type] || 'other required information'}. Move one so both can be read.`, fix: apartFix(req[j], req[i], h, req[j].name || NAMES[req[j].type] || 'Required information') });
   return out;
+}
+
+// Moved (and, if it's wider or taller than the image, narrowed) to sit fully inside.
+function insideFix(el, b, w, h, name) {
+  const box = { ...el.box };
+  if (b.w > w) box.w = Math.max(40, box.w - (b.w - w) - 8);
+  if (b.h > h) box.h = Math.max(20, box.h - (b.h - h) - 8);
+  const nb = elementBounds({ ...el, box });
+  const dx = nb.x < 0 ? -nb.x + 4 : nb.x + nb.w > w ? w - (nb.x + nb.w) - 4 : 0;
+  const dy = nb.y < 0 ? -nb.y + 4 : nb.y + nb.h > h ? h - (nb.y + nb.h) - 4 : 0;
+  return { box: { ...box, x: box.x + dx, y: box.y + dy }, what: `${name} moved inside the image` };
+}
+// One moved just below the other (or just above, when there's no room below); none when neither fits.
+function apartFix(el, other, h, name) {
+  const a = elementBounds(el);
+  const o = elementBounds(other);
+  const below = o.y + o.h + 6;
+  const above = o.y - a.h - 6;
+  const y = below + a.h <= h ? below : above >= 0 ? above : null;
+  if (y == null) return undefined;
+  return { box: { ...el.box, y: el.box.y + (y - a.y) }, what: `${name} moved clear of the other required information` };
 }
