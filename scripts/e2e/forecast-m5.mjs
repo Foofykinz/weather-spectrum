@@ -37,7 +37,7 @@ try {
   for (let i = 0; i < 30 && !readdirSync(DL).some((f) => f.endsWith('.geojson')); i++) await b.sleep(200);
   const name = readdirSync(DL).find((f) => f.endsWith('.geojson'));
   const gj = name ? JSON.parse(readFileSync(`${DL}/${name}`, 'utf8')) : null;
-  ok('Export GeoJSON saves a FeatureCollection marked independent, with times and categories', gj?.type === 'FeatureCollection' && gj.forecast.independent && gj.forecast.valid_to === '2026-12-02T18:00' && gj.features.length === 3 && gj.features[0].properties.category, name);
+  ok('Export GeoJSON saves a FeatureCollection marked independent, with times and categories', gj?.type === 'FeatureCollection' && gj.forecast.independent && gj.forecast.valid_to === '2026-12-02T18:00:00-06:00' && gj.forecast.valid_to_utc === '2026-12-03T00:00:00.000Z' && gj.features.length === 3 && gj.features[0].properties.category, name);
   // Import it into a blank forecast through the file picker.
   await clickText('nav button', 'Blank map');
   await b.waitFor(`__fx.getDoc()?.kind === 'fBlank'`);

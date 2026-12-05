@@ -1,4 +1,4 @@
-// The production QA audit of December 4, 2026 (docs/studio-qa-resolution.md):
+// The production QA audit of December 4, 2026 and its December 5 retest (docs/studio-qa-resolution.md):
 // one section per confirmed issue (ST-...), each checking what the user sees
 // and, where a file is involved, the file Studio actually saved.
 // node scripts/e2e/studio-qa.mjs <scratch>   (dev server: BASE, default 5199)
@@ -215,6 +215,24 @@ try {
     await tab('Graphics');
   }
 
+  // ================= ST-115: another year keeps the elements you added and your changes.
+  await pickTemplate('Largest hail in each state');
+  await b.waitFor(`!!window.__studio?.video?.draw && !!document.querySelector('select[aria-label="Year"]')`, 90000);
+  await b.sleep(800);
+  const yid = await addText({ name: 'QA YEAR SWITCH', text: 'QA YEAR SWITCH 17d', box: { x: 120, y: 600, w: 700, h: 90 }, style: { font: 'inter', size: 60, weight: 800, color: '#ffffff' } });
+  const hailTitle = await b.eval(`__studio.comp().elements.find(e => e.statRole === 'title')?.id`);
+  await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.update(${JSON.stringify(hailTitle)}, { style: { color: '#ff3366' } }); __studio.compEditor.actions.select([]); return 1; })()`);
+  await b.sleep(1700);
+  await setSelect('Year', 2024);
+  await b.sleep(1500);
+  const afterYear = await b.eval(`(() => { const c = __studio.comp(); const mine = c.elements.find(e => e.id === ${JSON.stringify(yid)}); const t = c.elements.find(e => e.statRole === 'title'); const k = c.elements.find(e => e.statRole === 'kicker'); return { mine: mine && { text: mine.text, box: mine.box }, color: t?.style.color, kicker: k?.text, year: c.statsTemplate?.year }; })()`);
+  ok('ST-115: changing the year keeps your text where it was', afterYear.mine?.text === 'QA YEAR SWITCH 17d' && afterYear.mine.box.x === 120 && afterYear.mine.box.y === 600, JSON.stringify(afterYear));
+  ok('ST-115: your change to a template piece stays, and the piece shows the new year', afterYear.color === '#ff3366' && /2024/.test(afterYear.kicker || '') && afterYear.year === 2024, JSON.stringify(afterYear));
+  ok('ST-115: the settings say your work stays', (await bodyHas('/the elements you added and the changes you made stay/')) && !(await bodyHas('/took the place of your elements/')));
+  await b.eval(`(() => { __studio.undo(); return 1; })()`);
+  await b.sleep(800);
+  ok('ST-115: Undo goes back to the earlier year (one step)', (await b.eval(`__studio.comp().statsTemplate?.year`)) !== 2024);
+
   // ================= ST-012: a newly picked font is in the first file.
   await pickTemplate('Blank statistics graphic');
   await b.waitFor(`!!window.__studio?.video?.draw`, 90000);
@@ -302,6 +320,10 @@ try {
   // ================= Custom forecasts.
   await tab('Custom forecasts');
   await b.waitFor(`!!window.__fx?.getDoc()`, 60000);
+  await b.sleep(600);
+  // ST-118: a whole Graphics layout stays in Graphics.
+  ok('ST-118: the applied Graphics layout does not come into Custom forecasts', !(await b.eval(`__studio.comp().elements.some(e => e.name === 'Font probe')`)));
+  ok('ST-118: and Studio says it was taken off (Undo puts it back)', await bodyHas('/was made for Graphics, so it was taken off here/'));
   await clickText('[role=tab]', 'Elements');
   await b.sleep(400);
   const inForecast = await applyState();
@@ -360,6 +382,8 @@ try {
   await b.eval(`(() => { __studio.compEditor.actions.select([${JSON.stringify(credit)}]); __studio.markUser(); __studio.compEditor.actions.hide(true); __studio.compEditor.actions.select([]); return 1; })()`);
   await b.sleep(600);
   ok('ST-005: with the credit hidden, the ready line never claims a credit', (await bodyHas('/Ready to save: valid times, designation and legend are in place/')) && !(await bodyHas('/credit are all in place/')));
+  ok('ST-005: and it says what hiding the credit leaves out (the "Independent forecast" label stays)', await bodyHas(`/The source credit is hidden, so this image won't say it is not a National Weather Service product/`));
+  ok('ST-005: the forecast panel no longer promises a disclaimer that can be hidden', !(await bodyHas(`/not a National Weather Service product; that can't be turned off/`)));
   const desig = await b.eval(`__studio.comp().elements.find(e => e.type === 'designation')?.id || null`);
   await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.setBox(${JSON.stringify(desig)}, { x: 2400 }); return 1; })()`);
   await b.sleep(800);
@@ -370,6 +394,56 @@ try {
   await clickText('button', 'Save image').catch(() => {});
   await b.sleep(2500);
   ok('ST-008: Save reports the same problem and saves nothing', files().length === n0 && (await bodyHas('/Not saved: .*runs off the edge/')));
+  await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.setBox(${JSON.stringify(desig)}, { x: 760 }); return 1; })()`);
+  await b.sleep(900);
+  ok('ST-008: put back, "Ready to save" returns and the old "Not saved" goes', (await bodyHas('/Ready to save/')) && !(await bodyHas('/Not saved: .*runs off the edge/')));
+
+  // ================= ST-117: reference layers: the panel, the maps and readiness agree.
+  // WPC answers with no risk areas (as on a quiet day).
+  await b.send('Fetch.enable', { patterns: [{ urlPattern: '*wpc_precip_hazards*' }] });
+  b.on((m) => m.method === 'Fetch.requestPaused' && b.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }], body: Buffer.from('{"type":"FeatureCollection","features":[]}').toString('base64') }).catch(() => {}));
+  await clickText('button', 'Official reference layers');
+  await b.sleep(400);
+  const eroBox = `[...document.querySelectorAll('label')].find(l => l.textContent.trim() === 'Excessive rainfall outlook, day 1')?.querySelector('input')`;
+  await b.eval(`(${eroBox}).click(), 1`);
+  const mapRefs = () => b.eval(`__studio.comp().elements.filter(e => e.type === 'map' && (e.map.layers || []).some(l => l.forecast)).map(e => e.map.layers.filter(l => l.ref).map(l => l.ref))`);
+  ok('ST-117: in a customized layout, checking a layer puts it on the forecast map', JSON.stringify(await mapRefs()) === JSON.stringify([['wpc-ero-1']]), JSON.stringify(await mapRefs()));
+  await b.waitFor(`/Not in the image: Excessive rainfall outlook, day 1/.test(document.body.innerText)`, 30000).catch(() => {});
+  ok('ST-117: no risk areas is "nothing to show", said before Save (not a failure)', (await bodyHas('/Not in the image: Excessive rainfall outlook, day 1.*WPC has no excessive rainfall risk areas/')) && !(await bodyHas(`/Couldn't load Excessive rainfall/`)));
+  const before117 = files();
+  await clickText('button', 'Save image');
+  const f117 = await waitNewFile(before117, 30000);
+  ok('ST-117: Save goes ahead without asking about a layer that has nothing to draw', !!f117 && !(await b.eval(`!!document.querySelector('[role=alertdialog]')`)), f117 || 'no file');
+  if (f117) unlinkSync(`${DL}/${f117}`);
+  await b.eval(`(${eroBox}).click(), 1`);
+  await b.sleep(500);
+  ok('ST-117: unchecking it takes it off the map too (the panel and the map never disagree)', JSON.stringify(await mapRefs()) === JSON.stringify([[]]) && !(await b.eval(`(${eroBox}).checked`)), JSON.stringify(await mapRefs()));
+  await b.send('Fetch.disable');
+
+  // ================= ST-116: a time the clocks skip is refused; a repeated one is chosen, and every output agrees.
+  await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, times: { issued: '2026-03-08T02:30', validFrom: '2026-03-08T02:30', validTo: '2026-03-08T14:30', tz: 'America/New_York' } }); return 1; })()`);
+  await b.sleep(600);
+  ok(`ST-116: 2:30 AM on the spring-forward night is named as a time that doesn't exist`, await bodyHas(`/2:30 AM doesn't exist on Sun, Mar 8 in Eastern time/`));
+  ok('ST-116: and the forecast cannot be saved with it', await b.eval(`[...document.querySelectorAll('button')].some(x => /Finish the forecast to save/.test(x.textContent) && x.disabled)`));
+  await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, times: { issued: '2026-11-01T01:30', validFrom: '2026-11-01T01:30', validTo: '2026-11-01T12:30', tz: 'America/New_York' } }); return 1; })()`);
+  await b.sleep(600);
+  ok('ST-116: 1:30 AM on the fall-back night says it happens twice and which one is used', await bodyHas('/This time happens twice that night. Using the first one \\(EDT\\)/'));
+  await b.eval(`(() => { const g = document.querySelector('[role=group][aria-label="Which issued time"]'); [...g.querySelectorAll('button')].find(x => /Second/.test(x.textContent)).click(); return 1; })()`);
+  await b.sleep(500);
+  const validityId = await b.eval(`__studio.comp().elements.find(e => e.type === 'validity')?.id`);
+  const shown = await b.eval(`__studio.creditWords(${JSON.stringify(validityId)})`);
+  const gj = await b.eval(`import('/src/studio/forecast/geojson.js').then(m => m.toGeoJSON(__fx.getDoc()).forecast)`);
+  ok('ST-116: picking the second one: the image says EST and the GeoJSON names the same instant', /Issued Sun, Nov 1, 1:30 AM EST/.test(shown || '') && gj.issued === '2026-11-01T01:30:00-05:00' && gj.issued_utc === '2026-11-01T06:30:00.000Z', `${shown} | ${gj.issued} ${gj.issued_utc}`);
+
+  // ================= ST-119: the video file type is said before saving.
+  await tab('Video');
+  await pickTemplate('Top 3 tornado-warned states');
+  await b.waitFor(`!!window.__studio?.video?.draw`, 90000).catch(() => {});
+  await b.waitFor(`!!document.querySelector('[aria-label="Video file type"]')`, 20000).catch(() => {});
+  const vnote = await b.eval(`document.querySelector('[aria-label="Video file type"]')?.innerText || ''`);
+  ok('ST-119: Save video says what file it makes (no sound: MP4)', /^Saves as (MP4 \(H\.264 video\)\.|WebM.*not MP4: )/.test(vnote), vnote);
+  const label = await b.eval(`import('/src/studio/record.js').then(m => [m.describeType('video/webm;codecs=vp9,opus').label, m.describeType('video/mp4;codecs=avc1.640028,mp4a.40.2').label])`);
+  ok('ST-119: a recorded file is named by its real container and codecs', label[0] === 'WebM (VP9 video, Opus audio)' && label[1] === 'MP4 (H.264 video, AAC audio)', JSON.stringify(label));
 } catch (err) {
   results.push(`FAIL crashed: ${err.message.split('\n')[0]}`);
 } finally {

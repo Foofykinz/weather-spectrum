@@ -31,7 +31,7 @@ export function recordAnimation(canvas, draw, duration, { onProgress, audio } = 
       stream.getTracks().forEach((t) => t.stop());
       ac?.close();
       const mime = type.split(';')[0];
-      resolve({ blob: new Blob(chunks, { type: mime }), ext: mime === 'video/mp4' ? 'mp4' : 'webm' });
+      resolve({ blob: new Blob(chunks, { type: mime }), ...describeType(type) });
     };
     draw(0);
     rec.start(250);
@@ -66,35 +66,57 @@ export function recordAnimation(canvas, draw, duration, { onProgress, audio } = 
 // a fast one. Returns null where the browser has no encoder (use
 // recordAnimation then).
 const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'];
-// audio: an AudioBuffer (the mix), encoded as AAC into the same file. Returns
-// null (use recordAnimation) where the browser can't encode either.
-export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio, bitrate = 8e6 } = {}) {
-  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return null;
+// Can this browser make a frame-by-frame MP4 (H.264 video, AAC audio when there's
+// sound)? -> { ok, video (the codec config), audio (or null), why (when not) }.
+// audio: { sampleRate, numberOfChannels } of the sound, or null for none. Saving
+// asks this, and so does the Save video note, so what it says is what you get (QA ST-119).
+export async function mp4Support(width, height, { audio = null, fps = 30, bitrate = 8e6 } = {}) {
+  if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') return { ok: false, why: "this browser has no H.264 video encoder for MP4" };
   let aconf = null;
   if (audio) {
-    if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return null;
+    if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') return { ok: false, why: "this browser can't encode the AAC audio an MP4 with sound needs" };
     const c = { codec: 'mp4a.40.2', sampleRate: audio.sampleRate, numberOfChannels: audio.numberOfChannels, bitrate: 192000 };
     try {
       if ((await AudioEncoder.isConfigSupported(c)).supported) aconf = c;
     } catch {
       // not supported
     }
-    if (!aconf) return null;
+    if (!aconf) return { ok: false, why: "this browser can't encode the AAC audio an MP4 with sound needs" };
   }
-  const { width, height } = canvas;
-  let config = null;
   for (const codec of CODECS) {
     const c = { codec, width, height, bitrate, framerate: fps };
     try {
-      if ((await VideoEncoder.isConfigSupported(c)).supported) {
-        config = c;
-        break;
-      }
+      if ((await VideoEncoder.isConfigSupported(c)).supported) return { ok: true, video: c, audio: aconf };
     } catch {
       // try the next profile
     }
   }
-  if (!config) return null;
+  return { ok: false, why: `this browser can't encode H.264 video at ${width} x ${height}` };
+}
+// What a recorded (real-time) video will be: { ext, label } or null.
+export function recordedType(audio) {
+  const type = audio ? AV_TYPES.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) : videoType();
+  return type ? { type, ...describeType(type) } : null;
+}
+// 'video/webm;codecs=vp9,opus' -> { ext: 'webm', label: 'WebM (VP9 video, Opus audio)' }.
+export function describeType(type) {
+  const [mime, params = ''] = type.split(';');
+  const codecs = (/codecs=([^;]+)/.exec(params)?.[1] || '').split(',').map((c) => c.trim().toLowerCase());
+  const name = (c) => (c.startsWith('avc') ? 'H.264' : c.startsWith('mp4a') ? 'AAC' : c.startsWith('vp9') || c.startsWith('vp09') ? 'VP9' : c.startsWith('vp8') ? 'VP8' : c === 'opus' ? 'Opus' : c.startsWith('av01') ? 'AV1' : c.toUpperCase());
+  const v = codecs.find((c) => !['opus', 'mp4a.40.2', 'mp4a'].includes(c) && !c.startsWith('mp4a'));
+  const a = codecs.find((c) => c === 'opus' || c.startsWith('mp4a'));
+  const ext = mime === 'video/mp4' ? 'mp4' : 'webm';
+  const parts = [v ? `${name(v)} video` : null, a ? `${name(a)} audio` : null].filter(Boolean);
+  return { ext, label: `${ext === 'mp4' ? 'MP4' : 'WebM'}${parts.length ? ` (${parts.join(', ')})` : ''}` };
+}
+// audio: an AudioBuffer (the mix), encoded as AAC into the same file. Returns
+// null (use recordAnimation) where the browser can't encode either.
+export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio, bitrate = 8e6 } = {}) {
+  const { width, height } = canvas;
+  const sup = await mp4Support(width, height, { audio, fps, bitrate });
+  if (!sup.ok) return null;
+  const config = sup.video;
+  const aconf = sup.audio;
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
     video: { codec: 'avc', width, height, frameRate: fps },
@@ -155,5 +177,5 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, 
   }
   muxer.finalize();
   onProgress?.(1);
-  return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4' };
+  return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4', label: aconf ? 'MP4 (H.264 video, AAC audio)' : 'MP4 (H.264 video)' };
 }

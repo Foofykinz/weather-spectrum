@@ -25,6 +25,7 @@ import { STAT_TEMPLATES, statsDocument, STAT_SHAPES } from '../src/studio/stats/
 import { boxIn, sizeIn } from '../src/studio/composition/document.js';
 import { loadEvents, eventProblem, eventWords, eventDefaults } from '../src/studio/stats/events.js';
 import { tornadoesOf, rowsOf, statesAlong } from '../src/studio/stats/prelim.js';
+import { relayout } from '../src/studio/stats/relayout.js';
 
 let passed = 0;
 const failures = [];
@@ -453,6 +454,64 @@ test("a statistics template records its layout's elements (they go when the temp
     const own = d.elements.filter((e) => e.type !== 'template').map((e) => e.id);
     assert.deepEqual([...d.statsTemplate.ids].sort(), own.sort(), t.id);
   }
+});
+
+// QA ST-115: another year lays the template out again without taking your work away.
+test('ST-115: laying a template out again keeps your elements and your changes to its pieces', () => {
+  let d = statsDocument('sHail', { theme: 'broadcast', year: 2025 }, '4x5');
+  const title = d.elements.find((e) => e.type === 'text' && e.statRole === 'title');
+  const cards = d.elements.filter((e) => e.type === 'stat');
+  const kicker = d.elements.find((e) => e.type === 'text' && e.statRole === 'kicker');
+  // Your work: a text, a group of a rect and an image (one hidden, one locked), placed between layout pieces;
+  // the title moved and recolored, the first card recolored, the second pinned, the kicker hidden; another shape's box.
+  const mine = newElement('text', { name: 'QA YEAR SWITCH', text: 'QA YEAR SWITCH 17d', box: { x: 100, y: 900, w: 500, h: 80 } });
+  const group = newElement('group', { name: 'My group', box: { x: 50, y: 50, w: 200, h: 200 } });
+  const rect = newElement('rect', { name: 'Box', parent: group.id, hidden: true, box: { x: 50, y: 50, w: 100, h: 100 } });
+  const img = newElement('image', { name: 'Logo', parent: group.id, locked: true, asset: 'brand:logo', box: { x: 150, y: 150, w: 100, h: 100 } });
+  const at = d.elements.findIndex((e) => e.id === title.id);
+  const els = [...d.elements];
+  els.splice(at + 1, 0, group, rect, img);
+  els.push(mine);
+  d = { ...d, elements: els.map((e) => (e.id === title.id ? { ...e, box: { ...e.box, x: e.box.x + 40 }, style: { ...e.style, color: '#ff0000' } } : e.id === cards[0].id ? { ...e, style: { ...e.style, valueSize: 50 } } : e.id === cards[1]?.id ? { ...e, data: { ...e.data, mode: 'pinned', pinned: { version: 'v', at: 1, result: { value: 9 } } } } : e.id === kicker.id ? { ...e, hidden: true } : e)) };
+  const sq = Object.keys(d.variants)[0];
+  d = { ...d, variants: { ...d.variants, [sq]: { ...d.variants[sq], boxes: { ...d.variants[sq].boxes, [mine.id]: { x: 1, y: 2, w: 3, h: 4 } } } } };
+  const out = relayout(d, statsDocument('sHail', { theme: 'broadcast', year: 2024 }, '4x5'));
+  assert.deepEqual(checkComposition(out), []);
+  // Yours: all there, unchanged, in the same order, with its other-shape box.
+  for (const e of [mine, group, rect, img]) assert.deepEqual(out.elements.find((x) => x.id === e.id), d.elements.find((x) => x.id === e.id), e.name);
+  const ids = out.elements.map((e) => e.id);
+  const nTitle = out.elements.find((e) => e.type === 'text' && e.statRole === 'title');
+  assert.equal(ids.indexOf(group.id), ids.indexOf(nTitle.id) + 1, 'the group stays just above the title');
+  assert.ok(ids.indexOf(mine.id) > ids.indexOf(img.id));
+  assert.deepEqual(out.variants[sq].boxes[mine.id], { x: 1, y: 2, w: 3, h: 4 });
+  // The layout's pieces: the new year's data and words, with your changes.
+  assert.deepEqual(out.statsTemplate.ids.length, d.statsTemplate.ids.length);
+  assert.equal(nTitle.box.x, title.box.x + 40);
+  assert.equal(nTitle.style.color, '#ff0000');
+  const nCards = out.elements.filter((e) => e.type === 'stat');
+  assert.equal(nCards[0].style.valueSize, 50);
+  assert.match(nCards[0].label, /2024/, 'the recolored card still takes the new year');
+  assert.equal(nCards[0].data.q.from, '2024-01-01');
+  if (nCards[1]) assert.equal(nCards[1].data.mode, 'pinned', 'a pinned statistic keeps its numbers');
+  assert.equal(out.elements.find((e) => e.type === 'text' && e.statRole === 'kicker').hidden, true);
+  assert.match(out.elements.find((e) => e.type === 'text' && e.statRole === 'kicker').text, /2024/);
+  // What you didn't touch follows the new layout exactly; and laying out again twice changes nothing more.
+  const fresh = statsDocument('sHail', { theme: 'broadcast', year: 2024 }, '4x5');
+  const again = relayout(out, statsDocument('sHail', { theme: 'broadcast', year: 2024 }, '4x5'));
+  assert.equal(again.elements.length, out.elements.length);
+  assert.equal(again.elements.find((e) => e.type === 'text' && e.statRole === 'title').style.color, '#ff0000');
+  const untouched = (doc) => doc.elements.filter((e) => e.type === 'map' || e.type === 'statmap').map(({ id, ...e }) => e); // eslint-disable-line no-unused-vars
+  assert.deepEqual(untouched(out), untouched(fresh));
+});
+test('ST-115: a project laid out before changes were recorded keeps your elements and colors', () => {
+  const d0 = statsDocument('sHail', { theme: 'broadcast', year: 2025 }, '4x5');
+  const { made, background, ...oldRecord } = d0.statsTemplate; // eslint-disable-line no-unused-vars
+  const mine = newElement('text', { name: 'Mine', text: 'Mine', box: { x: 10, y: 10, w: 100, h: 40 } });
+  const map = d0.elements.find((e) => e.type === 'statmap');
+  const d = { ...d0, statsTemplate: oldRecord, elements: [...d0.elements.map((e) => (e.id === map?.id ? { ...e, style: { ...e.style, ramp: 'QA' } } : e)), mine] };
+  const out = relayout(d, statsDocument('sHail', { theme: 'broadcast', year: 2024 }, '4x5'));
+  assert.ok(out.elements.some((e) => e.id === mine.id));
+  if (map) assert.equal(out.elements.find((e) => e.type === 'statmap').style.ramp, 'QA');
 });
 
 test('a state profile is about its state; an event recap about its dates', () => {

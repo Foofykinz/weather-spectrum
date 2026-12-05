@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as P from '../src/studio/projection.js';
 import * as G from '../src/studio/forecast/geo.js';
 import { checkCategories, presetCategories, rangeText, clock } from '../src/studio/forecast/categories.js';
-import { wallToDate, dateToWall, formatWall, checkTimes, validText, zoneAbbr } from '../src/studio/forecast/times.js';
+import { wallToDate, dateToWall, formatWall, checkTimes, validText, zoneAbbr, issuedText, wallKind, wallNote, timeOf, setTime, isoTime } from '../src/studio/forecast/times.js';
 import { wordingProblem, publishProblems, designation } from '../src/studio/forecast/integrity.js';
 import { newForecast, migrateForecast, forNewPeriod, asTemplate, newFeature, FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
 import { toGeoJSON, fromGeoJSON } from '../src/studio/forecast/geojson.js';
@@ -222,6 +222,53 @@ test('times are required; the valid period must run forward', () => {
   assert.ok(checkTimes({ issued: '2026-11-01T06:00', validFrom: '2026-11-01T06:00', validTo: '2026-11-02T06:00', tz: 'America/Chicago' }, now).warnings.some((w) => w.includes('ended')));
 });
 
+// ST-116: a time the clocks skip is refused; a repeated time is one instant, the same in every output.
+test('ST-116: the spring-forward gap is refused, not quietly moved', () => {
+  const t = { issued: '2026-03-08T02:30', validFrom: '2026-03-08T02:30', validTo: '2026-03-08T14:30', tz: 'America/New_York' };
+  assert.equal(wallKind('2026-03-08T02:30', 'America/New_York'), 'gap');
+  assert.equal(wallToDate('2026-03-08T02:30', 'America/New_York'), null);
+  assert.match(wallNote(t, 'issued').error, /2:30 AM doesn't exist on Sun, Mar 8 in Eastern time/);
+  const c = checkTimes(t, new Date('2026-03-08T00:00:00Z'));
+  assert.ok(c.errors.some((e) => /doesn't exist/.test(e)));
+  assert.ok(!c.errors.some((e) => /^Set when/.test(e)), 'named as a skipped time, not as missing');
+  assert.equal(issuedText(t), '', 'the image prints no time it would have to invent');
+  const gj = toGeoJSON({ ...newForecast('fSnow'), times: t });
+  assert.equal(gj.forecast.issued, null);
+  // Either side of the gap is fine.
+  assert.equal(wallKind('2026-03-08T01:59', 'America/New_York'), 'ok');
+  assert.equal(wallKind('2026-03-08T03:00', 'America/New_York'), 'ok');
+  // Arizona has no clock change.
+  assert.equal(wallKind('2026-03-08T02:30', 'America/Phoenix'), 'ok');
+});
+test('ST-116: the fall-back repeat is the first occurrence unless the second is picked, everywhere', () => {
+  const t = { issued: '2026-11-01T01:30', validFrom: '2026-11-01T01:30', validTo: '2026-11-01T12:30', tz: 'America/New_York' };
+  assert.equal(wallKind(t.issued, t.tz), 'fold');
+  assert.equal(timeOf(t, 'issued').toISOString(), '2026-11-01T05:30:00.000Z');
+  assert.match(issuedText(t), /1:30 AM EDT/);
+  assert.match(wallNote(t, 'issued').note, /first one \(EDT\)/);
+  const first = toGeoJSON({ ...newForecast('fSnow'), times: t }).forecast;
+  assert.equal(first.issued, '2026-11-01T01:30:00-04:00');
+  assert.equal(first.issued_utc, '2026-11-01T05:30:00.000Z');
+  const t2 = { ...t, later: { issued: true, validFrom: true } };
+  assert.equal(timeOf(t2, 'issued').toISOString(), '2026-11-01T06:30:00.000Z');
+  assert.match(issuedText(t2), /1:30 AM EST/);
+  assert.match(wallNote(t2, 'issued').note, /second one \(EST\)/);
+  const second = toGeoJSON({ ...newForecast('fSnow'), times: t2 }).forecast;
+  assert.equal(second.issued, '2026-11-01T01:30:00-05:00');
+  assert.equal(second.valid_from_utc, '2026-11-01T06:30:00.000Z');
+  // The image and the file name the same instant.
+  assert.equal(new Date(second.issued).toISOString(), timeOf(t2, 'issued').toISOString());
+  // Counting hours from a picked occurrence: 12 real hours.
+  const to = setTime(t2, 'validTo', new Date(timeOf(t2, 'validFrom').getTime() + 12 * 3600e3));
+  assert.equal(to.validTo, '2026-11-01T13:30');
+  // An instant in the repeated hour records which occurrence it was.
+  assert.deepEqual(setTime(t, 'issued', new Date('2026-11-01T06:30:00Z')), { issued: '2026-11-01T01:30', later: { issued: true } });
+  assert.deepEqual(setTime(t, 'issued', new Date('2026-11-01T05:30:00Z')).later, { issued: false });
+  // Ordinary times are unaffected and carry their offset in files.
+  assert.equal(isoTime({ issued: '2026-12-01T06:00', tz: 'America/Chicago' }, 'issued'), '2026-12-01T06:00:00-06:00');
+  assert.equal(isoTime({ issued: '2026-12-01T06:00', tz: 'UTC' }, 'issued'), '2026-12-01T06:00:00+00:00');
+});
+
 // ---------- integrity
 test('official product names and agency issuance are refused', () => {
   assert.ok(wordingProblem('Tornado Warning for Oklahoma County'));
@@ -300,7 +347,8 @@ test('GeoJSON export: independent, times, categories; circles and smooth shapes 
   const gj = toGeoJSON(d);
   assert.equal(gj.type, 'FeatureCollection');
   assert.equal(gj.forecast.independent, true);
-  assert.equal(gj.forecast.valid_to, '2026-12-02T06:00');
+  assert.equal(gj.forecast.valid_to, '2026-12-02T06:00:00-06:00');
+  assert.equal(gj.forecast.valid_to_utc, '2026-12-02T12:00:00.000Z');
   assert.equal(gj.features.length, 4, 'hidden features are left out');
   assert.equal(gj.features[0].properties.category, '3-6"');
   assert.ok(gj.features[0].geometry.coordinates[0].length > 20, 'the smooth curve, not its control points');

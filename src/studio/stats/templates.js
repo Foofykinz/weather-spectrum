@@ -14,6 +14,7 @@ import { THEMES, themeStyle, themeText } from './themes.js';
 import { statDefaults, FINAL_YEAR } from './defaults.js';
 import { statLegend } from './elements.js';
 import { STATE_NAMES } from './catalog.js';
+import { madeOf } from './relayout.js';
 
 export const STAT_TEMPLATES = [
   { id: 'sStrongest', label: 'Strongest tornado in each state', blurb: 'A map of the highest rating in every state', needs: ['year'] },
@@ -247,5 +248,10 @@ export function statsDocument(id, params = {}, format = '4x5') {
     // Sizes in styles follow the shorter side in every shape (k: 1 against this one's).
     variants[f] = { size: [fw, fh], k: Math.min(fw, fh) / Math.min(w, h), boxes: Object.fromEntries(main.elements.map((e, i) => [e.id, other.elements[i].box])) };
   }
-  return { ...doc, canvas: { ...doc.canvas, background: main.background }, variants, statsTemplate: { id, ...params, ids: main.elements.map((e) => e.id) }, elements: [tpl, ...main.elements] }; // ids: the layout's own elements (they go when the template is left)
+  // ids: the layout's own elements (they go when the template is left); made and
+  // background: as laid out, so laying it out again keeps what you changed (relayout.js).
+  const out = { ...doc, canvas: { ...doc.canvas, background: main.background }, variants, statsTemplate: { id, ...params, ids: main.elements.map((e) => e.id) }, elements: [tpl, ...main.elements] };
+  out.statsTemplate.made = madeOf(out);
+  out.statsTemplate.background = main.background;
+  return out;
 }

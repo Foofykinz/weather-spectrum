@@ -23,7 +23,7 @@ import {
 import { lonLatToWorld, worldToFrame, camForBox } from '../projection.js';
 import { geodesicCircle, spline, openRing } from './geo.js';
 import { rangeText, byOrder } from './categories.js';
-import { issuedText, validText, wallToDate, zoneAbbr } from './times.js';
+import { issuedText, validText, timeOf, zoneAbbr } from './times.js';
 import { designation, disclaimer } from './integrity.js';
 import { drawFront, drawArrow, drawPoint, drawLine, haloText, frontSwatch, FRONT_STYLE, pill } from './symbols.js';
 import { FRONT_NAMES } from './model.js';
@@ -210,7 +210,7 @@ export function legendItems(doc) {
 function legendHeading(doc) {
   const h = String(doc.legend?.heading || '').trim();
   const timed = (doc.categories || []).some((c) => c.units === 'time');
-  const d = wallToDate(doc.times?.validFrom, doc.times?.tz) || new Date();
+  const d = timeOf(doc.times, 'validFrom') || new Date();
   return timed && doc.times?.tz ? `${h}${h ? ' ' : ''}(${zoneAbbr(d, doc.times.tz)})` : h;
 }
 
@@ -362,7 +362,7 @@ export function buildForecastGraphic({ getDoc, refs = [], opts, look }) {
   const refsShown = (doc, mode) =>
     (doc.refs || [])
       .filter((r) => r.on && (mode !== 'export' || r.inExport !== false))
-      .map((r) => ({ pref: r, data: refs.find((d) => d.id === r.id && (d.items || d.radar || d.satellite)) }))
+      .map((r) => ({ pref: r, data: refs.find((d) => d.id === r.id && !d.empty && (d.items?.length || d.radar || d.satellite)) }))
       .filter((x) => x.data);
   const g = {
     still: true,

@@ -11,6 +11,7 @@ import { lonLatToWorld, worldToLonLat } from '../projection.js';
 import { checkGeometry, geodesicCircle, spline, openRing, orientRing, roundLonLat, repairPolygon } from './geo.js';
 import { newFeature } from './model.js';
 import { isColor, newCatId, rangeText } from './categories.js';
+import { isoTime, timeOf } from './times.js';
 
 const smoothRing = (ring) => {
   const w = openRing(ring).map(lonLatToWorld);
@@ -51,9 +52,14 @@ export function toGeoJSON(doc, { brandName = '' } = {}) {
       title: doc.title,
       subtitle: doc.subtitle || null,
       kind: doc.kind,
-      issued: doc.times?.issued || null,
-      valid_from: doc.times?.validFrom || null,
-      valid_to: doc.times?.validTo || null,
+      // ISO 8601 with the UTC offset in effect, so a time in the hour that
+      // repeats when clocks fall back names one instant (the same one the image shows).
+      issued: isoTime(doc.times, 'issued'),
+      valid_from: isoTime(doc.times, 'validFrom'),
+      valid_to: isoTime(doc.times, 'validTo'),
+      issued_utc: timeOf(doc.times, 'issued')?.toISOString() || null,
+      valid_from_utc: timeOf(doc.times, 'validFrom')?.toISOString() || null,
+      valid_to_utc: timeOf(doc.times, 'validTo')?.toISOString() || null,
       time_zone: doc.times?.tz || null,
       categories: (doc.categories || []).map(({ id, name, label, min, max, units, color, fillOpacity, outline, outlineWidth, order }) => ({ id, name, label, min, max, units, color, fillOpacity, outline, outlineWidth, order })),
     },

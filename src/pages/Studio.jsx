@@ -83,6 +83,7 @@ import useForecast from '../components/studio/forecast/useForecast';
 import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
+import { relayout } from '../studio/stats/relayout';
 import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
 import { designation as forecastDesignation } from '../studio/forecast/integrity';
 import { validText, issuedText } from '../studio/forecast/times';
@@ -432,6 +433,8 @@ export default function Studio() {
     return { music: m ? { ...audio.music, buffer: m } : null, voice: v ? { ...audio.voice, buffer: v } : null, clips };
   };
   const audioLoading = [audio?.music?.mediaId, audio?.voice?.mediaId].some((id) => id && bufs[id]?.loading);
+  // What Save video will make in this browser, said before it's pressed (QA ST-119): { label, why } | null.
+  const [videoOut, setVideoOut] = useState(null);
   const logoImg = useImage(kit?.logo);
   const markImg = useImage(kit?.mark);
   const watermarkImg = useImage(kit?.watermark?.on ? (kit.watermark.source === 'upload' ? kit.watermark.image : kit.watermark.source === 'mark' ? kit.mark || kit.logo : kit.logo) : null);
@@ -932,8 +935,33 @@ export default function Studio() {
   // A statistics template lays itself out when chosen (not when a saved project of it opens);
   // leaving one for another template takes its layout away (it was that template's content) and
   // shows the new template under the elements you added yourself (undo brings the layout back).
+  const studioOfTemplate = (id) => {
+    const g = TEMPLATES.find((x) => x.id === id)?.group;
+    return g === 'forecast' ? 'forecast' : g === 'posts' ? 'graphics' : 'video';
+  };
   useEffect(() => {
-    const cur = compRef.current;
+    let cur = compRef.current;
+    // A whole layout belongs to the studio it was made for (its card says so, and won't apply
+    // elsewhere): going to another studio takes it off, and says so; Undo puts it back. Elements
+    // you add yourself still come along, as they do between any templates. (QA ST-118)
+    // (Kept through template changes within its studio: layoutStudio stays when layoutOn goes.)
+    if (cur.layoutStudio && cur.layoutStudio !== studioOfTemplate(template)) {
+      const { layoutOn, layoutIds = [], layoutName, layoutStudio, ...rest } = cur; // eslint-disable-line no-unused-vars
+      const gone = new Set(layoutIds);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const e of rest.elements) if (e.parent && gone.has(e.parent) && !gone.has(e.id)) (gone.add(e.id), (grew = true));
+      }
+      markUser();
+      cur = {
+        ...rest,
+        canvas: { ...rest.canvas, background: { type: 'template' } },
+        variants: Object.fromEntries(Object.entries(rest.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !gone.has(id))) }])),
+        elements: rest.elements.filter((e) => !gone.has(e.id)).map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)),
+      };
+      setComp(cur);
+      setMessage(`Your layout${layoutName ? ` "${layoutName}"` : ''} was made for ${layoutStudio === 'graphics' ? 'Graphics' : layoutStudio === 'forecast' ? 'Custom forecasts' : 'Video'}, so it was taken off here. Undo (Ctrl+Z) puts it back.`);
+    }
     if (isStatTemplate(template)) {
       if (cur.statsTemplate?.id !== template) startStatsTemplate(template);
       return;
@@ -1454,7 +1482,8 @@ export default function Studio() {
     // at: the product's place in the panel's layers (which also hold forecasts, templates and storm records).
     const list = (el.map.layers || []).map((l, at) => ({ l, at })).filter(({ l }) => l.ref);
     const got = mapData.current.want(list.map(({ l }) => ({ refId: l.pin ? `pin:${l.pin}` : l.ref, view: el.map.view })));
-    return list.map(({ l, at }, i) => ({ ref: l, at, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i] }));
+    // status 'empty': loaded, with nothing to draw right now (no risk areas today): not drawn, not credited, not a failure.
+    return list.map(({ l, at }, i) => ({ ref: l, at, refId: l.ref, label: REFERENCES.find((r) => r.id === l.ref)?.label || l.ref, ...got[i], ...(got[i].data?.empty ? { status: 'empty', why: got[i].data.empty } : {}) }));
   };
   // Official products added on a customized post's maps (all of them, or one panel's), loaded and ready.
   const addedProducts = (panel) =>
@@ -1736,14 +1765,10 @@ export default function Studio() {
     // A preliminary year only where the template can show one (tornadoes, nothing compared): else the newest final year.
     if (params.year > statsApi.finalYear() && !PRELIM_TEMPLATES.includes(id)) params.year = statsApi.finalYear();
     let next = statsDocument(id, params, gFormat);
-    // Laid out again (another year, state or dates): your own colors stay with the same map or chart
-    // (matched by kind and name), in this shape and the others.
+    // Laid out again (another year, state or dates): the elements you added and the changes you
+    // made to the layout's pieces stay, in this shape and the others (QA ST-115, stats/relayout.js).
     const prev = compRef.current.statsTemplate;
-    if (prev?.id === id && !fresh) {
-      const keep = new Map();
-      for (const e of compRef.current.elements) if (prev.ids?.includes(e.id) && (e.style?.classColors || e.style?.ramp)) keep.set(`${e.type}|${e.name}`, { classColors: e.style.classColors || null, ramp: e.style.ramp });
-      if (keep.size) next = { ...next, elements: next.elements.map((e) => (keep.has(`${e.type}|${e.name}`) ? { ...e, style: { ...e.style, ...keep.get(`${e.type}|${e.name}`) } } : e)) };
-    }
+    if (prev?.id === id && !fresh) next = relayout(compRef.current, next);
     setComp(next);
     if (hadOwn) setMessage("This template's layout took the place of your elements. Undo (Ctrl+Z) puts them back.");
   };
@@ -1891,6 +1916,34 @@ export default function Studio() {
       hasWords: (el) => !!boundText(el),
       background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
     }).concat(wordingIssues(), dataIssues());
+  // A save refused for a reason that can go away (QA ST-008): the message says
+  // why, and is taken down as soon as that reason is gone, so an old "Not saved"
+  // never sits beside a ready piece. still(): is the reason still there?
+  const refusal = useRef(null); // { text, still }
+  const refuse = (text, still) => Object.assign(new Error(text), { still });
+  // A problem on the frame: still there while the same element has the same problem.
+  // (Contrast is measured only on the frame being saved: that one lasts until the piece changes.)
+  const refuseFor = (issues) => {
+    const first = issues[0];
+    const text = `Not saved: ${first.message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`;
+    const same = (q) => q.id === first.id && q.message === first.message;
+    const doc = compRef.current;
+    const measured = !frameIssues(false).some(same);
+    return refuse(text, () => (measured ? compRef.current === doc : frameIssues(false).some(same)));
+  };
+  const showError = (err) => {
+    setMessage(err.message);
+    refusal.current = err.still ? { text: err.message, still: err.still } : null;
+  };
+  useEffect(() => {
+    const r = refusal.current;
+    if (!r) return;
+    if (message !== r.text) refusal.current = null;
+    else if (!r.still()) {
+      refusal.current = null;
+      setMessage(null);
+    }
+  });
   // Your wording anywhere in this piece (elements, script and caption edits,
   // scene cards, titles, thumbnail words). Independent forecasts follow the
   // forecast rules (no official alert names); everything else may talk about
@@ -2378,7 +2431,8 @@ export default function Studio() {
   const failedLabels = () => {
     const f = fxNow.current;
     const out = [];
-    if (isForecast && f.doc)
+    // (A customized forecast's image has what its maps have: their products, below. QA ST-117.)
+    if (isForecast && f.doc && templateShown())
       for (const r of (f.getDoc().refs || []).filter((x) => x.on && x.inExport !== false && !f.refData.some((d) => d.id === x.id) && f.refStatus[x.id] && f.refStatus[x.id] !== 'loading')) out.push(`${referenceOf(r.id)?.label || r.id}: ${f.refStatus[r.id]}`);
     for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden))
       for (const p of panelProducts(el).filter((x) => x.status === 'failed')) out.push(`${p.label} (${el.name || 'map'}): ${p.error}`);
@@ -2423,15 +2477,19 @@ export default function Studio() {
     let missing = [];
     if (video?.forecast) {
       const first = fx.problems.errors[0];
-      if (first) throw new Error(first);
+      if (first) throw refuse(first, () => fxNow.current.problems.errors.includes(first));
+    }
+    if (video?.forecast && templateShown()) {
       // Reference layers set to be in the image: never saved half-loaded.
       const inImage = (fx.getDoc().refs || []).filter((r) => r.on && r.inExport !== false);
       const loading = inImage.find((r) => fx.refStatus[r.id] === 'loading');
-      if (loading) throw new Error(`${referenceOf(loading.id)?.label || 'A reference layer'} is still loading. Wait for it, or turn off "In the saved image" for it.`);
+      if (loading) throw refuse(`${referenceOf(loading.id)?.label || 'A reference layer'} is still loading. Wait for it, or turn off "In the saved image" for it.`, () => fxNow.current.refStatus[loading.id] === 'loading');
       missing = inImage.filter((r) => !fx.refData.some((x) => x.id === r.id)).map((r) => referenceOf(r.id)?.label || r.id);
     }
     const busy = loadingProducts();
-    if (busy.length) throw new Error(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
+    if (busy.length) throw refuse(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`, () => loadingProducts().includes(busy[0]));
+    // Products on your maps that couldn't load, left out as you chose (askAboutRefs): named in the result.
+    for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden)) for (const p of panelProducts(el).filter((x) => x.status === 'failed')) missing.push(`${p.label} (${el.name || 'map'})`);
     await fontsForExport();
     await compMaps.current?.ready();
     drawAt(0, true);
@@ -2439,7 +2497,7 @@ export default function Studio() {
     await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, video?.forecast ? 8000 : 2000))]);
     drawAt(0, true);
     const issues = frameIssues(true);
-    if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
+    if (issues.length) throw refuseFor(issues);
     const type = typeNow();
     let blob;
     try {
@@ -2469,7 +2527,7 @@ export default function Studio() {
       if (cut.length) setMessage((m) => `${m ? `${m} ` : ''}Note: ${cut.map((e) => e.name || 'a text element').join(', ')} runs off the edge of the image, so part of it is cut off in the file.`);
       if (isForecast) setFcSaved(true);
     } catch (err) {
-      setMessage(err.message);
+      showError(err);
     }
   };
   // The video file: { blob, name }.
@@ -2506,9 +2564,14 @@ export default function Studio() {
       }
       const tr = mixTracks();
       const mix = tr.music || tr.voice || tr.clips.length ? await renderMix(tr, duration) : null;
-      const { renderMp4, recordAnimation } = await loadRecorder();
-      const made = (await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix })) || (await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix }));
-      return { blob: made.blob, name: fileName(made.ext) };
+      const { renderMp4, recordAnimation, mp4Support } = await loadRecorder();
+      let made = await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix });
+      let why = null; // why it isn't an MP4, when it isn't (said with the result: QA ST-119)
+      if (!made) {
+        why = (await mp4Support(canvas.current.width, canvas.current.height, { audio: mix })).why || null;
+        made = await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix });
+      }
+      return { blob: made.blob, name: fileName(made.ext), label: made.label || made.ext.toUpperCase(), why: made.ext === 'mp4' ? null : why };
     } finally {
       closeExportClips();
     }
@@ -2517,7 +2580,7 @@ export default function Studio() {
     stop();
     setMessage(null);
     const busy = loadingProducts();
-    if (busy.length) return setMessage(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`);
+    if (busy.length) return showError(refuse(`${busy[0]} is still loading on a map. Wait for it, or remove it from the map.`, () => loadingProducts().includes(busy[0])));
     if ((await askAboutRefs()) === 'cancel') return setMessage('Not saved.');
     cancelExport.current = false;
     setRecording(0);
@@ -2531,19 +2594,22 @@ export default function Studio() {
         for (const p of frameIssues(true)) if (!issues.some((q) => q.id === p.id && q.message === p.message)) issues.push(p);
       }
       drawAt(time);
-      if (issues.length) throw new Error(`Not saved: ${issues[0].message}${issues.length > 1 ? ` (${issues.length - 1} more to fix)` : ''}`);
-      const { blob, name } = await makeVideo();
+      if (issues.length) throw refuseFor(issues);
+      const { blob, name, label: madeAs, why } = await makeVideo();
+      // The file's type, said every time; and why it isn't an MP4 when it isn't.
+      const what = ` Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}`;
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
       if (shareToSave()) {
         setReady({ blob, name, kind: 'Video' });
-        setMessage('Your video is ready. Tap "Save to phone".');
+        setMessage(`Your video is ready. Tap "Save to phone".${what}`);
       } else {
         saveFile(blob, name);
-        setMessage(savedMessage('Video'));
+        setMessage(`${savedMessage('Video')}${what}`);
       }
     } catch (err) {
-      setMessage(err.message === 'Cancelled.' ? 'Cancelled. Nothing was saved.' : err.message);
+      if (err.message === 'Cancelled.') setMessage('Cancelled. Nothing was saved.');
+      else showError(err);
     } finally {
       setRecording(null);
       setTime(0);
@@ -3045,6 +3111,26 @@ export default function Studio() {
   const formatText = thumbMode ? 'YouTube thumbnail, 1280 x 720' : isPost ? `${FORMATS[gFormat].label} graphic, ${gSize[0]} x ${gSize[1]}` : `${FORMATS[format].label} video, ${vSize[0]} x ${vSize[1]}`;
   const aspect = thumbMode ? 16 / 9 : isPost ? gSize[0] / gSize[1] : vSize[0] / vSize[1];
   const isVideo = !!(video?.draw && !video.still);
+  const hasSound = !!(audio?.music || audio?.voice || (comp?.items || []).some((it) => it.type === 'clip' && it.sound > 0));
+  useEffect(() => {
+    if (!isVideo || thumbMode) return undefined;
+    let alive = true;
+    const sound = hasSound ? { sampleRate: 48000, numberOfChannels: 2 } : null; // (the mix: renderMix)
+    loadRecorder()
+      .then(async ({ mp4Support, recordedType }) => {
+        const sup = await mp4Support(vSize[0], vSize[1], { audio: sound });
+        if (!alive) return;
+        if (sup.ok) setVideoOut({ label: sound ? 'MP4 (H.264 video, AAC audio)' : 'MP4 (H.264 video)', why: null });
+        else {
+          const rt = recordedType(sound);
+          setVideoOut(rt ? { label: rt.label, why: rt.ext === 'mp4' ? null : sup.why } : { label: "nothing: this browser can't record video", why: null });
+        }
+      })
+      .catch(() => alive && setVideoOut(null));
+    return () => {
+      alive = false;
+    };
+  }, [isVideo, thumbMode, hasSound, vSize[0], vSize[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Date, days and area for the tornado tracks post and Reel.
   // A statistics template's settings: its look, and what it's about (a year, a state, an event's dates).
@@ -3065,7 +3151,14 @@ export default function Studio() {
           ))}
         </select>
       </div>
-      {statsNeeds.includes('year') && (
+      {/* A whole layout of yours is applied here: its charts, maps and cards each say what they show, so the
+          template's settings (which would lay the template's own layout out again) aren't offered. */}
+      {cdoc.layoutOn === template && (
+        <p className="rounded-md bg-sky-400/10 px-2 py-1.5 text-[11px] leading-snug text-sky-200">
+          Your applied layout is showing. Select any chart, map or card in it to change its year or what it shows. "Start this template over" brings the template's own layout back (Undo returns yours).
+        </p>
+      )}
+      {cdoc.layoutOn !== template && statsNeeds.includes('year') && (
         <div>
           <span className={label}>Year</span>
           <select value={statsP.year || finalYear} onChange={(e) => startStatsTemplate(template, { year: Number(e.target.value) })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Year">
@@ -3089,7 +3182,7 @@ export default function Studio() {
           </select>
         </div>
       )}
-      {statsNeeds.includes('state') && (
+      {cdoc.layoutOn !== template && statsNeeds.includes('state') && (
         <div>
           <span className={label}>State</span>
           <select value={statsP.state || DEFAULT_STATE} onChange={(e) => startStatsTemplate(template, { state: e.target.value })} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="State">
@@ -3103,7 +3196,7 @@ export default function Studio() {
           </select>
         </div>
       )}
-      {statsNeeds.includes('dates') && (
+      {cdoc.layoutOn !== template && statsNeeds.includes('dates') && (
         <div>
           <span className={label}>Event dates</span>
           <div className="flex items-center gap-1.5">
@@ -3114,7 +3207,7 @@ export default function Studio() {
         </div>
       )}
       <p className="text-[11px] leading-snug text-slate-500">
-        From the Storm Prediction Center's records (final through {finalYear}){PRELIM_TEMPLATES.includes(template) ? `; ${finalYear + 1} on is preliminary, from the NWS damage surveys entered so far` : ''}. Changing the {statsNeeds.length ? `${statsNeeds.map((n) => (n === 'dates' ? 'dates' : n)).join(' or ')} ` : ''}lays the template out again; Undo puts your changes back. Select any chart, map or card to change what it shows.
+        From the Storm Prediction Center's records (final through {finalYear}){PRELIM_TEMPLATES.includes(template) ? `; ${finalYear + 1} on is preliminary, from the NWS damage surveys entered so far` : ''}. {statsNeeds.length && cdoc.layoutOn !== template ? `Changing the ${statsNeeds.join(' or ')} lays the template out again for the new data; the elements you added and the changes you made stay. ` : ''}Select any chart, map or card to change what it shows.
       </p>
       <button type="button" className={chip(false)} onClick={() => startStatsTemplate(template, {}, { fresh: true })}>
         Start this template over
@@ -4820,7 +4913,8 @@ export default function Studio() {
       // document, hidden under it, so another template can show again later; a statistics
       // template's own layout is replaced, so leaving it takes nothing of yours away.
       const tpl = cur.elements.filter((e) => e.type === 'template').map((e) => ({ ...e, hidden: true }));
-      setComp({ ...cur, kind: d.templateKind, canvas: a.canvas, variants: a.variants, elements: [...tpl, ...a.elements], layoutOn: template, ...(cur.statsTemplate ? { statsTemplate: { ...cur.statsTemplate, ids: [] } } : {}) });
+      // layoutIds/layoutName/layoutStudio: what the layout brought, so leaving this studio takes it away (QA ST-118).
+      setComp({ ...cur, kind: d.templateKind, canvas: a.canvas, variants: a.variants, elements: [...tpl, ...a.elements], layoutOn: template, layoutIds: a.elements.map((e) => e.id), layoutName: d.name, layoutStudio: studio, ...(cur.statsTemplate ? { statsTemplate: { ...cur.statsTemplate, ids: [] } } : {}) });
     }
     compEditor.actions.clear();
     setMessage(`Applied "${d.name}". Its weather values are live, and a forecast's words and times are this forecast's own.`);
@@ -5156,6 +5250,43 @@ export default function Studio() {
   // the same checks (plus contrast, measured on the frame it saves).
   const saveIssues = video?.draw && !thumbMode ? frameIssues(false) : [];
   const dataLoading = saveIssues.some((p) => p.loading); // the Save button says so before it's pressed
+  // A customized forecast's reference layers are its maps' (what the image has): the
+  // forecast's reference controls show and set those, on every map with the forecast on
+  // it, so they can never read Off while a map still shows one (QA ST-117).
+  const fcMaps = isForecast && !templateShown() ? cdoc.elements.filter((e) => e.type === 'map' && (e.map.layers || []).some((l) => l.forecast)) : null;
+  const fcRefLayout = fcMaps && {
+    maps: fcMaps.map((m) => ({ id: m.id, name: m.name || 'Map', locked: !!m.locked, refs: (m.map.layers || []).filter((l) => l.ref).map((l) => ({ id: l.ref, opacity: l.opacity })) })),
+    set: (refId, on, opacity) => {
+      markUser();
+      const patches = {};
+      for (const m of fcMaps) {
+        if (m.locked) continue; // (a locked map stays as it is)
+        const layers = m.map.layers || [];
+        const has = layers.some((l) => l.ref === refId);
+        if (on && !has) patches[m.id] = { map: { ...m.map, layers: [...layers, { ref: refId, opacity }] } };
+        else if (!on && has) patches[m.id] = { map: { ...m.map, layers: layers.filter((l) => l.ref !== refId) } };
+        else if (on && has && opacity != null) patches[m.id] = { map: { ...m.map, layers: layers.map((l) => (l.ref === refId ? { ...l, opacity } : l)) } };
+      }
+      if (Object.keys(patches).length) setComp(applyCommand(compRef.current, { type: 'updateMany', patches }));
+    },
+  };
+  const fcRefsOn = fx.doc ? (fcRefLayout ? new Set(fcRefLayout.maps.flatMap((m) => m.refs.map((r) => r.id))).size : fx.doc.refs.filter((r) => r.on).length) : 0;
+  // Official products that won't be in the file, said before Save is pressed (QA ST-117): one that
+  // couldn't load (Save asks whether to leave it out or try again), and one with nothing to draw today.
+  const refNotes = (() => {
+    if (!video?.draw || thumbMode) return [];
+    const out = failedLabels().map((x) => `Couldn't load ${x} Saving will ask whether to leave it out or try again.`);
+    if (isForecast && fx.doc && templateShown())
+      for (const r of fx.doc.refs.filter((x) => x.on && x.inExport !== false)) {
+        const d = fx.refData.find((x) => x.id === r.id);
+        if (d?.empty) out.push(`Not in the image: ${referenceOf(r.id)?.label || r.id}. ${d.empty}`);
+      }
+    for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden)) for (const p of panelProducts(el).filter((x) => x.status === 'empty')) out.push(`Not in the image: ${p.label} (${el.name || 'map'}). ${p.why}`);
+    // A customized forecast without its source credit: optional, and said plainly (QA ST-005).
+    if (isForecast && fx.doc && !templateShown() && !compEditor.view(compRef.current).some((e) => e.type === 'credit' && e.source?.forecast === 'credit' && !e.hidden))
+      out.push("The source credit is hidden, so this image won't say it is not a National Weather Service product or name the map imagery's source. The \"Independent forecast\" label stays.");
+    return out;
+  })();
   const issuesList =
     video?.draw &&
     !thumbMode &&
@@ -5454,7 +5585,16 @@ export default function Studio() {
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
-      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [...new Set([...fx.problems.errors, ...saveIssues.map((p) => p.message)])], warnings: fx.problems.warnings }} />}
+      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [...new Set([...fx.problems.errors, ...saveIssues.map((p) => p.message)])], warnings: [...fx.problems.warnings, ...refNotes] }} />}
+      {!isForecast && refNotes.length > 0 && (
+        <div className="space-y-1" role="status" aria-label="Not in the saved file">
+          {refNotes.map((n) => (
+            <p key={n} className="text-xs leading-snug text-amber-200">
+              {n}
+            </p>
+          ))}
+        </div>
+      )}
       {!isForecast && saveIssues.length > 0 && (
         <p className="text-xs leading-snug text-amber-200" role="status" aria-label="Not ready to save">
           {saveIssues[0].message}
@@ -5477,6 +5617,12 @@ export default function Studio() {
         <button type="button" onClick={saveImage} disabled={!imageryReady || !fontReady || fcBlocked || dataLoading} className={primary}>
           {!fontReady ? 'Loading font...' : !imageryReady ? 'Loading map imagery...' : dataLoading ? 'Loading data...' : fcBlocked ? 'Finish the forecast to save' : 'Save image'}
         </button>
+      )}
+      {isVideo && !thumbMode && videoOut && (
+        <p className={`text-[11px] leading-snug ${videoOut.why ? 'text-amber-200' : 'text-slate-500'}`} role="status" aria-label="Video file type">
+          Saves as {videoOut.label}
+          {videoOut.why ? `, not MP4: ${videoOut.why}${/AAC/.test(videoOut.why) ? ' (without the sound it would be MP4)' : ''}.` : '.'}
+        </p>
       )}
       {isVideo && !thumbMode && (
         <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady || audioLoading || !!micRec} className={primary}>
@@ -5940,8 +6086,8 @@ export default function Studio() {
                   <Section id="fcLegend" title="Legend" open={false}>
                     <ForecastLegend fx={fx} />
                   </Section>
-                  <Section id="fcRefs" title="Official reference layers" aside={fx.doc.refs.filter((r) => r.on).length ? `${fx.doc.refs.filter((r) => r.on).length} on` : 'Off'} open={false}>
-                    <ForecastReferences fx={fx} />
+                  <Section id="fcRefs" title="Official reference layers" aside={fcRefsOn ? `${fcRefsOn} on` : 'Off'} open={false}>
+                    <ForecastReferences fx={fx} layout={fcRefLayout} />
                   </Section>
                 </>
               )

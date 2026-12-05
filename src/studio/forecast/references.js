@@ -3,6 +3,9 @@
 // read-only, keep their own source and issue time (printed on the map and in
 // the credit whenever they're in the image), and never enter your legend.
 // Your forecast never depends on them: if one can't load, it just isn't shown.
+// A product that loaded but has nothing to draw right now (no risk areas today)
+// isn't a failure (QA ST-117): it comes back with empty set to the reason, no
+// items, and no credit, so it's never named in an image it isn't drawn in.
 //
 // loadReference(id, { view }) -> { id, label, short, credit, items?, radar?, satellite? }
 //   items: [{ rings (world), fill, stroke }] areas for the map renderer;
@@ -53,6 +56,8 @@ const items = (feats, fill, stroke) =>
 const keyOf = (list) => list.filter((it, i) => it && list.findIndex((o) => o && o.label === it.label) === i);
 const at = (d) => (d ? issuedAt(d) : 'time not given');
 const official = (text) => `${text} (official)`;
+// Loaded, with nothing to draw: { empty: why }.
+const nothing = (id, ref, short, why) => ({ id, label: ref.label, short, empty: why, items: [], legend: [] });
 
 // The radar a view would use: the one nearest its middle.
 export function radarSiteFor(view) {
@@ -68,7 +73,10 @@ export async function loadReference(id, { view } = {}) {
   if (m) {
     const day = +m[1];
     const o = await fetchOutlook(day);
-    if (!o?.features?.length) throw new Error(outlookUnreachable(day) ? `SPC couldn't be reached for the day ${day} outlook. Try again in a little while.` : `SPC's day ${day} outlook has no areas right now.`);
+    if (!o?.features?.length) {
+      if (outlookUnreachable(day)) throw new Error(`SPC couldn't be reached for the day ${day} outlook. Try again in a little while.`);
+      return nothing(id, ref, `SPC day ${day} outlook`, `SPC's day ${day} outlook has no areas right now.`);
+    }
     const feats = o.features.slice();
     return {
       id,
@@ -87,7 +95,7 @@ export async function loadReference(id, { view } = {}) {
     const { geo } = await loadThreat(+d, kind);
     const feats = (geo.features || []).filter((f) => f.geometry && (f.geometry.coordinates?.length || 0) > 0);
     const name = { torn: 'tornado', prob: 'severe' }[kind] || kind;
-    if (!feats.length) throw new Error(`SPC shows no ${name} areas for day ${d}.`);
+    if (!feats.length) return nothing(id, ref, `SPC day ${d} ${name} probabilities`, `SPC shows no ${name} areas for day ${d} right now.`);
     const p = geo.features[0]?.properties || {};
     const Name = name[0].toUpperCase() + name.slice(1);
     // Probabilities under, SPC's hatched areas (intensity groups) over.
@@ -111,7 +119,8 @@ export async function loadReference(id, { view } = {}) {
   if (m) {
     const { features } = await loadRain(+m[1]);
     const feats = features.filter((f) => f.properties.qpf > 0).sort((a, b) => a.properties.qpf - b.properties.qpf);
-    if (!feats.length) throw new Error('No rain in this WPC forecast.');
+    const period0 = RAIN_PERIODS.find((x) => x.id === +m[1])?.label.toLowerCase() || '';
+    if (!feats.length) return nothing(id, ref, `WPC rainfall ${period0}`, 'WPC forecasts no rain for this period right now.');
     const p = feats[0].properties;
     const period = RAIN_PERIODS.find((x) => x.id === +m[1])?.label.toLowerCase() || '';
     return {
@@ -128,7 +137,7 @@ export async function loadReference(id, { view } = {}) {
   if (m) {
     const { features } = await loadFlood(+m[1]);
     const feats = features.filter(eroOf).sort((a, b) => eroOf(a).level - eroOf(b).level);
-    if (!feats.length) throw new Error(`WPC has no excessive rainfall risk areas for day ${m[1]}.`);
+    if (!feats.length) return nothing(id, ref, `WPC day ${m[1]} excessive rainfall outlook`, `WPC has no excessive rainfall risk areas for day ${m[1]} right now.`);
     return {
       id,
       label: ref.label,
@@ -144,8 +153,8 @@ export async function loadReference(id, { view } = {}) {
     const kind = m[1] === 'ice' ? 'ice' : +m[1].slice(4);
     const { features } = await loadSnow(+m[2], kind);
     const feats = features.filter(chanceOf).sort((a, b) => chanceOf(a).level - chanceOf(b).level);
-    if (!feats.length) throw new Error(`WPC shows no areas with a 10% or higher chance for day ${m[2]}.`);
     const what = kind === 'ice' ? '0.25 inch of ice' : `${kind} inches of snow`;
+    if (!feats.length) return nothing(id, ref, `WPC day ${m[2]} chance of ${what}`, `WPC shows no areas with a 10% or higher chance for day ${m[2]} right now.`);
     return {
       id,
       label: ref.label,
@@ -158,7 +167,7 @@ export async function loadReference(id, { view } = {}) {
   }
   if (id === 'nws-warnings') {
     const list = (await fetchLiveWarnings()).filter((w) => w.geometry);
-    if (!list.length) throw new Error('No warnings with a drawn area are in effect right now.');
+    if (!list.length) return nothing(id, ref, 'NWS warnings in effect', 'No warnings with a drawn area are in effect right now.');
     const asOf = new Date();
     return {
       id,

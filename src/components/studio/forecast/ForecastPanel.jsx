@@ -3,7 +3,7 @@ import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown, Trash2, Plus, Locate
 import Section from '../Section';
 import { featureLabel, FRONT_NAMES, REGIONS } from '../../../studio/forecast/model.js';
 import { newCatId, presetCategories, UNITS, rangeText, checkCategories, PRESETS, renumber, byOrder } from '../../../studio/forecast/categories.js';
-import { ZONES, dateToWall, wallToDate, formatWall } from '../../../studio/forecast/times.js';
+import { ZONES, formatWall, timeOf, setTime, wallNote } from '../../../studio/forecast/times.js';
 import { checkGeometry, repairPolygon, MI } from '../../../studio/forecast/geo.js';
 import { wordingProblem, designation } from '../../../studio/forecast/integrity.js';
 import { POINT_SYMBOLS, FRONT_TYPES } from '../../../studio/forecast/symbols.js';
@@ -46,14 +46,15 @@ export function ForecastDetails({ fx, brandName, onNext }) {
   const { doc, update } = fx;
   const t = doc.times;
   const setT = (patch) => update((d) => ({ ...d, times: { ...d.times, ...patch } }));
-  const addHours = (wall, h) => {
-    const d = wallToDate(wall, t.tz);
-    return d ? dateToWall(new Date(d.getTime() + h * 3600e3), t.tz) : '';
+  // From the instant the times mean, so "12 hours" across a clock change is 12 real hours.
+  const addHours = (key, h, to) => {
+    const d = timeOf(t, key);
+    return setTime(t, to, d ? new Date(d.getTime() + h * 3600e3) : null);
   };
-  const nowWall = () => {
+  const issuedNow = () => {
     const d = new Date();
     d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0);
-    return dateToWall(d, t.tz);
+    return setTime(t, 'issued', d);
   };
   const des = designation(doc, brandName);
   return (
@@ -80,7 +81,7 @@ export function ForecastDetails({ fx, brandName, onNext }) {
           <Words value={doc.creator.name} onChange={(v) => update((d) => ({ ...d, creator: { ...d.creator, name: v } }))} maxLength={60} placeholder={brandName ? `${brandName} (from your brand kit)` : 'Your name or brand'} aria-label="Your name" />
         </div>
         <p className="mt-1 text-[11px] leading-snug text-slate-500">
-          Printed at the top: <span className="font-semibold text-slate-300">{des.sub ? `${des.main} · ${des.sub}` : des.main}</span>. Every saved image says it is an independent forecast and not a National Weather Service product; that can't be turned off.
+          Printed at the top: <span className="font-semibold text-slate-300">{des.sub ? `${des.main} · ${des.sub}` : des.main}</span>. Every saved image carries this "Independent forecast" label; it can't be turned off. The source credit under the map adds that it is not a National Weather Service product; in a customized layout you can hide that credit, and the checklist says so when you do.
         </p>
       </div>
       <div className="space-y-2">
@@ -100,20 +101,17 @@ export function ForecastDetails({ fx, brandName, onNext }) {
           ['validFrom', 'Valid from'],
           ['validTo', 'Valid to'],
         ].map(([k, l]) => (
-          <label key={k} className="flex items-center gap-2 text-xs text-slate-300">
-            <span className="w-16 shrink-0 text-slate-400">{l}</span>
-            <input type="datetime-local" value={t[k] || ''} onChange={(e) => setT({ [k]: e.target.value })} className={`${smallInput} flex-1`} aria-label={l} />
-          </label>
+          <TimeField key={k} k={k} label={l} t={t} setT={setT} />
         ))}
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={chip(false)} onClick={() => setT({ issued: nowWall() })} title="Sets the issue time to now (to the quarter hour)">
+          <button type="button" className={chip(false)} onClick={() => setT(issuedNow())} title="Sets the issue time to now (to the quarter hour)">
             Issued now
           </button>
-          <button type="button" className={chip(false)} onClick={() => t.issued && setT({ validFrom: t.issued })} disabled={!t.issued}>
+          <button type="button" className={chip(false)} onClick={() => t.issued && setT(addHours('issued', 0, 'validFrom'))} disabled={!timeOf(t, 'issued')}>
             Valid from issue time
           </button>
           {[12, 24, 48, 72].map((h) => (
-            <button key={h} type="button" className={chip(false)} disabled={!t.validFrom} onClick={() => setT({ validTo: addHours(t.validFrom, h) })}>
+            <button key={h} type="button" className={chip(false)} disabled={!timeOf(t, 'validFrom')} onClick={() => setT(addHours('validFrom', h, 'validTo'))}>
               {h} hours
             </button>
           ))}
@@ -131,6 +129,38 @@ export function ForecastDetails({ fx, brandName, onNext }) {
         )}
       </div>
     </>
+  );
+}
+
+// One of the forecast's times. A time the clocks skip for daylight saving is
+// named as the problem; one they show twice says which it is and lets you pick.
+function TimeField({ k, label, t, setT }) {
+  const note = wallNote(t, k);
+  const id = React.useId();
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-xs text-slate-300">
+        <span className="w-16 shrink-0 text-slate-400">{label}</span>
+        <input type="datetime-local" value={t[k] || ''} onChange={(e) => setT({ [k]: e.target.value, later: { ...(t.later || {}), [k]: false } })} className={`${smallInput} flex-1 ${note.error ? 'border-red-400/70' : ''}`} aria-label={label} aria-invalid={!!note.error} aria-describedby={note.error || note.note ? id : undefined} />
+      </label>
+      {note.error && (
+        <p id={id} className="ml-[4.5rem] mt-1 text-[11px] leading-snug text-red-300" role="alert">
+          {note.error}
+        </p>
+      )}
+      {note.note && (
+        <div id={id} className="ml-[4.5rem] mt-1 text-[11px] leading-snug text-amber-200">
+          {note.note}
+          <span className="ml-1 inline-flex gap-1" role="group" aria-label={`Which ${label.toLowerCase()} time`}>
+            {note.choices.map((abbr, i) => (
+              <button key={i} type="button" className={chip(note.which === i)} aria-pressed={note.which === i} onClick={() => setT({ later: { ...(t.later || {}), [k]: i === 1 } })}>
+                {i ? 'Second' : 'First'} ({abbr})
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -907,10 +937,13 @@ export function ForecastMap({ fx }) {
 }
 
 // What stands between the forecast and a saved image.
+// Errors block saving; warnings don't (a note on what the file will or won't have), so
+// with only warnings it is ready to save, and says so above them.
 export function ForecastChecklist({ problems }) {
   if (!problems.errors.length && !problems.warnings.length) return <p className="text-xs text-emerald-300">Ready to save: valid times, designation and legend are in place.</p>;
   return (
     <div className="space-y-1">
+      {!problems.errors.length && <p className="text-xs text-emerald-300">Ready to save: valid times, designation and legend are in place.</p>}
       {problems.errors.map((e) => (
         <p key={e} className="text-xs leading-snug text-red-300">
           {e}
@@ -927,7 +960,10 @@ export function ForecastChecklist({ problems }) {
 
 // ---------- official reference layers
 
-export function ForecastReferences({ fx }) {
+// layout: a customized forecast's maps ({ maps: [{ id, name, locked, refs: [{ id, opacity }] }], set(refId, on, opacity) }).
+// Then the image has what those maps have, so these controls show and set the maps'
+// layers (every map with the forecast on it); otherwise they set the forecast's own.
+export function ForecastReferences({ fx, layout = null }) {
   const { doc, update } = fx;
   const prefOf = (id) => doc.refs.find((r) => r.id === id);
   const set = (id, patch) =>
@@ -937,13 +973,31 @@ export function ForecastReferences({ fx }) {
       return { ...d, refs };
     });
   const groups = [...new Set(REFERENCES.map((r) => r.group))];
-  const on = doc.refs.filter((r) => r.on);
+  // On a customized layout: on which maps a layer is.
+  const mapsWith = (id) => (layout ? layout.maps.filter((m) => m.refs.some((r) => r.id === id)) : []);
+  const isOn = (id) => (layout ? mapsWith(id).length > 0 : !!prefOf(id)?.on);
+  const opacityOf = (id) => (layout ? mapsWith(id)[0]?.refs.find((r) => r.id === id)?.opacity : prefOf(id)?.opacity) ?? (id === 'radar' ? 0.85 : id === 'satellite' ? 1 : 0.5);
+  const toggle = (id, on) => {
+    set(id, { on }); // (also what's drawn while you edit)
+    layout?.set(id, on, opacityOf(id));
+  };
+  const setOpacity = (id, v) => {
+    set(id, { opacity: v });
+    layout?.set(id, true, v);
+  };
+  const anyOn = layout ? layout.maps.some((m) => m.refs.length) : doc.refs.some((r) => r.on);
   return (
     <>
       <p className="text-[11px] leading-snug text-slate-500">
         Official products to compare against while you draw. They are read-only, load from NOAA each time, and keep their own source and issue time, which are printed on the image whenever they're in it. They are never part of your forecast or your legend.
       </p>
-      {on.length > 0 && (
+      {layout && (
+        <p className="rounded-md bg-sky-400/10 px-2 py-1.5 text-[11px] leading-snug text-sky-200">
+          In this customized layout, what's on the {layout.maps.length === 1 ? 'map' : 'maps'} is what's in the saved image. A layer checked here goes on {layout.maps.length === 1 ? `"${layout.maps[0].name}"` : `all ${layout.maps.length} forecast maps`}; select a map to change its layers on their own.
+          {layout.maps.some((m) => m.locked) ? ' Locked maps are left as they are.' : ''}
+        </p>
+      )}
+      {anyOn && (
         <button type="button" className={chip(false)} onClick={fx.refreshRefs}>
           Load the newest versions
         </button>
@@ -954,25 +1008,32 @@ export function ForecastReferences({ fx }) {
           <ul className="space-y-1">
             {REFERENCES.filter((r) => r.group === g).map((r) => {
               const p = prefOf(r.id);
+              const on = isOn(r.id);
               const status = fx.refStatus[r.id];
+              const data = fx.refData.find((x) => x.id === r.id) || null;
+              const where = layout && on && layout.maps.length > 1 ? mapsWith(r.id) : null;
               return (
-                <li key={r.id} className={`rounded-md ${p?.on ? 'border border-slate-700 bg-slate-900/60 p-1.5' : ''}`}>
+                <li key={r.id} className={`rounded-md ${on ? 'border border-slate-700 bg-slate-900/60 p-1.5' : ''}`}>
                   <label className="flex items-center gap-2 text-xs text-slate-200">
-                    <input type="checkbox" checked={!!p?.on} onChange={(e) => set(r.id, { on: e.target.checked })} />
+                    <input type="checkbox" checked={on} onChange={(e) => toggle(r.id, e.target.checked)} />
                     <span className="flex-1">{r.label}</span>
-                    {p?.on && status === 'loading' && <span className="text-[10px] text-slate-500">Loading...</span>}
+                    {on && status === 'loading' && <span className="text-[10px] text-slate-500">Loading...</span>}
                   </label>
-                  {p?.on && status && status !== 'loading' && <p className="mt-1 text-[11px] text-amber-200">{status}</p>}
-                  {p?.on && (
+                  {on && status && status !== 'loading' && <p className="mt-1 text-[11px] text-amber-200">Couldn&apos;t load: {status}</p>}
+                  {on && data?.empty && <p className="mt-1 text-[11px] text-slate-400">Nothing to show: {data.empty} It isn&apos;t drawn or credited.</p>}
+                  {on && (
                     <div className="mt-1.5 space-y-1 pl-5">
                       <Row label={r.id === 'satellite' ? 'Strength' : 'Opacity'}>
-                        <input type="range" min="0.1" max="1" step="0.05" value={p.opacity ?? 0.5} onChange={(e) => set(r.id, { opacity: Number(e.target.value) })} className="flex-1 accent-sky-400" aria-label={`${r.label} opacity`} />
+                        <input type="range" min="0.1" max="1" step="0.05" value={opacityOf(r.id)} onChange={(e) => setOpacity(r.id, Number(e.target.value))} className="flex-1 accent-sky-400" aria-label={`${r.label} opacity`} />
                       </Row>
-                      <label className="flex items-center gap-2 text-[11px] text-slate-400">
-                        <input type="checkbox" checked={p.inExport !== false} onChange={(e) => set(r.id, { inExport: e.target.checked })} />
-                        In the saved image (off: only while you draw)
-                      </label>
-                      {(fx.refData.find((x) => x.id === r.id) || null)?.credit && <p className="text-[10px] leading-snug text-slate-500">{fx.refData.find((x) => x.id === r.id).credit}</p>}
+                      {where && <p className="text-[11px] text-slate-400">On {where.length === layout.maps.length ? `all ${where.length} maps` : `${where.map((m) => `"${m.name}"`).join(', ')} (${where.length} of ${layout.maps.length} maps)`}</p>}
+                      {!layout && (
+                        <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                          <input type="checkbox" checked={p?.inExport !== false} onChange={(e) => set(r.id, { inExport: e.target.checked })} />
+                          In the saved image (off: only while you draw)
+                        </label>
+                      )}
+                      {data?.credit && <p className="text-[10px] leading-snug text-slate-500">{data.credit}</p>}
                     </div>
                   )}
                 </li>

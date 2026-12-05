@@ -151,7 +151,7 @@ export function MapSection({ el, set, map }) {
               </button>
             </div>
             <p className={`text-[11px] ${p.status === 'failed' ? 'text-amber-200' : 'text-slate-500'}`} role="status">
-              {p.status === 'loading' ? 'Loading...' : p.status === 'failed' ? `Not shown: ${p.error}` : p.data?.credit || 'Shown'}
+              {p.status === 'loading' ? 'Loading...' : p.status === 'failed' ? `Not loaded: ${p.error} Saving will ask whether to leave it out or try again.` : p.status === 'empty' ? `Nothing to show: ${p.why} It isn't drawn or credited.` : p.data?.credit || 'Shown'}
             </p>
             {map.pin && (
               <div className="flex flex-wrap items-center gap-1.5">

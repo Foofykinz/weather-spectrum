@@ -49,7 +49,7 @@ const FEATURES = [
   },
   {
     title: 'Clearly your own forecast',
-    text: 'Every image says "Independent forecast" or "Forecast by" your name, with the issue and valid times and the time zone, and a note that it is not a National Weather Service product. Those lines are always on top, so a logo or box can never cover them.',
+    text: 'Every image says "Independent forecast" or "Forecast by" your name, with the issue and valid times and the time zone. Those lines are always on top, so a logo or box can never cover them. The source credit also notes that it is not a National Weather Service product; if you customize the layout, that credit is yours to keep or hide.',
   },
   {
     title: 'Official products for comparison',
