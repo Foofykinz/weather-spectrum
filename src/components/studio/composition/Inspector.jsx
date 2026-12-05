@@ -22,6 +22,29 @@ const sec = (v) => `${v.toFixed(1)} s`;
 // and keyframes. motion: { keyTime(el) -> the moment on its clock the preview
 // is on, or null; span(el) -> { start, len } of its clock in the video;
 // seek(t); viewNow(el) -> a map's view on screen }.
+// A small sample of an entrance or exit: a block that moves the same way when you point at it
+// (still for anyone who asks for reduced motion).
+const SAMPLE_CSS = `
+.ws-ms{position:relative;width:26px;height:20px;border-radius:4px;background:#0f172a;border:1px solid #334155;overflow:hidden;flex-shrink:0}
+.ws-ms i{position:absolute;left:7px;top:5px;width:10px;height:8px;border-radius:2px;background:#38bdf8}
+.ws-ms:hover i,label:hover .ws-ms i{animation:var(--a) 0.9s ease-out infinite}
+@keyframes ws-in-fade{from{opacity:0}to{opacity:1}} @keyframes ws-in-rise{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
+@keyframes ws-in-drop{from{transform:translateY(-10px);opacity:0}to{transform:none;opacity:1}} @keyframes ws-in-left{from{transform:translateX(-14px)}to{transform:none}}
+@keyframes ws-in-right{from{transform:translateX(14px)}to{transform:none}} @keyframes ws-in-pop{from{transform:scale(0.2)}70%{transform:scale(1.15)}to{transform:none}}
+@keyframes ws-in-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes ws-out-fade{to{opacity:0}} @keyframes ws-out-rise{to{transform:translateY(-10px);opacity:0}} @keyframes ws-out-drop{to{transform:translateY(10px);opacity:0}}
+@keyframes ws-out-left{to{transform:translateX(-14px)}} @keyframes ws-out-right{to{transform:translateX(14px)}} @keyframes ws-out-pop{to{transform:scale(0.1)}}
+@media (prefers-reduced-motion: reduce){.ws-ms i{animation:none!important}}`;
+function MotionSample({ kind, side }) {
+  if (kind === 'none') return <span className="ws-ms opacity-40" aria-hidden="true"><style>{SAMPLE_CSS}</style><i /></span>;
+  return (
+    <span className="ws-ms" style={{ '--a': `ws-${side}-${kind}` }} aria-hidden="true" title="Point here to see the motion">
+      <style>{SAMPLE_CSS}</style>
+      <i />
+    </span>
+  );
+}
+
 function MotionSection({ el, editor, motion }) {
   const A = editor.actions;
   const an = el.anim || {};
@@ -40,6 +63,13 @@ function MotionSection({ el, editor, motion }) {
             </option>
           ))}
         </select>
+        {/* What the motion looks like (a small sample that moves on hover), and the real thing on the canvas. */}
+        <MotionSample kind={spec?.kind || 'none'} side={side} />
+        {motion.preview && (
+          <button type="button" className={chipCls(false)} disabled={!spec || spec.kind === 'none'} onClick={() => motion.preview(el, side, spec)} title={`Plays how it ${side === 'in' ? 'comes in' : 'goes out'} on the preview`}>
+            Preview
+          </button>
+        )}
       </label>
       {spec && spec.kind !== 'none' && <Slider label="Taking" value={spec.dur || 0.6} min={0.2} max={3} step={0.1} onChange={(v) => A.setAnim(el.id, { [side]: { ...spec, dur: v } })} show={sec} />}
     </div>

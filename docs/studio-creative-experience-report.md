@@ -73,6 +73,15 @@ Screenshots of the implemented interface, all taken from the running app, are in
   - One-time tips for forecast drawing and for motion in videos.
 - **Phone top bar:** Home and the three studio tabs share one row; the project name and actions are on the next.
 
+## 3b. Video (M7, second pass)
+
+- **Storyboard** over the timeline: one card per scene, with a picture drawn from the video itself, the scene's number, length and name. The current scene is highlighted, clicking a card goes to that scene, and a link leads to the Scenes section to add, reorder or trim. Pictures are made about 0.7 s after edits settle, never while playing or saving, and take 33 to 88 ms (measured on On this day, Top 3, Radar loop and Tracks).
+- **Motion samples and Preview:**
+  - Next to "Comes in" and "Goes out", a small sample moves the way the chosen motion does when you point at it. It stays still for anyone who asks for reduced motion.
+  - **Preview** plays that element's entrance or exit on the canvas, then pauses.
+  - Keyframes stay where they were, for advanced use.
+  - Screenshot: docs/studio-creative-experience/storyboard-desktop.jpg.
+
 ## 4. Existing features made easier to find
 
 Without rebuilding anything:
@@ -180,7 +189,7 @@ Not run this pass: forecast-m6 (an every-template sweep and performance check) a
 
 ## 12. Not done, and why (ordered as the next work)
 
-1. **Video (M7):** storyboard thumbnails, motion previews before choosing, start and end views for camera moves. The timeline and scenes already exist; what's missing is the scene-thumbnail renderer and preview UI.
+1. **Video (M7), the rest:** start and end views for camera moves, clearer footage-as-scene vs overlay wording, and the caption source explained. (The storyboard and motion previews are done.)
 2. **Mobile editing (M8):** a bottom-sheet inspector organized by Data, Design, Elements, Layers, Media and Brand. The current bar is Library, Properties and Export. This needs real-device testing.
 3. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
 4. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.

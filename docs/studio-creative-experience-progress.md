@@ -11,7 +11,7 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 | 4 Editor | Partly done: the mode bar; statistics now say they're editable; one-time tips (see below) |
 | 5 Gallery | Done for statistics (10 designs made by Studio) and the Studio-made samples (8); video examples not done (see "Not done") |
 | 6 Forecast and statistics | Statistics questions on home (8). Forecast steps: the existing ForecastGuide is kept as is |
-| 7 Video | Not started beyond lessons and home pathways (see "Not done") |
+| 7 Video | In progress. Done: a storyboard over the timeline (each scene's picture from the video, its number, length and name; click to go there; a link to the Scenes section), motion samples, and Preview for entrances and exits. Next: start and end views for camera moves, footage-as-scene vs overlay wording, the caption source explained in the Captions section |
 | 8 Mobile | Home and intro checked at 390 px (emulated); the existing phone drawers are unchanged |
 | 9 Polish and report | Report written; regression results in the report |
 
@@ -41,6 +41,8 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5: baseline, inventory and plan. M1 to M3 and the gallery built (commit cbf5616). M4 so far: statistics editable note, style swatches, one-time tips, and the mode bar floating over the canvas (it moved the map while drawing; caught by forecast-m1 and fixed). The forecast tip moved to the panel (it pushed the map down; caught by forecast-m4). Final run: 26 browser suites and 7 unit suites green; see the report.
 - Earlier entry: studio-home 29/29; studio-tour 29/29 after the change. Gallery pictures made: 12 (10 gallery, plus 2 intro-only looks).
+
+- December 5 (after the push of ab8355a): M7 storyboard and motion previews. Storyboard pictures are drawn about 0.7 s after edits settle, in 33 to 88 ms (measured on 4 templates). studio-home 35/35; composition-b, e, f, inline-text, studio-audit and studio-qa all pass.
 
 ## Not done (with reasons)
 

@@ -1306,11 +1306,26 @@ function StudioEditor({ initial = null }) {
     }
   };
   // The inspector's Motion: an element's clock, and going to a moment.
+  const previewStop = useRef(0);
   const motionApi = {
     keyTime,
     span: (el) => (el.scene ? sceneSpan(el.scene) : null) || { start: 0, len: duration },
     seek: (t) => seek(t),
     viewNow: (el) => viewOfMap(el),
+    // Plays an element's entrance (from its start) or exit (up to its end) on the preview, then pauses.
+    preview: (el, side, spec) => {
+      const sp = (el.scene ? sceneSpan(el.scene) : null) || { start: 0, len: duration };
+      const dur = spec?.dur || 0.6;
+      const from = side === 'in' ? sp.start : Math.max(sp.start, sp.start + sp.len - dur - 0.5);
+      stop();
+      seek(from);
+      play({ from });
+      clearTimeout(previewStop.current);
+      previewStop.current = setTimeout(() => {
+        stop();
+        setTime((t) => t + 1e-6); // (the Play button shows again)
+      }, (dur + 0.9) * 1000);
+    },
   };
   const mapApi = {
     products: (el) => panelProducts(el),
@@ -5890,6 +5905,34 @@ function StudioEditor({ initial = null }) {
     </div>
   );
 
+  // The storyboard (M7): each scene's picture, drawn from the video itself a little after the scene
+  // starts, once edits settle (not while playing or saving). Drawn in one go and the preview put
+  // back, so nothing flickers.
+  const sceneLabel = (it) => (it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]);
+  const boardItems = isVideo && !thumbMode && comp ? comp.items : null;
+  const boardSig = boardItems && imageryReady ? `${boardItems.map((it) => `${it.uid}:${it.start.toFixed(2)}:${it.len.toFixed(2)}`).join('|')}|${vFormat}|${snapVer}` : '';
+  const [board, setBoard] = useState({ sig: '', thumbs: [] });
+  useEffect(() => {
+    if (!boardSig) return undefined;
+    const id = setTimeout(() => {
+      const c = canvas.current;
+      if (!c || playing.current || recording != null || !comp) return;
+      const t0 = clock.current ?? 0;
+      const w = 176;
+      const h = Math.round((w * c.height) / c.width);
+      const thumbs = comp.items.map((it) => {
+        drawAt(it.start + Math.min(it.len * 0.6, Math.max(0, it.len - 0.05)), true);
+        const o = document.createElement('canvas');
+        o.width = w;
+        o.height = h;
+        o.getContext('2d').drawImage(c, 0, 0, w, h);
+        return o.toDataURL('image/jpeg', 0.72);
+      });
+      drawAt(t0);
+      setBoard({ sig: boardSig, thumbs });
+    }, 700);
+    return () => clearTimeout(id);
+  }, [boardSig]); // eslint-disable-line react-hooks/exhaustive-deps
   // The editing mode that's on, for the mode bar over the canvas (docs/studio-creative-experience-plan.md, M1).
   const fcTool = isForecast && fx.doc ? fx.editor.state.tool : null;
   const activeMode = inlineEdit
@@ -6231,7 +6274,40 @@ function StudioEditor({ initial = null }) {
                   </>
                 )}
               </div>
-              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind] }))} />
+              {/* Storyboard: the scenes in order, each with its picture, name and length; click one to go there. */}
+              {!thumbMode && comp && (
+                <div className="space-y-1" data-storyboard>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-300">Storyboard</span>
+                    <span className="text-[11px] text-slate-500">
+                      {comp.items.length} {comp.items.length === 1 ? 'scene' : 'scenes'}, {stamp(Math.round(duration))}
+                    </span>
+                    <span className="flex-1" />
+                    <button type="button" className="text-xs font-semibold text-sky-300 hover:text-sky-200" onClick={() => document.querySelector('[data-section="scenes"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>
+                      Add, reorder or trim scenes
+                    </button>
+                  </div>
+                  <ol className="flex gap-2 overflow-x-auto pb-1" aria-label="Scenes">
+                    {comp.items.map((it, i) => {
+                      const on = time >= it.start && time < it.start + it.len;
+                      const pic = board.thumbs[i];
+                      return (
+                        <li key={it.uid} className="shrink-0">
+                          <button type="button" onClick={() => seek(it.start + 0.01)} aria-current={on ? 'true' : undefined} className={`block w-[88px] overflow-hidden rounded-md border text-left ${on ? 'border-sky-400 ring-1 ring-sky-400' : 'border-slate-700 hover:border-slate-500'}`} title={`Scene ${i + 1}: ${sceneLabel(it)}, ${it.len.toFixed(1)} s. Click to go there.`}>
+                            <span className="relative block bg-slate-900" style={{ aspectRatio: `${vSize[0]} / ${vSize[1]}` }}>
+                              {pic && <img src={pic} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+                              <span className="absolute left-1 top-1 rounded bg-black/70 px-1 text-[10px] font-semibold text-white">{i + 1}</span>
+                              <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] tabular-nums text-white">{it.len.toFixed(1)} s</span>
+                            </span>
+                            <span className="block truncate px-1.5 py-1 text-[10px] font-medium text-slate-200">{sceneLabel(it)}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              )}
+              <Timeline script={script} cues={captions && !thumbMode ? cues : null} duration={duration} time={time} onSeek={seek} current={current} onCueTime={(c, from, to) => setCue(c, { from, to })} audio={thumbMode ? null : audioRows} onAudioMove={(k, from) => setTrack(k, { start: from })} scenes={thumbMode ? null : comp?.items.map((it) => ({ ...it, label: sceneLabel(it) }))} />
               <input
                 type="range"
                 min="0"

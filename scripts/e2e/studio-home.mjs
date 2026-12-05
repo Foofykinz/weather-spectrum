@@ -124,6 +124,29 @@ try {
   await b.sleep(200);
   ok('mode bar: Done leaves the mode', !(await text('Editing map view')));
 
+  // Video: the storyboard (each scene's picture, name and length; click to go there) and motion previews.
+  await b.goto(`${BASE}/studio?template=onthisday&format=9x16`);
+  await b.waitFor(`document.querySelectorAll('[data-storyboard] li').length > 1`, 60000).catch(() => {});
+  await b.waitFor(`[...document.querySelectorAll('[data-storyboard] li')].every((li) => li.querySelector('img'))`, 30000).catch(() => {});
+  const sb = await b.eval(`(() => { const lis = [...document.querySelectorAll('[data-storyboard] li')]; return { n: lis.length, pics: lis.filter((li) => li.querySelector('img')?.src.startsWith('data:image/jpeg')).length, scenes: __studio.timeline()?.items?.length }; })()`);
+  ok('storyboard: one card per scene, each with a picture from the video', sb.n > 1 && sb.n === sb.scenes && sb.pics === sb.n, JSON.stringify(sb));
+  const second = await b.eval(`__studio.timeline().items[1].start`);
+  await b.eval(`document.querySelectorAll('[data-storyboard] li button')[1].click()`);
+  await b.sleep(300);
+  ok('storyboard: clicking a scene goes to it', Math.abs((await b.eval(`__studio.clock()`)) - second) < 0.2 && (await b.eval(`document.querySelectorAll('[data-storyboard] li button')[1].getAttribute('aria-current')`)) === 'true');
+  await b.eval(`(() => { const t = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Elements'); t?.click(); return 1; })()`);
+  await b.sleep(300);
+  await b.eval(`(() => { const x = [...document.querySelectorAll('aside button')].find((e) => e.textContent.includes('Big, bold title')); x?.click(); return !!x; })()`);
+  await b.waitFor(`!!document.querySelector('select[aria-label="Comes in"]')`, 8000).catch(() => {});
+  await b.eval(`(() => { const s = document.querySelector('select[aria-label="Comes in"]'); const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, 'rise'); s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+  await b.sleep(300);
+  const pv = await b.eval(`(() => { const x = [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Preview' && e.closest('label')?.textContent.includes('Comes in')); return x ? (x.disabled ? 'disabled' : (x.click(), 'clicked')) : 'missing'; })()`);
+  await b.sleep(400);
+  const playingNow = await b.eval(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Pause')`);
+  ok('motion: an entrance has a sample and plays on the canvas with Preview', pv === 'clicked' && playingNow && (await b.eval(`!!document.querySelector('.ws-ms')`)), `${pv} ${playingNow}`);
+  await b.sleep(2000);
+  ok('motion: the preview stops by itself', await b.eval(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Play')`));
+
   // Phone: home works touch-first.
   ok('no uncaught errors', crashes().length === 0, crashes().slice(0, 2).join(' | '));
 } catch (e) {
