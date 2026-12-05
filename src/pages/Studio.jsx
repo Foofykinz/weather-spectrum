@@ -1,5 +1,5 @@
 import { hatchFor } from '../studio/hatch';
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X, Home } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
@@ -16,6 +16,12 @@ import { loadTornadoDays, latestTrackDay } from '../studio/tornadoTracks';
 import { buildTracksReel } from '../studio/tracksReel';
 import { paced } from '../studio/pacing';
 import { baseScenes, defaultItems, compose, minLen, newUid, TRANSITIONS, CARD_KINDS, CAMERA_MODES } from '../studio/scenes';
+// What each scene camera does, in a line under its buttons.
+const CAMERA_HELP = {
+  auto: "The template's own camera moves.",
+  adjust: "The template's moves, shifted and zoomed by you.",
+  custom: 'Your own move: frame the first and last view and Studio glides between them.',
+};
 import { drawThumbnail, TW, TH, THUMB_LAYOUTS, THUMB_DEFAULTS } from '../studio/thumbnail';
 import {
   loadSevere, buildSeverePost, loadRain, buildRainPost, RAIN_PERIODS, loadFlood, buildFloodPost, loadSnow, buildSnowPost, SNOW_KINDS, loadTemps, buildTempsPost,
@@ -1326,6 +1332,17 @@ function StudioEditor({ initial = null }) {
         setTime((t) => t + 1e-6); // (the Play button shows again)
       }, (dur + 0.9) * 1000);
     },
+  };
+  // Plays part of the video on the preview (a camera move, say), then pauses at its end.
+  const playSpan = (from, len) => {
+    stop();
+    seek(from);
+    play({ from });
+    clearTimeout(previewStop.current);
+    previewStop.current = setTimeout(() => {
+      stop();
+      setTime((t) => t + 1e-6);
+    }, (len + 0.15) * 1000);
   };
   const mapApi = {
     products: (el) => panelProducts(el),
@@ -4127,6 +4144,9 @@ function StudioEditor({ initial = null }) {
         </button>
         <span className="text-[11px] text-slate-500">Burned into the video</span>
       </div>
+      <p className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-1.5 text-[11px] leading-snug text-slate-400" data-caption-source>
+        <span className="font-semibold text-slate-200">Where they come from:</span> the lines in Hook and script, timed to the video. They aren&apos;t a transcription of your voice. Recorded a voiceover? &ldquo;Line up captions with my voice&rdquo; in Audio moves them to where you speak.
+      </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="w-14 text-xs text-slate-400">Style</span>
         {CAPTION_PRESETS.map(([v, l]) => (
@@ -4214,7 +4234,7 @@ function StudioEditor({ initial = null }) {
         )}
       </div>
       <p className="text-[11px] leading-snug text-slate-500">
-        Made from the script and timed to it, not a transcription of your voice. Drag a caption on the timeline to move it, or drag its edge to change its length. Edit a script line and its captions follow (your edits to that line's captions are set aside).
+        Drag a caption on the timeline to move it, or drag its edge to change its length. Edit a script line and its captions follow (your edits to that line's captions are set aside).
       </p>
     </div>
   );
@@ -4746,6 +4766,13 @@ function StudioEditor({ initial = null }) {
       for (const it of comp.items) {
         comp.draw(c.getContext('2d'), it.start + it.len * 0.6);
         out[it.uid] = previewOf(c, 72);
+        // A "start and end" camera move: its first and last views, so you can see the move without playing it.
+        if (it.type === 'scene' && it.cam?.mode === 'custom') {
+          comp.draw(c.getContext('2d'), it.start + 0.01);
+          out[`${it.uid}:start`] = previewOf(c, 96);
+          comp.draw(c.getContext('2d'), it.start + it.len - 0.02);
+          out[`${it.uid}:end`] = previewOf(c, 96);
+        }
       }
       redrawNow.current?.(); // the preview back as it is now (the time may have moved since this was scheduled)
       setSceneThumbs(out);
@@ -4775,8 +4802,8 @@ function StudioEditor({ initial = null }) {
         <button type="button" className={chip(false)} onClick={() => addCard('outro')}>
           Add outro
         </button>
-        <button type="button" className={chip(false)} onClick={() => addClip('scene')} title="Your own video, as a scene after the one the preview is on">
-          Add clip
+        <button type="button" className={chip(false)} onClick={() => addClip('scene')} title="Your own video, full frame, as a scene of its own after the one the preview is on">
+          Add footage scene
         </button>
         <button type="button" className={chip(false)} onClick={() => addLayout()} title="A scene of your own elements, after the one the preview is on">
           Add your scene
@@ -4815,6 +4842,10 @@ function StudioEditor({ initial = null }) {
           </button>
         )}
       </div>
+      <p className="text-[11px] leading-snug text-slate-500" data-footage-help>
+        Your own video can go in two ways: <span className="text-slate-300">a footage scene</span> plays full frame between scenes (here);{' '}
+        <span className="text-slate-300">footage in a box</span> plays over the picture, from the moment the preview is on (Elements, Add).
+      </p>
       <ol className="space-y-2" aria-label="Scenes">
         {comp.items.map((it, k) => {
           const on = time >= it.start && time < it.start + it.len;
@@ -4828,7 +4859,7 @@ function StudioEditor({ initial = null }) {
                 </button>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-slate-100" title={sc ? sc.label : it.type === 'clip' ? it.name : it.title}>
-                    {k + 1}. {sc ? sc.label : it.type === 'clip' ? `Your clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]}
+                    {k + 1}. {sc ? sc.label : it.type === 'clip' ? `Your footage: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]}
                   </p>
                   <p className="text-[11px] tabular-nums text-slate-500">
                     {stamp(Math.floor(it.start))} to {stamp(Math.floor(it.start + it.len))}, {it.len.toFixed(1)} s{sc && it.speed !== 1 ? `, ${it.speed > 1 ? 'faster' : 'slower'} than the template` : ''}
@@ -4893,6 +4924,9 @@ function StudioEditor({ initial = null }) {
                       {l}
                     </button>
                   ))}
+                  <span className="basis-full pl-12 text-[11px] leading-snug text-slate-500" data-cam-help>
+                    {CAMERA_HELP[it.cam?.mode || 'auto']}
+                  </span>
                 </div>
               )}
               {sc && it.cam?.mode === 'adjust' && (
@@ -4911,32 +4945,58 @@ function StudioEditor({ initial = null }) {
                 </div>
               )}
               {sc && it.cam?.mode === 'custom' && (
-                <div className="mt-1 flex flex-wrap items-center gap-1 pl-12">
-                  {[
-                    ['start', 'Frame the start', it.start + 0.01],
-                    ['end', 'Frame the end', it.start + it.len - 0.02],
-                  ].map(([key, l, at]) => (
+                <div className="mt-1 space-y-1.5 pl-12" data-cam-move>
+                  <div className="flex items-stretch gap-1.5">
+                    {[
+                      ['start', 'Start view', 'Frame the start', it.start + 0.01],
+                      ['end', 'End view', 'Frame the end', it.start + it.len - 0.02],
+                    ].map(([key, title, l, at], i) => (
+                      <Fragment key={key}>
+                        {i === 1 && (
+                          <span className="self-center text-xs text-slate-500" aria-hidden="true">
+                            to
+                          </span>
+                        )}
+                        <div className={`min-w-0 flex-1 rounded border p-1 ${camMode && camScene?.uid === it.uid && customKey === key ? 'border-sky-400/70 bg-sky-400/10' : 'border-slate-700/80'}`} data-cam-view={key}>
+                          <div className="mx-auto mb-1 h-24 max-w-full overflow-hidden rounded-sm bg-slate-800" style={{ aspectRatio: `${vSize[0]} / ${vSize[1]}` }}>
+                            {sceneThumbs[`${it.uid}:${key}`] && <img src={sceneThumbs[`${it.uid}:${key}`]} alt={`${title} of scene ${k + 1}`} className="h-full w-full object-cover" />}
+                          </div>
+                          <button
+                            type="button"
+                            className={`${smallBtn} w-full ${camMode && camScene?.uid === it.uid && customKey === key ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`}
+                            onClick={() => {
+                              setCamKey(key);
+                              seek(at);
+                              setCamMode(true);
+                            }}
+                          >
+                            {l}
+                          </button>
+                        </div>
+                      </Fragment>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-slate-400">Pace</span>
+                    {[
+                      ['smooth', 'Smooth'],
+                      ['linear', 'Steady'],
+                    ].map(([v, l]) => (
+                      <button key={v} type="button" className={`${smallBtn} ${(it.cam.ease || 'smooth') === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setItem(it.uid, { cam: { ...it.cam, ease: v } })}>
+                        {l}
+                      </button>
+                    ))}
                     <button
-                      key={key}
                       type="button"
-                      className={`${smallBtn} ${camMode && camScene?.uid === it.uid && customKey === key ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`}
+                      className={smallBtn}
                       onClick={() => {
-                        setCamKey(key);
-                        seek(at);
-                        setCamMode(true);
+                        setCamMode(false);
+                        playSpan(it.start, it.len);
                       }}
                     >
-                      {l}
+                      Play the move
                     </button>
-                  ))}
-                  {[
-                    ['smooth', 'Smooth'],
-                    ['linear', 'Steady'],
-                  ].map(([v, l]) => (
-                    <button key={v} type="button" className={`${smallBtn} ${(it.cam.ease || 'smooth') === v ? 'border-sky-400/70 bg-sky-400/15 text-sky-200' : ''}`} onClick={() => setItem(it.uid, { cam: { ...it.cam, ease: v } })}>
-                      {l}
-                    </button>
-                  ))}
+                  </div>
                 </div>
               )}
               {k > 0 && (
@@ -5429,8 +5489,8 @@ function StudioEditor({ initial = null }) {
           Image
         </button>
         {isVideo && (
-          <button type="button" className={chip(false)} onClick={() => addClip('layer')} disabled={!!addBlocked} title="Your own video in a box over the picture, from the moment the preview is on">
-            Clip
+          <button type="button" className={chip(false)} onClick={() => addClip('layer')} disabled={!!addBlocked} title="Your own video in a box over the picture, from the moment the preview is on (a footage scene, full frame, is in Scenes)">
+            Footage in a box
           </button>
         )}
         <input ref={layerFile} type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLayerImage} className="hidden" aria-label="Layer image" />
@@ -5908,7 +5968,7 @@ function StudioEditor({ initial = null }) {
   // The storyboard (M7): each scene's picture, drawn from the video itself a little after the scene
   // starts, once edits settle (not while playing or saving). Drawn in one go and the preview put
   // back, so nothing flickers.
-  const sceneLabel = (it) => (it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Clip: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]);
+  const sceneLabel = (it) => (it.type === 'scene' ? it.scene.label : it.type === 'clip' ? `Footage: ${it.name}` : it.type === 'layout' ? it.name || 'Your scene' : CARD_KINDS[it.kind]);
   const boardItems = isVideo && !thumbMode && comp ? comp.items : null;
   const boardSig = boardItems && imageryReady ? `${boardItems.map((it) => `${it.uid}:${it.start.toFixed(2)}:${it.len.toFixed(2)}`).join('|')}|${vFormat}|${snapVer}` : '';
   const [board, setBoard] = useState({ sig: '', thumbs: [] });

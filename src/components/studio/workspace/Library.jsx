@@ -159,12 +159,12 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
             </button>
             {canClip && (
               <button type="button" disabled={!!addBlocked} onClick={onAddClip} className="rounded-md border border-slate-700/80 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40">
-                Add a video clip
+                Add footage in a box
               </button>
             )}
           </div>
           {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
-          <p className="text-[11px] leading-snug text-slate-500">Your files stay in this browser. PNG, JPG or WebP pictures up to 20 MB; MP4 or WebM clips up to 300 MB.</p>
+          <p className="text-[11px] leading-snug text-slate-500">Your files stay in this browser. PNG, JPG or WebP pictures up to 20 MB; MP4 or WebM clips up to 300 MB.{canClip ? " Footage added here plays in a box over the picture; for a full-frame footage scene, use Scenes." : ""}</p>
           {media && (
             <div className="space-y-1.5">
               <h3 className="text-xs font-semibold text-slate-500">Your files ({media.length})</h3>

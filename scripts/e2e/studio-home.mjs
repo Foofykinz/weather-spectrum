@@ -146,6 +146,19 @@ try {
   ok('motion: an entrance has a sample and plays on the canvas with Preview', pv === 'clicked' && playingNow && (await b.eval(`!!document.querySelector('.ws-ms')`)), `${pv} ${playingNow}`);
   await b.sleep(2000);
   ok('motion: the preview stops by itself', await b.eval(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Play')`));
+  // Video: a camera move's start and end views, footage wording, where captions come from.
+  await b.goto(`${BASE}/studio?template=top3&format=9x16`);
+  await b.waitFor(`document.querySelectorAll('[data-storyboard] li').length > 1`, 60000).catch(() => {});
+  const camBtn = await b.eval(`(() => { const x = [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Start and end'); x?.click(); return !!x; })()`);
+  await b.waitFor(`document.querySelectorAll('[data-cam-view] img').length === 2`, 20000).catch(() => {});
+  const cv = await b.eval(`(() => ({ imgs: document.querySelectorAll('[data-cam-view] img').length, help: [...document.querySelectorAll('[data-cam-help]')].some((x) => x.textContent.includes('first and last view')), frame: [...document.querySelectorAll('[data-cam-move] button')].map((x) => x.textContent.trim()) }))()`);
+  ok('camera: "Start and end" shows the start and end views with what it does', camBtn && cv.imgs === 2 && cv.help && cv.frame.includes('Frame the start') && cv.frame.includes('Frame the end'), JSON.stringify(cv));
+  await b.eval(`[...document.querySelectorAll('[data-cam-move] button')].find((x) => x.textContent.trim() === 'Play the move').click()`);
+  await b.sleep(400);
+  ok('camera: "Play the move" plays it on the preview', await b.eval(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Pause')`));
+  await b.eval(`(() => { const x = [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Pause'); x?.click(); return 1; })()`);
+  ok('footage: a footage scene and footage in a box are told apart', await b.eval(`!!document.querySelector('[data-footage-help]') && [...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Add footage scene')`));
+  ok('captions: say where they come from (the script, not your voice)', await b.eval(`/Hook and script/.test(document.querySelector('[data-caption-source]')?.textContent || '')`));
 
   // Phone: home works touch-first.
   ok('no uncaught errors', crashes().length === 0, crashes().slice(0, 2).join(' | '));
