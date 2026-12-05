@@ -189,8 +189,9 @@ export function eventWords(spec, data) {
 // px: world point -> pixel in c. opts: { mode: 'dark'|'light' }
 export function paintEvents(c, px, data, opts = {}) {
   if (!data?.items) return;
-  const W = c.canvas.width;
-  const H = c.canvas.height;
+  const pr = c.getTransform?.().a || 1; // (a cache drawn at a pixel ratio: sizes in its units)
+  const W = c.canvas.width / pr;
+  const H = c.canvas.height / pr;
   const s = Math.min(W, H) / 1000; // sizes follow the panel
   const cls = eventClasses(data.hazard, opts.mode, opts.colors);
   const inView = ([x, y], pad) => x > -pad && x < W + pad && y > -pad && y < H + pad;

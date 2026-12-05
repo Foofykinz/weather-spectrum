@@ -111,16 +111,28 @@ export function setFrame(kind) {
   }
   US_CAMERA = cameraFor(LOWER_48);
 }
+// The pixel ratio a frame is drawn at: 1 for the preview and videos, 2 for a large image (the
+// frame's units stay the same; every transform back to frame units, the map caches and the map
+// imagery's level follow it, so a 2x image is sharp, not scaled up).
+let PR = 1;
+export const setPixelRatio = (r) => {
+  PR = r > 0 ? r : 1;
+};
+export const pixelRatio = () => PR;
+// Back to drawing in frame units.
+export function toFrame(ctx) {
+  ctx.setTransform(PR, 0, 0, PR, 0, 0);
+}
 // Back to drawing in the column (after something drew in frame pixels).
 export function inColumn(ctx) {
-  ctx.setTransform(COL.s, 0, 0, COL.s, COL.x, COL.y);
+  ctx.setTransform(COL.s * PR, 0, 0, COL.s * PR, COL.x * PR, COL.y * PR);
 }
 // The column's place and scale in the frame (frame pixels = col.x + column pixels * col.s).
 export const columnBox = () => ({ ...COL });
 // Drawing in frame pixels (the map, the badge, bars), whatever the column's place.
 export function absolute(ctx, fn) {
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  toFrame(ctx);
   try {
     return fn();
   } finally {
@@ -335,6 +347,8 @@ function evict() {
 }
 // Resolves when every tile requested so far has arrived (or failed).
 export const tilesSettled = () => Promise.all([...pending]);
+// How many tiles (and radar views) are still on their way.
+export const tilesPending = () => pending.size;
 function tile(url) {
   let t = touch(url);
   if (t) return t;
@@ -360,7 +374,7 @@ function tile(url) {
   evict();
   return t;
 }
-const zoomFor = (cam, max) => Math.max(2, Math.min(max, Math.ceil(Math.log2((cam.k * 360) / 256))));
+const zoomFor = (cam, max) => Math.max(2, Math.min(max, Math.ceil(Math.log2((cam.k * PR * 360) / 256)))); // (finer at a higher pixel ratio)
 function tilesFor(cam, z, mw = MAP.w, mh = MAP.h) {
   const n = 2 ** z;
   const size = 360 / n;
@@ -576,12 +590,17 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const roadsOn = () => (look ? roadKinds.size > 0 : isolated ? !!panel.roads : ROADS);
   const townsOn = () => (look ? !!look.towns : isolated ? !!panel.roads : ROADS);
   const labelColor = look?.labelColor || '#ffffff';
+  // Caches are drawn in map units at the pixel ratio (their transform scales them), and drawn
+  // back at their size in units (the size of a cache in units: its pixels over the ratio).
   const canvasOf = () => {
     const c = document.createElement('canvas');
-    c.width = M.w;
-    c.height = M.h;
-    return { c, ctx: c.getContext('2d') };
+    c.width = Math.trunc(M.w * PR);
+    c.height = Math.trunc(M.h * PR);
+    const ctx = c.getContext('2d');
+    ctx.setTransform(PR, 0, 0, PR, 0, 0);
+    return { c, ctx };
   };
+  const put = (ctx, c, x, y) => ctx.drawImage(c, x, y, c.width / PR, c.height / PR);
   const base = canvasOf();
   const lines = canvasOf();
   const imagery = canvasOf();
@@ -597,10 +616,12 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     const vkey = radarKey(d, cam);
     if (radarViews.has(vkey)) return Promise.resolve();
     if (radarAsked.has(vkey)) return radarAsked.get(vkey);
-    const mw = base.c.width;
+    const mw = base.c.width; // pixels
     const mh = base.c.height;
+    const uw = mw / PR; // map units
+    const uh = mh / PR;
     const lat = (y) => (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
-    const bounds = [[lat(cam.cy - mh / 2 / cam.k), cam.cx - mw / 2 / cam.k], [lat(cam.cy + mh / 2 / cam.k), cam.cx + mw / 2 / cam.k]];
+    const bounds = [[lat(cam.cy - uh / 2 / cam.k), cam.cx - uw / 2 / cam.k], [lat(cam.cy + uh / 2 / cam.k), cam.cx + uw / 2 / cam.k]];
     const job = renderLevel3View(d.radial, bounds, mw, mh)
       .then((img) => {
         const c = document.createElement('canvas');
@@ -721,12 +742,13 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   // outlines: [{ rings (world), color, width }] (warning polygons), drawn crisp over the data.
   // The cached canvases follow the area's size (a panel can be resized).
   const fitCaches = () => {
-    const w = Math.trunc(M.w);
-    const h = Math.trunc(M.h);
+    const w = Math.trunc(M.w * PR);
+    const h = Math.trunc(M.h * PR);
     if (base.c.width === w && base.c.height === h) return;
     for (const c of [base, lines, imagery, ...[...layerCache.values()].flatMap((x) => (x.edge ? [x, x.edge] : [x]))]) {
       c.c.width = w;
       c.c.height = h;
+      c.ctx.setTransform(PR, 0, 0, PR, 0, 0); // (resizing resets it)
     }
     for (const x of layerCache.values()) x.key = null;
     baseKey = null;
@@ -780,7 +802,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
           }
         }
         // Everything outside the lower 48 dimmed; the states at full strength.
-        b.drawImage(imagery.c, 0, 0);
+        put(b, imagery.c, 0, 0);
         b.fillStyle = `rgba(5,9,18,${bd.dim})`;
         b.fillRect(0, 0, M.w, M.h);
         b.save();
@@ -796,7 +818,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
           }
         }
         b.clip('evenodd');
-        b.drawImage(imagery.c, 0, 0);
+        put(b, imagery.c, 0, 0);
         if (bd.tint) {
           b.fillStyle = `rgba(8,14,28,${bd.tint})`;
           b.fillRect(0, 0, M.w, M.h);
@@ -850,7 +872,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.beginPath();
     ctx.roundRect(M.x, M.y, M.w, M.h, M.r);
     ctx.clip();
-    ctx.drawImage(base.c, M.x, M.y);
+    put(ctx, base.c, M.x, M.y);
     const roadCells = roadsOn() ? roadsFor(cam, M.w, M.h) : [];
     for (const w of roadCells.waiting || []) {
       // Still downloading: the preview draws again once they're in (as with map tiles).
@@ -911,7 +933,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         }
         if ((layer.alpha ?? 1) > 0.001) {
           ctx.globalAlpha = layer.alpha ?? 1;
-          ctx.drawImage(c.c, M.x, M.y);
+          put(ctx, c.c, M.x, M.y);
           ctx.globalAlpha = 1;
         }
         continue;
@@ -947,9 +969,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         }
         const a = layer.alpha ?? 1;
         ctx.globalAlpha = a * (layer.fillAlpha ?? 0.55);
-        ctx.drawImage(c.c, M.x, M.y);
+        put(ctx, c.c, M.x, M.y);
         ctx.globalAlpha = a;
-        ctx.drawImage(c.edge.c, M.x, M.y);
+        put(ctx, c.edge.c, M.x, M.y);
         ctx.globalAlpha = 1;
         continue;
       }
@@ -974,11 +996,11 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       c.shown = shown;
       if ((layer.alpha ?? 1) > 0.001) {
         ctx.globalAlpha = layer.alpha ?? 1;
-        ctx.drawImage(c.c, M.x, M.y);
+        put(ctx, c.c, M.x, M.y);
         ctx.globalAlpha = 1;
       }
     }
-    ctx.drawImage(lines.c, M.x, M.y);
+    put(ctx, lines.c, M.x, M.y);
     const v = ctx.createRadialGradient(M.x + M.w / 2, M.y + M.h / 2, M.h * 0.45, M.x + M.w / 2, M.y + M.h / 2, M.w * 0.72);
     v.addColorStop(0, 'rgba(0,0,0,0)');
     v.addColorStop(1, 'rgba(0,0,0,0.45)');
@@ -1112,14 +1134,14 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
 }
 
 export function drawBackground(ctx) {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  toFrame(ctx);
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, S.bg);
   g.addColorStop(1, `rgb(${hexRgb(S.bg).map((v) => Math.min(255, Math.round(v * 1.12 + 6))).join(',')})`); // a touch lighter at the bottom
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, FW, H);
   // From here the template draws in its column (moved and scaled in other shapes).
-  ctx.setTransform(COL.s, 0, 0, COL.s, COL.x, COL.y);
+  inColumn(ctx);
   if (FOOT_IN_MAP) {
     // The panel the numbers sit in.
     ctx.fillStyle = 'rgba(255,255,255,0.045)';

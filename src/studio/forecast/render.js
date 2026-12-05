@@ -17,7 +17,7 @@
 
 import { hatchFor } from '../hatch';
 import {
-  W, MAP, HEAD_H, BELOW_Y, BELOW_H, S, createMapRenderer, worldStates, drawBackground, absolute, inColumn,
+  W, MAP, HEAD_H, BELOW_Y, BELOW_H, S, createMapRenderer, worldStates, drawBackground, absolute, inColumn, toFrame,
   preloadBackdrop, loadCities, wrapText, BACKDROPS,
 } from '../canvas';
 import { lonLatToWorld, worldToFrame, camForBox } from '../projection.js';
@@ -421,7 +421,7 @@ export function buildForecastGraphic({ getDoc, refs = [], opts, look }) {
       timesLine(ctx, doc);
       const shown = refsShown(doc, g.mode);
       footer(ctx, doc, opts, credit(doc, shown, shown.some((r) => r.data.satellite) ? null : opts.backdrop, cam));
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      toFrame(ctx);
       if (doc.sample) sampleBand(ctx);
     },
     // The imagery the saved image will use (the satellite reference's, when it's in the image).

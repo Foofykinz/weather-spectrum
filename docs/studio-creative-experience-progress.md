@@ -54,10 +54,12 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5: My series as New edition (Projects and home), `studio/series.js` with 6 unit tests; studio-home 50/50.
 
+- December 5: large (2×) images: pixel ratio in canvas.js, Size choice, `hires-export.mjs` (6 graphics). Found and fixed: a large satellite image saved with missing tiles. Full run: 29 of 30 suites, then composition-b ("the round handle rotates it", a timing check) passed on two reruns.
+
 ## Not done (with reasons)
 
 - **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.
 - **Speech transcription:** captions come from the script. Adding transcription would need a local model or a paid service; neither was added.
-- **High-resolution and custom-size export:** map panels cache in composition pixels (docs/studio-composition.md). This needs output-pixel caches; not started.
+- **Large videos (4K):** images have a 2× size; videos don't.
 - **Series, further:** New edition is built (`studio/series.js`); a named series list or schedule isn't.
 - **Real devices, Safari and Firefox:** not available in this environment. Phone checks are Chrome emulation only.

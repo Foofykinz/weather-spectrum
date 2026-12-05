@@ -34,6 +34,7 @@ const E2E = [
   ['composition-a', true], ['composition-b', true], ['composition-c', true], ['composition-d', true], ['composition-e', true], ['composition-f', true],
   ['forecast-m1', false], ['forecast-m2', false], ['forecast-m3', false], ['forecast-m4', false], ['forecast-m5', false], ['forecast-m6', true], ['forecast-seo', false],
   ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true],
+  ['hires-export', true],
   ['admin-auth', false], ['radar-smoke', true],
 ];
 

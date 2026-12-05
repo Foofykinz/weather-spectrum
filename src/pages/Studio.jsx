@@ -2,7 +2,7 @@ import { hatchFor } from '../studio/hatch';
 import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Home } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
+import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -2140,11 +2140,12 @@ function StudioEditor({ initial = null }) {
           // The average color behind each piece of required information (for the contrast check).
           if (c.canvas !== canvas.current) return; // a scene's small picture, a crossfade's other frame
           const out = behindProtected.current;
+          const pr = c.canvas.width / compRef.current.canvas.w || 1; // (a large image: more pixels for each unit)
           for (const { el, box: b } of items) {
-            const x = Math.max(0, Math.floor(b.x));
-            const y = Math.max(0, Math.floor(b.y));
-            const bw = Math.min(c.canvas.width - x, Math.ceil(b.w));
-            const bh = Math.min(c.canvas.height - y, Math.ceil(b.h));
+            const x = Math.max(0, Math.floor(b.x * pr));
+            const y = Math.max(0, Math.floor(b.y * pr));
+            const bw = Math.min(c.canvas.width - x, Math.ceil(b.w * pr));
+            const bh = Math.min(c.canvas.height - y, Math.ceil(b.h * pr));
             if (bw < 1 || bh < 1) continue;
             const d = c.getImageData(x, y, bw, bh).data;
             const step = Math.max(1, Math.floor((bw * bh) / 4000)) * 4;
@@ -2199,14 +2200,14 @@ function StudioEditor({ initial = null }) {
       else ctx.clearRect(0, 0, c.width, c.height);
     } finally {
       setCamAdjust(null);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      toFrame(ctx); // (frame units, at the pixel ratio a large image is drawn at)
     }
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     drawElements(ctx, t, clean ? 'export' : 'preview');
     // What has to stay readable (a forecast's designation, times and credit) goes over your layers.
     if (video.overlay && templateShown()) {
       video.overlay(ctx);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      toFrame(ctx);
     }
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
     if (!clean && video.forecast) fx.editor.drawOverlay(ctx);
@@ -2544,6 +2545,16 @@ function StudioEditor({ initial = null }) {
   };
   const canTransparent = () => !templateShown();
   const typeNow = () => (imageType === 'transparent' && !canTransparent() ? 'png' : imageType);
+  // Image size: standard, or large (twice the pixels each way, drawn sharp at that size, never
+  // scaled up). Large needs the canvas to stay within what browsers reliably allow (4,096 a side,
+  // 16.7 million pixels).
+  const [imageScale, setImageScaleState] = useState(() => (remembered('ws.studio.imageScale', 1) === 2 ? 2 : 1));
+  const setImageScale = (v) => {
+    remember('ws.studio.imageScale', v);
+    setImageScaleState(v);
+  };
+  const canLarge = () => gSize[0] * 2 <= 4096 && gSize[1] * 2 <= 4096 && gSize[0] * gSize[1] * 4 <= 16.7e6;
+  const scaleNow = () => (imageScale === 2 && canLarge() ? 2 : 1);
   const transparentNow = useRef(false);
   const cancelExport = useRef(false);
   const makeImage = async () => {
@@ -2566,28 +2577,55 @@ function StudioEditor({ initial = null }) {
     for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden)) for (const p of panelProducts(el).filter((x) => x.status === 'failed')) missing.push(`${p.label} (${el.name || 'map'})`);
     await fontsForExport();
     await compMaps.current?.ready();
-    drawAt(0, true);
-    // Sharp map tiles and radar (a forecast's reference imagery can take longer).
-    await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, video?.forecast ? 8000 : 2000))]);
-    drawAt(0, true);
-    const issues = frameIssues(true);
-    if (issues.length) throw refuseFor(issues);
-    const type = typeNow();
+    // A large image: the canvas holds twice the pixels while the file is made, and everything is
+    // drawn at that ratio (sharp map imagery, lines and text); put back as it was afterwards.
+    const scale = scaleNow();
+    const cv = canvas.current;
+    const [w0, h0] = [cv.width, cv.height];
+    if (scale !== 1) {
+      setPixelRatio(scale);
+      cv.width = w0 * scale;
+      cv.height = h0 * scale;
+    }
     let blob;
+    const type = typeNow();
     try {
-      // Transparent: drawn again without the background (the checks above ran on the full frame).
-      if (type === 'transparent') {
-        transparentNow.current = true;
+      drawAt(0, true);
+      // Sharp map tiles and radar (a forecast's reference imagery can take longer). A large image
+      // needs about four times the tiles, one level finer: it waits longer, and draws twice.
+      const wait = (video?.forecast ? 8000 : 2000) * (scale > 1 ? 4 : 1);
+      await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, wait))]);
+      drawAt(0, true);
+      if (scale > 1) {
+        await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, wait / 2))]);
         drawAt(0, true);
+        // Never a large image with imagery missing: said, and the standard size offered.
+        if (tilesPending() > 0) throw new Error('Map imagery for the large image is still loading. Try again in a moment, or save the standard size.');
       }
-      blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), type === 'jpeg' ? 'image/jpeg' : 'image/png', 0.92));
+      const issues = frameIssues(true);
+      if (issues.length) throw refuseFor(issues);
+      try {
+        // Transparent: drawn again without the background (the checks above ran on the full frame).
+        if (type === 'transparent') {
+          transparentNow.current = true;
+          drawAt(0, true);
+        }
+        blob = await new Promise((res, rej) => canvas.current.toBlob((b) => (b ? res(b) : rej(new Error("The image couldn't be made."))), type === 'jpeg' ? 'image/jpeg' : 'image/png', 0.92));
+      } finally {
+        if (transparentNow.current) {
+          transparentNow.current = false;
+          drawAt(0, true);
+        }
+      }
     } finally {
-      if (transparentNow.current) {
-        transparentNow.current = false;
-        drawAt(0, true);
+      if (scale !== 1) {
+        setPixelRatio(1);
+        cv.width = w0;
+        cv.height = h0;
+        drawAt(clock.current ?? 0);
       }
     }
-    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}${type === 'transparent' ? '-transparent' : ''}.${type === 'jpeg' ? 'jpg' : 'png'}`, missing };
+    return { blob, name: `${video.fileBase}${gFormat !== '4x5' ? `-${gFormat}` : ''}${scale > 1 ? '-large' : ''}${type === 'transparent' ? '-transparent' : ''}.${type === 'jpeg' ? 'jpg' : 'png'}`, missing };
   };
   const saveImage = async () => {
     setMessage(null);
@@ -5919,6 +5957,19 @@ function StudioEditor({ initial = null }) {
             <option value="jpeg">JPEG (smaller file)</option>
             <option value="transparent" disabled={!canTransparent()}>
               PNG, transparent background{canTransparent() ? '' : ' (after Edit full design)'}
+            </option>
+          </select>
+        </label>
+      )}
+      {video?.draw && video.still && (
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="text-slate-400">Size</span>
+          <select value={scaleNow()} onChange={(e) => setImageScale(Number(e.target.value))} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label="Image size">
+            <option value={1}>
+              Standard, {gSize[0]} × {gSize[1]}
+            </option>
+            <option value={2} disabled={!canLarge()}>
+              Large, {gSize[0] * 2} × {gSize[1] * 2}{canLarge() ? ' (print, big screens)' : ' (too big for this shape)'}
             </option>
           </select>
         </label>
