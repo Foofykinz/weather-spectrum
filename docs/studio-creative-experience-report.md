@@ -225,7 +225,7 @@ forecast-m6, not run in the earlier passes, is included and passed. render-parit
 
 ## 12. Not done, and why (ordered as the next work)
 
-1. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). Safari on iPhone (the keyboard and dvh units especially) needs a real-device check.
+1. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). The owner has no iPhone, so the Safari check is dropped; Android Chrome matches what was tested.
 2. **Series, further:** New edition is done. A named series list, reminders or a schedule aren't.
 3. **Speech transcription:** captions are from the script. Real transcription would need a local model (a large download) or a paid service; neither was added.
 4. **Current conditions template:** a new data source; your decision.
