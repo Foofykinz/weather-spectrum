@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Check, ChevronDown, ChevronUp, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Maximize2, Minimize2 } from 'lucide-react';
+import { X, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { SAME_WEATHER } from '../../../studio/gallery';
 import { Btn, btnClass } from '../ui';
 
@@ -147,20 +147,20 @@ export default function StudioIntro({ api, onClose }) {
                       Select the headline
                     </Btn>
                     {[
-                      [ArrowUp, 0, -40, 'Move up'],
-                      [ArrowDown, 0, 40, 'Move down'],
-                      [ArrowLeft, -40, 0, 'Move left'],
-                      [ArrowRight, 40, 0, 'Move right'],
-                    ].map(([Icon, dx, dy, l]) => (
-                      <Btn key={l} size="sm" variant="quiet" onClick={() => api.moveBy(head.id, dx, dy)} aria-label={`${l} the headline`} title={l}>
-                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      ['Up', 0, -40, 'Move up'],
+                      ['Down', 0, 40, 'Move down'],
+                      ['Left', -40, 0, 'Move left'],
+                      ['Right', 40, 0, 'Move right'],
+                    ].map(([word, dx, dy, l]) => (
+                      <Btn key={l} size="sm" variant="quiet" onClick={() => api.moveBy(head.id, dx, dy)} aria-label={`${l} the headline`}>
+                        {word}
                       </Btn>
                     ))}
-                    <Btn size="sm" variant="quiet" onClick={() => api.scaleBy(head.id, 1.15)} aria-label="Make the headline bigger" title="Bigger">
-                      <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                    <Btn size="sm" variant="quiet" onClick={() => api.scaleBy(head.id, 1.15)} aria-label="Make the headline bigger">
+                      Bigger
                     </Btn>
-                    <Btn size="sm" variant="quiet" onClick={() => api.scaleBy(head.id, 0.87)} aria-label="Make the headline smaller" title="Smaller">
-                      <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                    <Btn size="sm" variant="quiet" onClick={() => api.scaleBy(head.id, 0.87)} aria-label="Make the headline smaller">
+                      Smaller
                     </Btn>
                   </div>
                   <p className="text-[11px] text-slate-500">With a keyboard: select it, then the arrow keys move it (Shift for bigger steps).</p>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Zap, Palette, Sparkles, X, FolderOpen, Square, Image as ImageIcon, ArrowRight, Info } from 'lucide-react';
+import { X, Image as ImageIcon } from 'lucide-react';
 import { TEMPLATES } from '../../../studio/registry';
 import { FINAL_YEAR } from '../../../studio/stats/defaults';
 import { GALLERY, TECHNIQUES } from '../../../studio/gallery';
@@ -133,7 +133,6 @@ function GalleryCard({ g, onStart }) {
             Open editable design
           </Btn>
           <Btn variant="quiet" size="sm" onClick={() => setHow((v) => !v)} aria-expanded={how}>
-            <Info className="h-3.5 w-3.5" aria-hidden="true" />
             How it was made
           </Btn>
         </div>
@@ -273,15 +272,12 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           <p className="mt-3 max-w-2xl text-base text-slate-300 sm:text-lg">Real weather data. Powerful creative tools. Your imagination.</p>
           <div className="mt-6 flex flex-wrap gap-2">
             <Btn variant="primary" size="lg" onClick={() => onStart({ template: 'bRadar' })}>
-              <Zap className="h-5 w-5" aria-hidden="true" />
               Warning on radar
             </Btn>
             <Btn variant="secondary" size="lg" onClick={() => onStart({ template: 'sMonths', theme: 'broadcast', format: '4x5', year: 2024, intro: true })}>
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
               New here? Try the hands-on intro
             </Btn>
             <Btn variant="secondary" size="lg" onClick={() => onStart({ template: 'sBlank', format: '4x5', theme: 'broadcast' })}>
-              <Square className="h-5 w-5" aria-hidden="true" />
               Blank canvas
             </Btn>
           </div>
@@ -304,7 +300,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {recent.map((p) => (
                 <button key={p.id} type="button" onClick={() => onStart({ project: p })} className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 text-left hover:border-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">
-                  <div className="aspect-video overflow-hidden bg-slate-900">{p.preview ? <img src={p.preview} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center text-slate-600"><FolderOpen className="h-6 w-6" aria-hidden="true" /></div>}</div>
+                  <div className="aspect-video overflow-hidden bg-slate-900">{p.preview ? <img src={p.preview} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center text-xs text-slate-600">No preview</div>}</div>
                   <div className="p-2.5">
                     <p className="truncate text-sm font-semibold text-white">{p.name}</p>
                     <p className="truncate text-[11px] text-slate-500">
@@ -365,7 +361,6 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           </h2>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
             <div className="mb-2 flex items-center gap-2">
-              <Palette className="h-5 w-5 text-orange-300" aria-hidden="true" />
               <h3 className="font-bold text-white">Brand kits</h3>
             </div>
             {kits.length ? (
@@ -386,7 +381,6 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           </div>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
             <div className="mb-2 flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-sky-300" aria-hidden="true" />
               <h3 className="font-bold text-white">My designs</h3>
             </div>
             <p className="mb-3 text-xs leading-snug text-slate-400">{designs ? `${designs} saved ${designs === 1 ? 'design or component' : 'designs and components'}, in the editor's Elements > Yours.` : 'Your designs will appear here when you save a layout you love (Save layout as my design in the editor).'}</p>
@@ -396,7 +390,6 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           </div>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
             <div className="mb-2 flex items-center gap-2">
-              <FolderOpen className="h-5 w-5 text-violet-300" aria-hidden="true" />
               <h3 className="font-bold text-white">Projects</h3>
             </div>
             {projects && !projects.length ? (
@@ -427,7 +420,6 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           {!overlay && lastTemplate && TEMPLATES.some((x) => x.id === lastTemplate) && (
             <Btn variant="quiet" onClick={() => onStart({ template: lastTemplate, resume: true })}>
               Go to the editor ({labelOf(lastTemplate)})
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Btn>
           )}
           {overlay && (

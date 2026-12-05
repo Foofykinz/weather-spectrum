@@ -6005,7 +6005,6 @@ function StudioEditor({ initial = null }) {
             }}
             title="Download the finished image or video"
           >
-            <Download className="h-4 w-4" aria-hidden="true" />
             Export
           </button>
         </div>
@@ -6125,8 +6124,7 @@ function StudioEditor({ initial = null }) {
                 ))}
               </div>
               <button type="button" className={btnClass('primary', 'sm')} disabled={!radarPick?.warn || !imageryReady || !fontReady || dataLoading} onClick={saveImage}>
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Save image
+                                Save image
               </button>
               {templateShown() && video?.parts && (
                 <button type="button" className={btnClass('secondary', 'sm')} onClick={customizeLayout}>
