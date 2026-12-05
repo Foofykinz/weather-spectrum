@@ -239,7 +239,7 @@ try {
   await m.eval(`[...document.querySelectorAll('nav[aria-label=Workspace] button')].find(x => x.textContent === 'Properties').click()`);
   await m.sleep(400);
   const sheet = await m.eval(`(() => { const r = document.querySelector('aside[aria-label=Properties]').getBoundingClientRect(); return { h: r.height, bottom: r.bottom, vh: innerHeight }; })()`);
-  ok('phone: properties start closed and open as a drawer over the bottom of the screen', hiddenAtFirst && sheet.h > sheet.vh * 0.5 && sheet.bottom <= sheet.vh, JSON.stringify(sheet));
+  ok('phone: properties start closed and open as a drawer over the bottom of the screen (half height: the design stays in view above it)', hiddenAtFirst && sheet.h > sheet.vh * 0.4 && sheet.bottom <= sheet.vh, JSON.stringify(sheet));
   await m.eval(`[...document.querySelectorAll('nav[aria-label=Workspace] button')].find(x => x.textContent === 'Library').click()`);
   await m.sleep(400);
   ok('phone: the library drawer replaces it', await m.eval(`getComputedStyle(document.querySelector('aside[aria-label=Templates]')).display !== 'none' && getComputedStyle(document.querySelector('aside[aria-label=Properties]')).display === 'none'`));

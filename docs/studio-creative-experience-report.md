@@ -81,6 +81,17 @@ Screenshots of the implemented interface, all taken from the running app, are in
   - **Preview** plays that element's entrance or exit on the canvas, then pauses.
   - Keyframes stay where they were, for advanced use.
   - Screenshot: docs/studio-creative-experience/storyboard-desktop.jpg.
+- **Camera moves:** "Start and end" shows the start and end views as pictures (in the video's own shape), with "Frame the start", "Frame the end", a pace choice and **Play the move**. Each camera choice has a line saying what it does.
+- **Footage wording:** your own video is a **footage scene** (full frame, between scenes; in Scenes) or **footage in a box** (over the picture; in Elements and Media). A note in Scenes tells them apart.
+- **Captions** say at the top where they come from: the Hook and script lines, timed to the video, not a transcription of your voice; "Line up captions with my voice" in Audio moves them to where you speak.
+
+## 3c. Phones (M8)
+
+- **Words, not icons:** the top bar (Home, Undo, Redo, Learn, Projects, Save) and the bottom bar (Library, Properties, Export) use words, as you asked for the home screen. Drawers say Taller/Shorter and Close.
+- **Half-height drawers:** Library and Properties open at 45% of the screen, and the design shrinks to fit whole above the drawer, so every change is visible as you make it. **Taller** (or dragging the drawer's top edge up) gives 86%; dragging down makes it shorter, then closes it. The zoom row hides while a drawer is open.
+- **Section jumps:** the Properties drawer starts with a row of its sections (Data, Map, Your elements, Text style, Brand kit, and the video and forecast sections where they apply). Tapping one opens it if closed and scrolls to it. The row is read from the panel itself, so it always matches what that studio shows.
+- **Typing:** the "Typing on the canvas" bar sits under the canvas (your report, fixed in 4f007fb), and the bottom bar hides while you type so the tip isn't covered.
+- **Decision:** the brief named a Data, Design, Elements, Layers, Media and Brand inspector. Studio's panel is already organized into those sections (named as they are in the panel); the jump row gives that organization on phones without moving any controls, so nothing desktop users know changes. Elements and Media stay in Library.
 
 ## 4. Existing features made easier to find
 
@@ -189,8 +200,8 @@ Not run this pass: forecast-m6 (an every-template sweep and performance check) a
 
 ## 12. Not done, and why (ordered as the next work)
 
-1. **Video (M7), the rest:** start and end views for camera moves, clearer footage-as-scene vs overlay wording, and the caption source explained. (The storyboard and motion previews are done.)
-2. **Mobile editing (M8):** a bottom-sheet inspector organized by Data, Design, Elements, Layers, Media and Brand. The current bar is Library, Properties and Export. This needs real-device testing.
+1. **Video gallery examples:** short videos made by Studio for the gallery (a recording step in make-gallery.mjs).
+2. **Real phones:** M8 was checked in Chrome phone emulation (390 × 844). Safari on iPhone (the keyboard and dvh units especially) needs a real-device check.
 3. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
 4. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.
 5. **High-resolution and custom-size export:** needs output-pixel map caches (docs/studio-composition.md). Naive upscaling was deliberately not done.

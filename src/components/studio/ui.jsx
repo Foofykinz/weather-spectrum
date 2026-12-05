@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
 // Studio's shared interface pieces (docs/studio-creative-experience-plan.md, section 5).
@@ -120,5 +120,45 @@ export function Hint({ id, title, children, onLearn, learnLabel = 'Show me how' 
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </div>
+  );
+}
+
+// Phones: a row of the panel's sections (Data, Scenes, Map, Brand kit...) at its top. Tapping one
+// opens it if it's closed and scrolls to it. Read from the panel itself ([data-section]), so it always
+// matches what this studio shows.
+export function SectionJump({ scrollRef, className = '' }) {
+  const [list, setList] = useState([]);
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return undefined;
+    const read = () => {
+      const next = [...root.querySelectorAll('[data-section]')].map((s) => ({ id: s.dataset.section, title: s.querySelector(':scope > button > span')?.textContent || s.dataset.section }));
+      setList((old) => (old.map((x) => x.id + x.title).join() === next.map((x) => x.id + x.title).join() ? old : next));
+    };
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(root, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [scrollRef]);
+  if (list.length < 2) return null;
+  const go = (id) => {
+    const root = scrollRef.current;
+    const sec = root?.querySelector(`[data-section="${id}"]`);
+    if (!sec) return;
+    const head = sec.querySelector(':scope > button');
+    if (head?.getAttribute('aria-expanded') === 'false') head.click();
+    requestAnimationFrame(() => {
+      const bar = root.querySelector('[data-section-jump]');
+      root.scrollTo({ top: root.scrollTop + sec.getBoundingClientRect().top - root.getBoundingClientRect().top - (bar?.offsetHeight || 0), behavior: 'smooth' });
+    });
+  };
+  return (
+    <nav className={`sticky top-0 z-10 flex gap-1.5 overflow-x-auto border-b [scrollbar-width:none] border-slate-800 bg-slate-950/95 px-3 py-2 backdrop-blur ${className}`} aria-label="Jump to a section" data-section-jump>
+      {list.map((x) => (
+        <button key={x.id} type="button" onClick={() => go(x.id)} className="shrink-0 whitespace-nowrap rounded-full border border-slate-700/80 px-3 py-1.5 text-xs font-semibold text-slate-300 active:bg-slate-800">
+          {x.title}
+        </button>
+      ))}
+    </nav>
   );
 }

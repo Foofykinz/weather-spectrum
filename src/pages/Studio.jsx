@@ -1,6 +1,6 @@
 import { hatchFor } from '../studio/hatch';
 import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Undo2, Redo2, HelpCircle, FolderOpen, Save, LayoutGrid, SlidersHorizontal, Download, X, Home } from 'lucide-react';
+import { ChevronDown, Home } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
@@ -94,7 +94,7 @@ import ForecastToolbar from '../components/studio/forecast/ForecastToolbar';
 import { ForecastDetails, ForecastShapes, ForecastCategories, ForecastLegend, ForecastMap, ForecastChecklist, ForecastReferences, ForecastTemplates } from '../components/studio/forecast/ForecastPanel';
 import ForecastGuide from '../components/studio/forecast/ForecastGuide';
 import { toolOf } from '../studio/forecast/editor.js';
-import { ModeBar, Hint, btnClass } from '../components/studio/ui';
+import { ModeBar, Hint, btnClass, SectionJump } from '../components/studio/ui';
 import { relayout } from '../studio/stats/relayout';
 import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
 import { designation as forecastDesignation } from '../studio/forecast/integrity';
@@ -354,6 +354,18 @@ function StudioEditor({ initial = null }) {
     });
   const [libTab, setLibTab] = useState('templates');
   const [sheet, setSheet] = useState(null); // phones: 'library' | 'properties' | null
+  // Phones: drawers open at half height so the design stays in view; Taller (or dragging the top edge up) for more room.
+  const [sheetTall, setSheetTall] = useState(false);
+  const sheetDrag = useRef(null);
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const on = () => setNarrow(!mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const halfSheet = narrow && (sheet === 'properties' || sheet === 'library') && !sheetTall;
+  const panelScroll = useRef(null); // the properties panel's scrolling part (phones: the section row)
   const [menu, setMenu] = useState(null); // { x, y }
   const [hazard, setHazard] = useState('tornado');
   const [kind, setKind] = useState('year');
@@ -4781,11 +4793,29 @@ function StudioEditor({ initial = null }) {
   }, [comp, imageryReady, fontReady, style, thumbMode]); // eslint-disable-line react-hooks/exhaustive-deps
   // Phones: the top of a drawer (a handle, what it is, and closing it).
   const sheetHead = (title) => (
-    <div className="relative flex shrink-0 items-center border-b border-slate-800 px-4 pb-2 pt-4 lg:hidden">
+    <div
+      className="relative flex shrink-0 touch-none items-center gap-1 border-b border-slate-800 px-4 pb-2 pt-4 lg:hidden"
+      data-sheet-head
+      onPointerDown={(e) => {
+        if (e.target.closest('button')) return;
+        sheetDrag.current = e.clientY;
+      }}
+      onPointerUp={(e) => {
+        if (sheetDrag.current == null) return;
+        const dy = e.clientY - sheetDrag.current;
+        sheetDrag.current = null;
+        if (dy < -30) setSheetTall(true);
+        else if (dy > 40) sheetTall ? setSheetTall(false) : setSheet(null);
+      }}
+      onPointerCancel={() => (sheetDrag.current = null)}
+    >
       <span className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-slate-700" aria-hidden="true" />
-      <p className="flex-1 text-sm font-semibold text-white">{title}</p>
-      <button type="button" onClick={() => setSheet(null)} className="-mr-1.5 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200" aria-label="Close">
-        <X className="h-5 w-5" />
+      <p className="min-w-0 flex-1 truncate text-sm font-semibold text-white">{title}</p>
+      <button type="button" onClick={() => setSheetTall(!sheetTall)} className="rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800" aria-pressed={sheetTall} data-sheet-size>
+        {sheetTall ? 'Shorter' : 'Taller'}
+      </button>
+      <button type="button" onClick={() => setSheet(null)} className="-mr-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800">
+        Close
       </button>
     </div>
   );
@@ -6023,10 +6053,11 @@ function StudioEditor({ initial = null }) {
       {/* Top bar: studio, project, undo. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 px-3 py-2 sm:px-4 sm:py-2.5">
         <button type="button" onClick={() => setShowHome(true)} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-slate-300 hover:bg-slate-800 hover:text-white" title="Studio home: start something new, your projects, inspiration" aria-label="Studio home">
-          <Home className="h-4 w-4" aria-hidden="true" />
+          <Home className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+          <span className="text-xs font-semibold sm:hidden">Home</span>
           <h1 className="hidden text-lg font-bold text-white sm:block">Studio</h1>
         </button>
-        <div className="grid min-w-0 flex-1 basis-[calc(100%-3.5rem)] grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto sm:flex-none sm:basis-auto" role="tablist" aria-label="Studio">
+        <div className="grid min-w-0 flex-1 basis-[calc(100%-4.5rem)] grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto sm:flex-none sm:basis-auto" role="tablist" aria-label="Studio">
           {[
             ['video', 'Video'],
             ['graphics', 'Graphics'],
@@ -6053,7 +6084,7 @@ function StudioEditor({ initial = null }) {
             </button>
           ))}
         </div>
-        <div className="flex min-w-0 flex-1 basis-28 items-center gap-2 sm:flex-none sm:basis-auto">
+        <div className="flex min-w-0 flex-1 basis-16 items-center gap-2 sm:flex-none sm:basis-auto">
           {project ? (
             <input
               value={project.name}
@@ -6072,27 +6103,22 @@ function StudioEditor({ initial = null }) {
             {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : saveState || 'Not saved'}
           </span>
         </div>
-        {/* On phones: icons (the words from a small screen up). */}
-        <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+        {/* Words, not icons (the owner's choice), on phones too: shorter padding there. */}
+        <div className="ml-auto flex items-center gap-1 sm:gap-1.5 [&>button]:px-2 sm:[&>button]:px-2.5">
           <button type="button" className={chip(false)} onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
-            <Undo2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">Undo</span>
+            Undo
           </button>
           <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-            <Redo2 className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">Redo</span>
+            Redo
           </button>
           <button type="button" className={chip(showLearn)} onClick={() => setShowLearn(true)} title="Lessons, the intro, the editor tour and keyboard shortcuts" aria-label="Learn">
-            <HelpCircle className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">Learn</span>
+            Learn
           </button>
           <button type="button" className={chip(false)} onClick={() => setShowProjects(true)} data-tour="projects" aria-label="Projects">
-            <FolderOpen className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">Projects</span>
+            Projects
           </button>
           {!project && (
             <button type="button" className={`${chip(true)} flex items-center gap-1`} onClick={saveAsProject} aria-label="Save project">
-              <Save className="h-4 w-4 sm:hidden" aria-hidden="true" />
               <span className="hidden sm:inline">Save project</span>
               <span className="sm:hidden">Save</span>
             </button>
@@ -6119,7 +6145,7 @@ function StudioEditor({ initial = null }) {
       >
         {/* Library: templates, elements, media. On phones, a drawer. */}
         <aside
-          className={`border-slate-800 lg:relative lg:block lg:overflow-y-auto lg:border-r ${sheet === 'library' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex max-h-[72dvh] flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          className={`border-slate-800 lg:relative lg:block lg:overflow-y-auto lg:border-r ${sheet === 'library' ? `ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex ${sheetTall ? 'max-h-[86dvh]' : 'max-h-[45dvh]'} flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl` : 'hidden'}`}
           aria-label="Templates"
         >
           {sheetHead('Library')}
@@ -6234,17 +6260,27 @@ function StudioEditor({ initial = null }) {
                   Edit full design
                 </button>
               )}
-              <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => setQuick(false)} aria-label="Hide this bar">
-                <X className="h-4 w-4" aria-hidden="true" />
+              <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => setQuick(false)} title="Hide this bar">
+                <span className="text-xs font-semibold">Hide</span>
               </button>
             </div>
           )}
           {!thumbMode && (
-            <div className="flex w-full max-w-3xl justify-center">
+            <div className={`flex w-full max-w-3xl justify-center ${sheet ? 'hidden lg:flex' : ''}`}>
               <ViewportBar zoom={viewZoom} setZoom={setViewZoom} shown={viewShown} rulers={rulers} setRulers={setRulers} grid={gridOn} setGrid={setGrid} expanded={!panels.leftOpen} setExpanded={(v) => setPanels({ leftOpen: !v })} />
             </div>
           )}
-          <div style={viewZoom === 'fit' || thumbMode ? { width: '100%', maxWidth: `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 400 + 32 * audioRows.length : isForecast ? 370 : 250}px) * ${aspect}))` } : { width: '100%' }}>
+          <div
+            style={
+              viewZoom === 'fit' || thumbMode
+                ? {
+                    width: '100%',
+                    // Phones with a half-height drawer open: the whole design fits above it (docs/studio-creative-experience-plan.md, M8).
+                    maxWidth: halfSheet ? `max(140px, calc((55dvh - 3.5rem - 11.5rem) * ${aspect}))` : `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 400 + 32 * audioRows.length : isForecast ? 370 : 250}px) * ${aspect}))`,
+                  }
+                : { width: '100%' }
+            }
+          >
             {thumbMode && (
               <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-black shadow-2xl" style={{ aspectRatio: '16 / 9' }}>
                 {thumbUrl && video?.draw && <img src={thumbUrl} alt="Thumbnail preview" className="block h-full w-full" />}
@@ -6392,18 +6428,19 @@ function StudioEditor({ initial = null }) {
 
         {/* Properties. */}
         <aside
-          className={`min-h-0 flex-col border-slate-800 lg:relative lg:flex lg:border-l ${sheet === 'properties' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex h-[72dvh] rounded-t-2xl border-t bg-slate-950 shadow-2xl' : sheet === 'export' ? 'ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex max-h-[72dvh] flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl' : 'hidden'}`}
+          className={`min-h-0 flex-col border-slate-800 lg:relative lg:flex lg:border-l ${sheet === 'properties' ? `ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex ${sheetTall ? 'h-[86dvh]' : 'h-[45dvh]'} rounded-t-2xl border-t bg-slate-950 shadow-2xl` : sheet === 'export' ? `ws-sheet fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex ${sheetTall ? 'max-h-[86dvh]' : 'max-h-[72dvh]'} flex-col rounded-t-2xl border-t bg-slate-950 shadow-2xl` : 'hidden'}`}
           aria-label="Properties"
         >
           {sheetHead(sheet === 'export' ? 'Save and export' : selIds.length ? 'Edit element' : 'Properties')}
           <div className="absolute inset-y-0 -left-1 z-10 hidden w-2 cursor-col-resize lg:block" onPointerDown={dragPanel('right')} role="separator" aria-orientation="vertical" aria-label="Properties width" />
           {/* (Export on a phone: only the saving part.) */}
           {/* A new key each time: the panel opens at its top (the element's settings, or the template's). */}
-          <div key={editing ? `edit:${selIds.join(',')}` : 'panel'} className={`min-h-0 flex-1 overflow-y-auto ${sheet === 'export' ? 'hidden lg:block' : ''}`}>
+          <div key={editing ? `edit:${selIds.join(',')}` : 'panel'} ref={panelScroll} className={`min-h-0 flex-1 overflow-y-auto ${sheet === 'export' ? 'hidden lg:block' : ''}`}>
             {editing ? (
               elementPanel
             ) : (
             <>
+              {sheet === 'properties' && <SectionJump scrollRef={panelScroll} className="lg:hidden" />}
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
               <p className="text-xs text-slate-500">{formatText}</p>
@@ -6720,13 +6757,13 @@ function StudioEditor({ initial = null }) {
         </div>
       )}
       {/* Phones: the canvas stays in view; the library and properties open as drawers from this bar. */}
-      {sheet && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSheet(null)} aria-hidden="true" />}
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 gap-1 border-t border-slate-800 bg-slate-950/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden" aria-label="Workspace">
+      {sheet && <div className={`fixed inset-0 z-30 lg:hidden ${sheetTall ? 'bg-black/40' : 'bg-black/15'}`} onClick={() => setSheet(null)} aria-hidden="true" />}
+      <nav className={`fixed inset-x-0 bottom-0 z-40 grid-cols-3 gap-1 border-t border-slate-800 bg-slate-950/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur lg:hidden ${inlineEdit ? 'hidden' : 'grid'}`} aria-label="Workspace">
         {[
-          ['library', 'Library', LayoutGrid],
-          ['properties', selIds.length ? 'Edit element' : 'Properties', SlidersHorizontal],
-          ['export', 'Export', Download],
-        ].map(([id, l, Icon]) => (
+          ['library', 'Library'],
+          ['properties', selIds.length ? 'Edit element' : 'Properties'],
+          ['export', 'Export'],
+        ].map(([id, l]) => (
           <button
             key={id}
             type="button"
@@ -6734,9 +6771,8 @@ function StudioEditor({ initial = null }) {
             onClick={() => {
               setSheet(sheet === id ? null : id); // (Edit element: the panel shows just that element's settings)
             }}
-            className={`my-1 flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold transition-colors ${sheet === id ? 'bg-sky-400/15 text-sky-200' : 'text-slate-400 active:bg-slate-800'}`}
+            className={`my-1 flex h-11 items-center justify-center rounded-xl text-sm font-semibold transition-colors ${sheet === id ? 'bg-sky-400/15 text-sky-200' : 'text-slate-300 active:bg-slate-800'}`}
           >
-            <Icon className="h-5 w-5" aria-hidden="true" />
             {l}
           </button>
         ))}

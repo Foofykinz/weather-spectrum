@@ -181,6 +181,30 @@ try {
   await m.sleep(400);
   const r = await m.eval(`(() => { const bar = [...document.querySelectorAll('[data-mode-bar]')].find((x) => x.offsetParent); const c = document.querySelector('[aria-label="Preview"] canvas').getBoundingClientRect(); if (!bar) return null; const b = bar.getBoundingClientRect(); return { below: b.top >= c.bottom - 1, n: [...document.querySelectorAll('[data-mode-bar]')].filter((x) => x.offsetParent).length }; })()`);
   ok('phone: the mode bar shows once, under the canvas (not over your work)', r?.below && r.n === 1, JSON.stringify(r));
+  // Phone editor (M8): words on buttons, half-height drawers with the design above, section jumps.
+  await m.goto(`${BASE}/studio?template=sMonths&format=4x5`);
+  await m.waitFor(`!!__studio?.comp?.().statsTemplate`, 30000).catch(() => {});
+  await m.sleep(1500);
+  const icons = await m.eval(`(() => { const top = ['Undo', 'Redo', 'Learn', 'Projects'].map((l) => document.querySelector('button[aria-label="' + l + '"]')); return { words: top.every((x) => x && x.textContent.trim() === x.getAttribute('aria-label') && !x.querySelector('svg')), nav: [...document.querySelectorAll('nav[aria-label=Workspace] button')].every((x) => !x.querySelector('svg')) }; })()`);
+  ok('phone: top bar and bottom bar buttons are words, not icons', icons.words && icons.nav, JSON.stringify(icons));
+  await m.eval(`[...document.querySelectorAll('nav[aria-label=Workspace] button')].find((x) => x.textContent === 'Properties').click()`);
+  await m.sleep(800);
+  const half = await m.eval(`(() => { const head = [...document.querySelectorAll('[data-sheet-head]')].find((x) => x.offsetParent); const c = document.querySelector('[aria-label="Preview"] canvas').getBoundingClientRect(); const sh = head.getBoundingClientRect(); return { above: c.bottom <= sh.top + 1, top: c.top >= 0, size: head.querySelector('[data-sheet-size]').textContent.trim() }; })()`);
+  ok('phone: Properties opens at half height with the whole design above it', half.above && half.top && half.size === 'Taller', JSON.stringify(half));
+  const chips = await m.eval(`[...document.querySelectorAll('[data-section-jump] button')].map((x) => x.textContent.trim())`);
+  ok('phone: the panel lists its sections to jump to', chips.includes('Data') && chips.includes('Brand kit'), JSON.stringify(chips));
+  // Jump to a closed section: it opens and comes into view.
+  await m.eval(`(() => { const sec = document.querySelector('[data-section="style"]'); const h = sec.querySelector(':scope > button'); if (h.getAttribute('aria-expanded') === 'true') h.click(); return 1; })()`);
+  await m.sleep(200);
+  await m.eval(`[...document.querySelectorAll('[data-section-jump] button')].find((x) => x.textContent.trim() === 'Text style').click()`);
+  await m.sleep(900);
+  const jumped = await m.eval(`(() => { const sec = document.querySelector('[data-section="style"]'); const bar = document.querySelector('[data-section-jump]').getBoundingClientRect(); const r = sec.getBoundingClientRect(); return { open: sec.querySelector(':scope > button').getAttribute('aria-expanded') === 'true', near: Math.abs(r.top - bar.bottom) < 30 }; })()`);
+  ok('phone: a section jump opens the section and scrolls to it', jumped.open && jumped.near, JSON.stringify(jumped));
+  await m.eval(`[...document.querySelectorAll('[data-sheet-size]')].find((x) => x.offsetParent).click()`);
+  await m.sleep(500);
+  const tall = await m.eval(`(() => { const head = [...document.querySelectorAll('[data-sheet-head]')].find((x) => x.offsetParent); return { h: innerHeight - head.getBoundingClientRect().top, win: innerHeight, size: head.querySelector('[data-sheet-size]').textContent.trim() }; })()`);
+  ok('phone: Taller makes the drawer taller (and says Shorter)', tall.h > tall.win * 0.8 && tall.size === 'Shorter', JSON.stringify(tall));
+  ok('phone: the editor fits the width', await m.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`));
 } finally {
   await m.close();
 }
