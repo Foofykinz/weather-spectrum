@@ -1131,6 +1131,107 @@ test('ST-114: each typed position or size is its own undo step', () => {
   assert.equal(h.steps.length, 3);
 });
 
+// ---------- Groups as one thing, and "Keep proportions" (QA ST-E01, ST-E02)
+const grouped = (ids = ['a', 'c']) => {
+  const h = hostFor(doc0());
+  h.ed.actions.select(ids);
+  h.ed.actions.group();
+  h.steps.length = 0;
+  return h;
+};
+test('group: a corner handle resizes it in proportion, members and text sizes with it, in one step', () => {
+  const h = grouped();
+  const g = h.ed.state.sel[0];
+  assert.ok(h.ed.overlay().handles?.at, 'a selected group has handles');
+  assert.equal(h.ed.handleAt([500, 100])?.kind, 'gsize');
+  h.ed.down([500, 100]);
+  for (let i = 1; i <= 10; i++) h.ed.move([500 + i * 50, 100 + i * 10]);
+  h.ed.up();
+  assert.equal(h.steps.length, 1);
+  assert.deepEqual(elOf(h, 'a').box, { x: 0, y: 0, w: 200, h: 200 });
+  assert.deepEqual(elOf(h, 'c').box, { x: 800, y: 0, w: 200, h: 100 });
+  assert.equal(elOf(h, 'c').style.size, 128, 'text size doubled');
+  assert.equal(elOf(h, 'c').style.padding, 32);
+  assert.equal(elOf(h, 'a').style.strokeW, 8, 'outline width doubled');
+  assert.deepEqual(h.ed.state.sel, [g]);
+});
+test('group: the round handle turns its members round its middle, snapping to 15 degrees', () => {
+  const h = grouped(['a', 'b']);
+  assert.equal(h.ed.handleAt([150, -34])?.kind, 'gturn');
+  h.ed.down([150, -34]);
+  h.ed.move([300, -20]);
+  h.ed.move([401, 52]);
+  assert.equal(h.ed.overlay().turned, 90, 'the turn so far is shown');
+  h.ed.up();
+  const a = elOf(h, 'a');
+  near(a.box.x + a.box.w / 2, 150, 1e-6, 'a turned round the middle');
+  near(a.box.y + a.box.h / 2, -50, 1e-6);
+  assert.equal(a.rotation, 90);
+  assert.equal(elOf(h, 'b').rotation, 90);
+  assert.equal(h.steps.length, 1);
+  assert.equal(h.ed.overlay().turned, null);
+});
+test('group: typed numbers move it, resize it in proportion and turn it; a locked member stops resizing', () => {
+  const h = grouped();
+  const g = h.ed.state.sel[0];
+  h.ed.actions.setGroup(g, { x: 100 });
+  assert.equal(elOf(h, 'a').box.x, 100);
+  assert.equal(elOf(h, 'c').box.x, 500);
+  h.ed.actions.setGroup(g, { w: 250 });
+  assert.equal(elOf(h, 'a').box.w, 50);
+  assert.equal(elOf(h, 'c').box.h, 25);
+  assert.equal(elOf(h, 'c').style.size, 32);
+  assert.deepEqual(h.ed.actions.groupInfo(g).box, { x: 100, y: 0, w: 250, h: 50 });
+  h.ed.actions.turnGroup(g, 180);
+  assert.equal(elOf(h, 'a').rotation, 180);
+  h.ed.actions.update('a', { locked: true });
+  assert.equal(h.ed.overlay().handles, null, 'no handles with a locked member');
+  const before = elOf(h, 'c').box;
+  h.ed.actions.setGroup(g, { w: 500 });
+  assert.deepEqual(elOf(h, 'c').box, before);
+  assert.match(h.notes.at(-1), /locked/);
+});
+test('group: one with a map in it resizes but does not turn', () => {
+  const h = hostFor(doc0());
+  h.doc = applyCommand(h.doc, { type: 'add', elements: [newElement('map', { id: 'm', box: { x: 0, y: 200, w: 400, h: 300 } })] });
+  h.ed.actions.select(['a', 'm']);
+  h.ed.actions.group();
+  const g = h.ed.state.sel[0];
+  assert.equal(h.ed.overlay().handles.rotate, null);
+  h.ed.actions.turnGroup(g, 30);
+  assert.equal(elOf(h, 'a').rotation || 0, 0);
+  assert.match(h.notes.at(-1), /map/);
+  h.ed.actions.setGroup(g, { w: 200 });
+  assert.equal(elOf(h, 'm').box.w, 200);
+});
+test('group: in another shape only the boxes change (text sizes are shared by every shape)', () => {
+  const h = grouped();
+  h.fmt = '9x16';
+  const g = h.ed.state.sel[0];
+  const w0 = h.ed.actions.groupInfo(g).box.w;
+  h.ed.actions.setGroup(g, { w: w0 * 2 });
+  assert.equal(elOf(h, 'c').style.size, 64, 'text size unchanged');
+  assert.deepEqual(elOf(h, 'c').box, { x: 400, y: 0, w: 100, h: 50 }, 'the composition box unchanged');
+  assert.ok(h.doc.variants['9x16'].boxes.c, 'the shape has its own box');
+});
+test('keep proportions: a picture keeps them by default, any element can be set to, typed sizes follow', () => {
+  const h = hostFor(doc0());
+  h.doc = applyCommand(h.doc, { type: 'add', elements: [newElement('image', { id: 'i', box: { x: 0, y: 300, w: 200, h: 100 } })] });
+  h.ed.actions.setBox('i', { w: 400 });
+  assert.equal(elOf(h, 'i').box.h, 200);
+  h.ed.actions.update('i', { keepRatio: false });
+  h.ed.actions.setBox('i', { w: 100 });
+  assert.equal(elOf(h, 'i').box.h, 200);
+  h.ed.actions.update('a', { keepRatio: true });
+  h.ed.actions.setBox('a', { h: 50 });
+  assert.equal(elOf(h, 'a').box.w, 50);
+  h.ed.actions.select(['a']);
+  h.ed.down([50, 25]);
+  h.ed.move([90, 25]); // the right edge handle at (50, 25)
+  h.ed.up();
+  assert.equal(elOf(h, 'a').box.w, elOf(h, 'a').box.h, 'dragging keeps them too');
+});
+
 for (const [name, fn] of asyncTests) {
   try {
     await fn();

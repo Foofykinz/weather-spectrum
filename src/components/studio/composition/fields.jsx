@@ -88,13 +88,59 @@ export function ColorField({ label, value, onChange, alpha = true, allowNone = f
   );
 }
 
-export function Slider({ label, value, min, max, step, onChange, show = (v) => String(v) }) {
+// typed: the number beside the slider can be typed in too (QA ST-E02: exact text sizes), from
+// typedMin to typedMax (the slider's own range unless set), in `unit`.
+export function Slider({ label, value, min, max, step, onChange, show = (v) => String(v), typed = false, typedMin = min, typedMax = max, unit = '' }) {
+  if (typed)
+    return (
+      <div className="flex items-center gap-2 text-xs text-slate-300">
+        <span className="w-20 shrink-0">{label}</span>
+        <input type="range" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => onChange(Number(e.target.value))} className="min-w-0 flex-1 accent-sky-400" aria-label={label} />
+        <TypedNumber label={label} value={value} min={typedMin} max={typedMax} step={step} unit={unit} onChange={onChange} />
+      </div>
+    );
   return (
     <label className="flex items-center gap-2 text-xs text-slate-300">
       <span className="w-20 shrink-0">{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="min-w-0 flex-1 accent-sky-400" aria-label={label} />
       <span className="w-10 shrink-0 text-right tabular-nums text-slate-400">{show(value)}</span>
     </label>
+  );
+}
+
+// A small number box: applies on Enter or leaving it, arrows step (Shift by 10).
+function TypedNumber({ label, value, min, max, step, unit, onChange }) {
+  const shown = Number.isFinite(value) ? String(Math.round(value * 100) / 100) : '';
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const commit = (raw) => {
+    const n = Number(raw);
+    if (raw === '' || !Number.isFinite(n)) return setText(shown);
+    const v = Math.max(min, Math.min(max, n));
+    if (v !== value) onChange(v);
+    setText(String(Math.round(v * 100) / 100));
+  };
+  return (
+    <span className="flex shrink-0 items-center gap-0.5">
+      <input
+        type="text"
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(e.currentTarget.value);
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            commit(String(Math.round(((Number(text) || 0) + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1)) * 100) / 100));
+          }
+        }}
+        className="w-12 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-right text-xs tabular-nums text-slate-100"
+        aria-label={`${label} (type a number)`}
+        data-typed={label}
+      />
+      {unit && <span className="text-[10px] text-slate-500">{unit}</span>}
+    </span>
   );
 }
 

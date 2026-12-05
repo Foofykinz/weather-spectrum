@@ -1,6 +1,6 @@
 # Studio creative experience: progress
 
-Resume here. The plan is in docs/studio-creative-experience-plan.md and the report in docs/studio-creative-experience-report.md. Pushed up to 855ddc0; later commits are local until the owner approves a push.
+Resume here. The plan is in docs/studio-creative-experience-plan.md and the report in docs/studio-creative-experience-report.md. Pushed up to a31b908; later commits are local until the owner approves a push.
 
 | Milestone | State |
 |---|---|
@@ -55,6 +55,8 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 - December 5: My series as New edition (Projects and home), `studio/series.js` with 6 unit tests; studio-home 50/50.
 
 - December 5: large (2×) images: pixel ratio in canvas.js, Size choice, `hires-export.mjs` (6 graphics). Found and fixed: a large satellite image saved with missing tiles. Full run: 29 of 30 suites, then composition-b ("the round handle rotates it", a timing check) passed on two reruns.
+
+- December 5: groups as one thing (resize in proportion, turn, typed box; rules in `geometry.js` scaleMembers and turnMembers, editor `gsize`/`gturn`), Layers kept beside an element's settings, Keep proportions (`keepRatio`, `keepsRatio` in editor.js), typed text sizes (`Slider typed`). test-composition 94; `group-layers.mjs` 18.
 
 ## Not done (with reasons)
 

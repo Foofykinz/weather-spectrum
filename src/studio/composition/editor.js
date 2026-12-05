@@ -23,7 +23,11 @@
 import { applyCommand, cloneElements, CommandRefused, withDescendants, withCompanions } from './commands.js';
 import { boxIn } from './document.js';
 import { poseFor } from './animate.js';
-import { corners, hitTest, inMarquee, resizeBox, rotationTo, selectionBounds, snapMove, toLocal, lockedUp, alignMoves, distributeMoves } from './geometry.js';
+import { corners, hitTest, inMarquee, resizeBox, rotationTo, selectionBounds, snapMove, toLocal, lockedUp, alignMoves, distributeMoves, scaleMembers, turnMembers, angleFrom } from './geometry.js';
+
+// Does resizing keep the element's proportions? Its own "Keep proportions" setting, or by
+// default for pictures (QA ST-E02).
+export const keepsRatio = (el) => el.keepRatio ?? ['image', 'clip'].includes(el.type);
 
 const HANDLE = 9; // screen pixels
 const TAP = 4; // screen pixels a press may move and still be a click
@@ -98,13 +102,45 @@ export function createCompositionEditor(host) {
     return els.filter((e) => ids.has(e.id) && e.type !== 'group' && !lockedUp(els, e));
   };
 
-  // Handles of the selection (one element: its own rotated handles).
+  // A group as one thing (QA ST-E01): its members (at any depth), the box around them, and
+  // whether it can be resized or turned (not while it or a member is locked; maps don't turn).
+  const groupOf = (els, g) => {
+    const ids = withDescendants(host.getDoc(), [g.id]);
+    const members = els.filter((e) => ids.has(e.id) && e.type !== 'group');
+    const box = members.length ? selectionBounds(members) : null;
+    const locked = lockedUp(els, g) || members.some((m) => lockedUp(els, m));
+    return { members, box, locked, turns: !members.some((m) => m.type === 'map'), own: fmt() === host.getDoc().canvas.format };
+  };
+  // Every member's new box (and style and turn) in one go.
+  const applyMembers = (doc, changes) => {
+    let d = doc;
+    for (const [id, c] of Object.entries(changes)) {
+      d = run(d, boxCmd(d, id, c.box));
+      if (c.style) d = run(d, { type: 'update', id, patch: { style: c.style } });
+      if (c.rotation != null) d = run(d, rotCmd(d, id, c.rotation));
+    }
+    return d;
+  };
+
+  // Handles of the selection (one element: its own rotated handles; a group: the box around its members).
   function handleAt(p) {
     const els = view();
     const sel = selected(els);
     if (sel.length !== 1) return null;
     const el = sel[0];
-    if (lockedUp(els, el) || el.type === 'group') return null;
+    if (el.type === 'group') {
+      const g = groupOf(els, el);
+      if (g.locked || !g.box || g.box.w < 1 || g.box.h < 1) return null;
+      const r = HANDLE * s();
+      const b = g.box;
+      if (g.turns && Math.hypot(p[0] - (b.x + b.w / 2), p[1] - (b.y - ROT_GAP * s())) <= r * 1.4) return { kind: 'gturn', el };
+      for (const h of HANDLES) {
+        const [u, v] = HANDLE_AT[h];
+        if (Math.abs(p[0] - (b.x + u * b.w)) <= r && Math.abs(p[1] - (b.y + v * b.h)) <= r) return { kind: 'gsize', handle: h, el };
+      }
+      return null;
+    }
+    if (lockedUp(els, el)) return null;
     const r = HANDLE * s();
     if (el.type === 'line') {
       const pts = (el.points || []).map(([u, v]) => [el.box.x + u * el.box.w, el.box.y + v * el.box.h]);
@@ -182,10 +218,27 @@ export function createCompositionEditor(host) {
       host.setDoc(setBoxes(base, boxes), { live: true });
       return true;
     }
+    if (g.kind === 'gsize' || g.kind === 'gturn') {
+      const grp = groupOf(els, byId(els, g.el.id));
+      if (!grp.box) return true;
+      if (g.kind === 'gsize') {
+        // Always in proportion: text, maps and rounded corners can't be stretched one way.
+        const to = resizeBox({ box: grp.box, rotation: 0 }, g.handle, dx, dy, { keepRatio: true, min: 8 });
+        host.setDoc(applyMembers(base, scaleMembers(grp.members, grp.box, to, grp.own)), { live: true });
+      } else {
+        const c = [grp.box.x + grp.box.w / 2, grp.box.y + grp.box.h / 2];
+        let deg = angleFrom(c, p) - angleFrom(c, g.start);
+        if (!e.shiftKey) deg = Math.round(deg / 15) * 15;
+        st.turned = ((Math.round(deg) % 360) + 540) % 360 - 180;
+        host.setDoc(applyMembers(base, turnMembers(grp.members, c, deg)), { live: true });
+      }
+      return true;
+    }
     const el = byId(els, g.el.id);
     if (g.kind === 'resize') {
-      // Pictures keep their proportions unless Shift is held; everything else keeps them only with Shift.
-      const keep = ['image', 'clip'].includes(el.type) ? !e.shiftKey : !!e.shiftKey;
+      // An element set to keep its proportions (pictures are, unless changed: keepsRatio) keeps them
+      // unless Shift is held; everything else keeps them only with Shift.
+      const keep = keepsRatio(el) ? !e.shiftKey : !!e.shiftKey;
       const box = resizeBox(el, g.handle, dx, dy, { keepRatio: keep, min: 8 });
       host.setDoc(setBoxes(base, { [el.id]: box }), { live: true });
       return true;
@@ -217,6 +270,7 @@ export function createCompositionEditor(host) {
     const g = st.gesture;
     st.gesture = null;
     st.guides = [];
+    st.turned = null;
     if (g?.kind === 'marquee') st.marquee = null;
     if (g && g.kind !== 'marquee' && g.moved) host.setDoc(host.getDoc(), { live: false }); // the end of the drag: one step
     host.changed?.();
@@ -360,10 +414,45 @@ export function createCompositionEditor(host) {
         if (refuseLocked(doc, [id]).length) return doc;
         host.boundary?.(); // each typed value: its own undo step
         const shown = byId(view(doc), id) || { box: boxIn(doc, doc.elements.find((e) => e.id === id), fmt()) };
-        let d = box ? run(doc, boxCmd(doc, id, { ...shown.box, ...box })) : doc;
+        // "Keep proportions": a typed width brings the height with it, and the other way round.
+        const b0 = shown.box;
+        if (box && keepsRatio(shown) && b0.w > 0 && b0.h > 0 && shown.type !== 'line') {
+          if (box.w != null && box.h == null) box = { ...box, h: Math.round(((box.w * b0.h) / b0.w) * 100) / 100 };
+          else if (box.h != null && box.w == null) box = { ...box, w: Math.round(((box.h * b0.w) / b0.h) * 100) / 100 };
+        }
+        let d = box ? run(doc, boxCmd(doc, id, { ...b0, ...box })) : doc;
         if (rotation != null) d = run(d, rotCmd(d, id, rotation));
         return d;
       }),
+    // A group's box typed in (x, y move it; w or h resize it in proportion from its top left
+    // corner), or turned by deg about its middle.
+    setGroup: (id, box) =>
+      apply((doc) => {
+        const els = view(doc);
+        const g = byId(els, id) && groupOf(els, byId(els, id));
+        if (!g?.box) return doc;
+        if (g.locked) return refuseLocked(doc, [id, ...g.members.map((m) => m.id)]), doc;
+        host.boundary?.();
+        const b = g.box;
+        const k = box.w != null && b.w > 0 ? box.w / b.w : box.h != null && b.h > 0 ? box.h / b.h : 1;
+        const to = { x: box.x ?? b.x, y: box.y ?? b.y, w: b.w * k, h: b.h * k };
+        return applyMembers(doc, scaleMembers(g.members, b, to, k !== 1 && g.own));
+      }),
+    turnGroup: (id, deg) =>
+      apply((doc) => {
+        const els = view(doc);
+        const g = byId(els, id) && groupOf(els, byId(els, id));
+        if (!g?.box || !deg) return doc;
+        if (g.locked) return refuseLocked(doc, [id, ...g.members.map((m) => m.id)]), doc;
+        if (!g.turns) return host.notify?.("A group with a map in it can't be turned: maps always face north."), doc;
+        host.boundary?.();
+        return applyMembers(doc, turnMembers(g.members, [g.box.x + g.box.w / 2, g.box.y + g.box.h / 2], deg));
+      }),
+    groupInfo: (id) => {
+      const els = view();
+      const el = byId(els, id);
+      return el?.type === 'group' ? groupOf(els, el) : null;
+    },
     update: (id, patch) => apply((doc) => (refuseLocked(doc, [id], patch).length ? doc : run(doc, { type: 'update', id, patch }))),
     // Motion (videos): entrance and exit, keyframes at a moment on the element's clock.
     setAnim: (id, patch) => apply((doc) => (refuseLocked(doc, [id]).length ? doc : run(doc, { type: 'setAnim', id, patch }))),
@@ -431,7 +520,8 @@ export function createCompositionEditor(host) {
     const sel = selected(els);
     return {
       boxes: sel.map((el) => ({ id: el.id, corners: el.type === 'group' ? cornersOfGroup(els, el) : corners(el.box, el.rotation), locked: lockedUp(els, el), type: el.type })),
-      handles: sel.length === 1 && !lockedUp(els, sel[0]) && sel[0].type !== 'group' ? handlesOf(sel[0]) : null,
+      handles: sel.length === 1 ? (sel[0].type === 'group' ? groupHandles(els, sel[0]) : !lockedUp(els, sel[0]) ? handlesOf(sel[0]) : null) : null,
+      turned: st.turned ?? null,
       guides: st.guides,
       marquee: st.marquee,
     };
@@ -441,6 +531,10 @@ export function createCompositionEditor(host) {
     const ids = withDescendants(doc, [g.id]);
     const b = selectionBounds(els.filter((e) => ids.has(e.id) && e.type !== 'group'));
     return b ? corners(b, 0) : corners(g.box, 0);
+  };
+  const groupHandles = (els, g) => {
+    const x = groupOf(els, g);
+    return x.locked || !x.box ? null : handlesOf({ type: x.turns ? 'group' : 'map', box: x.box, rotation: 0 });
   };
   function handlesOf(el) {
     if (el.type === 'line') return { points: el.points.map(([u, v]) => [el.box.x + u * el.box.w, el.box.y + v * el.box.h]) };

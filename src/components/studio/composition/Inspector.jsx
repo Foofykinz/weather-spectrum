@@ -2,6 +2,7 @@ import React from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
 import { boxIn, PROTECTED_TYPES, REQUIRED_TYPES } from '../../../studio/composition/document';
 import { lockedUp } from '../../../studio/composition/geometry';
+import { keepsRatio } from '../../../studio/composition/editor';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
@@ -371,6 +372,9 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
             <NumberField label="H" value={box.h} min={el.type === 'line' ? 0 : 1} onChange={(v) => A.setBox(el.id, { h: v })} title="Height (pixels)" />
             {el.type !== 'map' && <NumberField label="°" value={el.rotation || 0} min={-360} max={360} onChange={(v) => A.setBox(el.id, null, ((v % 360) + 360) % 360)} title="Rotation (degrees)" />}
           </div>
+          {el.type !== 'line' && (
+            <Toggle label="Keep proportions" checked={keepsRatio(el)} onChange={(v) => set({ keepRatio: v })} title="Width and height change together, on the canvas and here (Shift while dragging does the opposite)" />
+          )}
           <div className="flex flex-wrap gap-1">
             {[
               ['left', 'Left'],
@@ -387,6 +391,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
           </div>
         </Group>
       )}
+      {el.type === 'group' && <GroupGeometry el={el} editor={editor} other={format !== doc.canvas.format} />}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
       {(el.type === 'chart' || el.type === 'statmap' || el.type === 'stat') && stats && (
@@ -401,7 +406,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
       {el.type === 'callout' && (
         <Group title="Callout">
           <textarea value={el.text || ''} rows={2} maxLength={200} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Callout text" />
-          <Slider label="Size" value={st.size || 34} min={14} max={80} step={1} onChange={(v) => setStyle({ size: v })} />
+          <Slider label="Size" value={st.size || 34} min={14} max={80} step={1} onChange={(v) => setStyle({ size: v })} typed typedMin={6} typedMax={400} unit="px" />
           <ColorField label="Pointer" value={st.accent || '#38bdf8'} alpha={false} onChange={(v) => setStyle({ accent: v })} />
           <ColorField label="Background" value={st.fill || 'rgba(8,12,22,0.9)'} onChange={(v) => setStyle({ fill: v })} />
           <p className="text-[11px] leading-snug text-slate-500">Its pointer stays on its place on the map as you move or zoom the map. Drag the box anywhere.</p>
@@ -411,7 +416,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
         <Group title="Legend">
           <Segmented label="Layout" value={st.layout || 'horizontal'} options={[['horizontal', 'In a row'], ['vertical', 'In a column']]} onChange={(v) => setStyle({ layout: v })} />
           <Segmented label="Align" value={st.align === 'left' ? 'left' : 'center'} options={[['left', 'Left'], ['center', 'Center']]} onChange={(v) => setStyle({ align: v })} />
-          <Slider label="Size" value={st.size || 24} min={14} max={60} step={1} onChange={(v) => setStyle({ size: v })} />
+          <Slider label="Size" value={st.size || 24} min={14} max={60} step={1} onChange={(v) => setStyle({ size: v })} typed typedMin={6} typedMax={300} unit="px" />
           <ColorField label="Background" value={st.fill ?? null} allowNone onChange={(v) => setStyle({ fill: v })} />
           <p className="text-[11px] leading-snug text-slate-500">It lists the categories and fronts on its map, in their colors; change those in the forecast and the legend follows.</p>
         </Group>
@@ -451,18 +456,18 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
               </select>
             </label>
           )}
-          <Slider label="Size" value={st.size || 48} min={10} max={240} step={1} onChange={(v) => setStyle({ size: v })} />
+          <Slider label="Size" value={st.size || 48} min={10} max={240} step={1} onChange={(v) => setStyle({ size: v })} typed typedMin={6} typedMax={800} unit="px" />
           <Segmented label="Weight" value={st.weight || 700} options={[[400, 'Regular'], [600, 'Semi'], [800, 'Bold'], [900, 'Heavy']]} onChange={(v) => setStyle({ weight: v })} />
           <Segmented label="Align" value={st.align || 'center'} options={[['left', 'Left'], ['center', 'Center'], ['right', 'Right']]} onChange={(v) => setStyle({ align: v })} />
           <Segmented label="Vertical" value={st.valign || 'middle'} options={[['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]} onChange={(v) => setStyle({ valign: v })} />
           <Segmented label="Case" value={st.case || 'none'} options={[['none', 'As typed'], ['upper', 'AB'], ['title', 'Ab'], ['lower', 'ab']]} onChange={(v) => setStyle({ case: v })} />
           <Segmented label="Fit" value={st.fit || 'wrap'} options={[['wrap', 'Wrap', 'Lines wrap; text past the box is shown and flagged'], ['shrink', 'Shrink to fit', 'The size comes down until it fits'], ['none', 'No wrap', 'No wrapping: each line you type stays one line']]} onChange={(v) => setStyle({ fit: v })} />
-          <Slider label="Line height" value={st.lineHeight || 1.15} min={0.8} max={2} step={0.05} onChange={(v) => setStyle({ lineHeight: v })} show={(v) => v.toFixed(2)} />
-          <Slider label="Spacing" value={st.letterSpacing || 0} min={-4} max={20} step={0.5} onChange={(v) => setStyle({ letterSpacing: v })} show={(v) => `${v}px`} />
+          <Slider label="Line height" value={st.lineHeight || 1.15} min={0.8} max={2} step={0.05} onChange={(v) => setStyle({ lineHeight: v })} typed typedMin={0.6} typedMax={3} />
+          <Slider label="Spacing" value={st.letterSpacing || 0} min={-4} max={20} step={0.5} onChange={(v) => setStyle({ letterSpacing: v })} typed typedMin={-20} typedMax={100} unit="px" />
           <ColorField label="Color" value={st.color || '#ffffff'} onChange={(v) => setStyle({ color: v })} />
           <ColorField label="Background" value={st.fill ?? null} allowNone onChange={(v) => setStyle({ fill: v })} />
           {st.fill && <Slider label="Corners" value={st.radius || 0} min={0} max={80} step={1} onChange={(v) => setStyle({ radius: v })} />}
-          <Slider label="Padding" value={st.padding ?? 16} min={0} max={80} step={1} onChange={(v) => setStyle({ padding: v })} />
+          <Slider label="Padding" value={st.padding ?? 16} min={0} max={80} step={1} onChange={(v) => setStyle({ padding: v })} typed typedMin={0} typedMax={300} unit="px" />
           <ColorField label="Outline" value={st.stroke ?? null} allowNone onChange={(v) => setStyle({ stroke: v, strokeW: v ? st.strokeW || 3 : 0 })} />
           {st.stroke && <Slider label="Outline width" value={st.strokeW || 0} min={1} max={16} step={0.5} onChange={(v) => setStyle({ strokeW: v })} />}
         </Group>
@@ -539,6 +544,32 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
   );
 }
 
+// A group's place, size and turn (QA ST-E01): the box around its members. Its size changes in
+// proportion, members and their text sizes with it; turning moves each member round its middle.
+function GroupGeometry({ el, editor, other }) {
+  const A = editor.actions;
+  const [turns, setTurns] = React.useState(0); // the turn field goes back to 0 after each turn
+  const g = A.groupInfo(el.id);
+  if (!g?.box) return null;
+  const b = g.box;
+  return (
+    <Group title="Position and size" aside={other ? <span className="text-[10px] text-slate-500">This shape only</span> : null}>
+      <div className="grid grid-cols-2 gap-1.5" data-group-geometry>
+        <NumberField label="X" value={b.x} onChange={(v) => A.setGroup(el.id, { x: v })} title="Group left edge (pixels)" />
+        <NumberField label="Y" value={b.y} onChange={(v) => A.setGroup(el.id, { y: v })} title="Group top edge (pixels)" />
+        <NumberField label="W" value={b.w} min={8} onChange={(v) => A.setGroup(el.id, { w: v })} title="Group width (pixels; the height follows)" />
+        <NumberField label="H" value={b.h} min={8} onChange={(v) => A.setGroup(el.id, { h: v })} title="Group height (pixels; the width follows)" />
+        {g.turns && <NumberField key={turns} label="°" value={0} min={-360} max={360} onChange={(v) => { A.turnGroup(el.id, v); setTurns((n) => n + 1); }} title="Turn the group by (degrees)" />}
+      </div>
+      <p className="text-[11px] leading-snug text-slate-500">
+        {g.locked
+          ? 'Something in this group is locked, so it keeps its size and turn. Unlock it to change them.'
+          : `Resizing keeps the group's proportions${other ? '; in this shape only the boxes change, because text sizes are shared by every shape' : ', and its text sizes, line widths and corners grow or shrink with it'}. ${g.turns ? 'Type a number in ° to turn it by that much.' : "It has a map in it, so it doesn't turn (maps face north)."}`}
+      </p>
+    </Group>
+  );
+}
+
 function Actions({ editor, sel, onBrand }) {
   const A = editor.actions;
   const locked = sel.every((e) => e.locked);
@@ -600,8 +631,35 @@ function Actions({ editor, sel, onBrand }) {
 
 // The elements, top of the stack first; groups with their members indented.
 // Click to select (Shift adds); the eye and lock act at once; arrows reorder.
-export function LayerList({ editor, doc, selIds }) {
+// Top of the stack first, each group's name above its own members (also top first).
+const ordered = (items) => {
+  const ids = new Set(items.map((e) => e.id));
+  const kids = (parent) => items.filter((e) => (parent ? e.parent === parent : !e.parent || !ids.has(e.parent))).reverse();
+  const out = [];
+  const walk = (parent) => {
+    for (const e of kids(parent)) {
+      out.push(e);
+      if (e.type === 'group') walk(e.id);
+    }
+  };
+  walk(null);
+  return out;
+};
+// follow: the selected row is scrolled into view in its box (the list kept beside the settings).
+export function LayerList({ editor, doc, selIds, follow = false }) {
   const A = editor.actions;
+  const list = React.useRef(null);
+  const selKey = selIds.join(',');
+  React.useEffect(() => {
+    if (!follow || !list.current) return;
+    const row = list.current.querySelector('[aria-pressed="true"]');
+    const box = list.current.parentElement;
+    if (row && box) {
+      const r = row.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+    }
+  }, [follow, selKey]);
   const items = doc.elements.filter((e) => e.type !== 'template');
   if (!items.length) return null;
   const depth = (e) => {
@@ -610,11 +668,8 @@ export function LayerList({ editor, doc, selIds }) {
     return n;
   };
   return (
-    <ol className="space-y-0.5" aria-label="Layers">
-      {items
-        .slice()
-        .reverse()
-        .map((e) => {
+    <ol ref={list} className="space-y-0.5" aria-label="Layers">
+      {ordered(items).map((e) => {
           const on = selIds.includes(e.id);
           const prot = REQUIRED_TYPES.has(e.type);
           return (

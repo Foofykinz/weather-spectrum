@@ -226,3 +226,57 @@ export function rotationTo(el, p, snap = false) {
   if (snap) deg = (Math.round(deg / 15) * 15) % 360;
   return Math.round(deg * 100) / 100;
 }
+
+// ---------- A group's members changed together (QA ST-E01). A group has no box of its own
+// that's drawn: its handles sit on the box around its members, and resizing or turning it
+// changes each member.
+
+// Sizes in a style that grow and shrink with a group (text and its spacing, lines, corners),
+// with the size the renderer uses when one isn't set.
+export const SCALED_STYLE = ['size', 'valueSize', 'labelSize', 'eyebrowSize', 'subSize', 'titleSize', 'noteSize', 'legendSize', 'axisSize', 'mapLabelSize', 'padding', 'strokeW', 'borderW', 'lineW', 'stateW', 'radius', 'letterSpacing'];
+const SIZE_DEFAULT = { callout: 34, text: 48, value: 48, credit: 48, validity: 48, designation: 48, legend: 48 };
+
+// Resized: every member keeps its place inside the group's box, which goes from `from` to
+// `to` (the same proportions: k = to.w / from.w). -> { id: { box, style? } }. Styles only
+// when withStyle (in another shape than the composition's own, text sizes are shared with
+// every shape, so only the boxes change there).
+export function scaleMembers(members, from, to, withStyle = true) {
+  const k = from.w > 0 ? to.w / from.w : from.h > 0 ? to.h / from.h : 1;
+  const out = {};
+  for (const m of members) {
+    const b = m.box;
+    const r = { box: { x: to.x + (b.x - from.x) * k, y: to.y + (b.y - from.y) * k, w: b.w * k, h: b.h * k } };
+    if (withStyle && m.style) {
+      const st = {};
+      for (const key of SCALED_STYLE) {
+        const v = m.style[key] ?? (key === 'size' ? SIZE_DEFAULT[m.type] : undefined);
+        if (typeof v === 'number' && v !== 0) st[key] = Math.round(v * k * 100) / 100;
+      }
+      if (Object.keys(st).length) r.style = st;
+    }
+    out[m.id] = r;
+  }
+  return out;
+}
+
+// Turned by deg about a point: each member's middle goes round it and the member turns
+// with it. -> { id: { box, rotation } }.
+export function turnMembers(members, [cx, cy], deg) {
+  const a = deg * RAD;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const out = {};
+  for (const m of members) {
+    const b = m.box;
+    const mx = b.x + b.w / 2 - cx;
+    const my = b.y + b.h / 2 - cy;
+    const nx = cx + mx * c - my * s;
+    const ny = cy + mx * s + my * c;
+    const rot = ((((m.rotation || 0) + deg) % 360) + 360) % 360;
+    out[m.id] = { box: { ...b, x: nx - b.w / 2, y: ny - b.h / 2 }, rotation: Math.round(rot * 100) / 100 };
+  }
+  return out;
+}
+
+// The angle (degrees, clockwise from straight up) of p seen from a center.
+export const angleFrom = ([cx, cy], [px, py]) => Math.atan2(py - cy, px - cx) / RAD + 90;

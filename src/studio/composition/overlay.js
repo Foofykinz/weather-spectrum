@@ -41,6 +41,18 @@ export function drawEditorOverlay(ctx, ov, k = 1) {
       ctx.fill();
       ctx.strokeStyle = '#0284c7';
       ctx.stroke();
+      // While a group turns: by how much so far.
+      if (ov.turned != null) {
+        ctx.font = `700 ${Math.round(14 * k)}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const t = `${ov.turned > 0 ? '+' : ''}${ov.turned}°`;
+        const w = ctx.measureText(t).width + 10 * k;
+        ctx.fillStyle = 'rgba(2,6,23,0.85)';
+        ctx.fillRect(h.rotate[0] + s, h.rotate[1] - 11 * k, w, 22 * k);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(t, h.rotate[0] + s + 5 * k, h.rotate[1]);
+      }
     }
     for (const [x, y] of Object.values(h.at)) {
       ctx.fillStyle = '#ffffff';

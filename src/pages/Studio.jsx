@@ -2553,6 +2553,12 @@ function StudioEditor({ initial = null }) {
     remember('ws.studio.imageScale', v);
     setImageScaleState(v);
   };
+  // The layers list kept in view while editing an element (QA ST-E02), remembered.
+  const [layersPinned, setLayersPinnedState] = useState(() => remembered('ws.studio.layersPinned', false) === true);
+  const setLayersPinned = (v) => {
+    remember('ws.studio.layersPinned', v);
+    setLayersPinnedState(v);
+  };
   const canLarge = () => gSize[0] * 2 <= 4096 && gSize[1] * 2 <= 4096 && gSize[0] * gSize[1] * 4 <= 16.7e6;
   const scaleNow = () => (imageScale === 2 && canLarge() ? 2 : 1);
   const transparentNow = useRef(false);
@@ -5707,10 +5713,18 @@ function StudioEditor({ initial = null }) {
       <div className="flex items-center gap-2">
         {/* (Phones: the sheet's own title says "Edit element".) */}
         <p className={`min-w-0 flex-1 truncate text-base font-semibold text-white ${selEls.length > 1 ? '' : 'hidden lg:block'}`}>{selEls.length > 1 ? `${selEls.length} elements` : 'Edit element'}</p>
-        <button type="button" className={`${chip(false)} ml-auto`} onClick={() => compEditor.actions.select([])} title="Back to the template's settings">
+        <button type="button" className={`${chip(layersPinned)} ml-auto`} onClick={() => setLayersPinned(!layersPinned)} aria-pressed={layersPinned} title="Keep the list of elements here while you edit, to pick overlapping ones" data-layers-pin>
+          {layersPinned ? 'Hide layers' : 'Layers'}
+        </button>
+        <button type="button" className={chip(false)} onClick={() => compEditor.actions.select([])} title="Back to the template's settings">
           Done
         </button>
       </div>
+      {layersPinned && (
+        <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-800 p-1.5" data-layers-pinned>
+          <LayerList editor={compEditor} doc={cdoc} selIds={selIds} follow />
+        </div>
+      )}
       {issuesList}
       {elementWords}
       <PaletteContext.Provider value={brandPalette}>
