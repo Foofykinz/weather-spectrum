@@ -29,7 +29,11 @@ try {
   ok('home: shown on arrival', await has('[data-studio-home]'));
   ok('home: the question and the promise', (await text('What will you create today?')) && (await text('Real weather data. Powerful creative tools. Your imagination.')));
   ok('home: breaking weather, official and your own forecasts kept apart', (await text('Breaking weather')) && (await text('Official forecasts')) && (await text('Your own forecast')));
-  ok('home: questions the records can answer', await text('Which months have the most tornadoes?'));
+  ok('home: path boxes start closed (title and purpose only)', (await b.eval(`document.querySelectorAll('[data-path] button[aria-expanded=false]').length`)) === 6 && !(await text('Which months have the most tornadoes?')));
+  await b.eval(`document.querySelector('[data-path="stats"] button[aria-expanded]').click()`);
+  await b.sleep(150);
+  ok('home: a box opens to its choices (questions the records can answer)', (await text('Which months have the most tornadoes?')) && (await b.eval(`document.querySelector('[data-path="stats"] button[aria-expanded]').getAttribute('aria-expanded')`)) === 'true');
+  ok('home: no icons in the path boxes', (await b.eval(`document.querySelectorAll('[data-path] svg').length`)) === 0);
   ok('home: inspiration gallery with editable designs', (await b.eval(`document.querySelectorAll('[data-gallery]').length`)) >= 10);
   ok('home: no editor canvas behind it (nothing loads for a template)', !(await has('[aria-label="Preview"] canvas')));
   await b.shot(`${OUT}/home-desktop.png`);

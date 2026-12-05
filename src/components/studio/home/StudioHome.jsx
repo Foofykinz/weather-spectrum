@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Zap, CloudLightning, PenTool, History, BarChart3, Clapperboard, Palette, Sparkles, X, FolderOpen, Square, Image as ImageIcon, ArrowRight, Info } from 'lucide-react';
+import { Zap, Palette, Sparkles, X, FolderOpen, Square, Image as ImageIcon, ArrowRight, Info } from 'lucide-react';
 import { TEMPLATES } from '../../../studio/registry';
 import { FINAL_YEAR } from '../../../studio/stats/defaults';
 import { GALLERY, TECHNIQUES } from '../../../studio/gallery';
@@ -25,7 +25,6 @@ const labelOf = (id) => TEMPLATES.find((x) => x.id === id)?.label || id;
 const PATHS = [
   {
     id: 'breaking',
-    icon: Zap,
     title: 'Breaking weather',
     blurb: 'Accurate, publishable content from what the NWS has in effect right now.',
     tone: 'from-red-500/25 to-orange-500/10 border-red-400/40',
@@ -41,7 +40,6 @@ const PATHS = [
   },
   {
     id: 'official',
-    icon: CloudLightning,
     title: 'Official forecasts',
     blurb: 'Graphics of SPC, WPC and NWS products exactly as issued, with their source and time.',
     tone: 'from-sky-500/20 to-sky-500/5 border-sky-400/30',
@@ -49,7 +47,6 @@ const PATHS = [
   },
   {
     id: 'own',
-    icon: PenTool,
     title: 'Your own forecast',
     blurb: "You draw it. Studio labels it as an independent forecast, with issue and valid times, so it's never mistaken for an official one.",
     tone: 'from-amber-500/20 to-amber-500/5 border-amber-400/30',
@@ -57,7 +54,6 @@ const PATHS = [
   },
   {
     id: 'history',
-    icon: History,
     title: 'Weather history',
     blurb: 'Decades of NOAA storm records turned into stories people share.',
     tone: 'from-violet-500/20 to-violet-500/5 border-violet-400/30',
@@ -65,7 +61,6 @@ const PATHS = [
   },
   {
     id: 'video',
-    icon: Clapperboard,
     title: 'Video and social',
     blurb: 'Reels, TikToks and Shorts in the vertical shape, or landscape for YouTube. Scenes, captions, music and your own footage.',
     tone: 'from-pink-500/20 to-pink-500/5 border-pink-400/30',
@@ -168,17 +163,37 @@ export function Gallery({ onStart, limit = 0 }) {
   );
 }
 
-function PathCard({ p, onStart }) {
-  const Icon = p.icon;
+// A path box: its title and what it's for, opened to show its choices (open or closed is remembered).
+const OPEN_KEY = 'ws.studio.home.open';
+function PathBox({ id, title, blurb, tone, className = '', children }) {
+  const [open, setOpenState] = useState(() => !!remembered(OPEN_KEY, {})[id]);
+  const setOpen = (v) => {
+    setOpenState(v);
+    remember(OPEN_KEY, { ...remembered(OPEN_KEY, {}), [id]: v });
+  };
   return (
-    <section className={`flex flex-col rounded-2xl border bg-gradient-to-br p-4 ${p.tone}`} aria-labelledby={`path-${p.id}`}>
-      <div className="mb-2 flex items-center gap-2">
-        <Icon className="h-5 w-5 text-white" aria-hidden="true" />
-        <h2 id={`path-${p.id}`} className="text-base font-bold text-white">
-          {p.title}
-        </h2>
-      </div>
-      <p className="mb-3 text-xs leading-snug text-slate-300">{p.blurb}</p>
+    <section className={`flex flex-col rounded-2xl border bg-gradient-to-br ${tone} ${className}`} aria-labelledby={`path-${id}`} data-path={id}>
+      <h2 id={`path-${id}`}>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={`path-${id}-list`} className="flex w-full items-start gap-3 rounded-2xl p-4 text-left hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-bold text-white">{title}</span>
+            <span className="mt-1 block text-xs font-normal leading-snug text-slate-300">{blurb}</span>
+          </span>
+          <span className="shrink-0 pt-0.5 text-xs font-semibold text-slate-300">{open ? 'Hide' : 'Show'}</span>
+        </button>
+      </h2>
+      {open && (
+        <div id={`path-${id}-list`} className="px-4 pb-4">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PathCard({ p, onStart }) {
+  return (
+    <PathBox id={p.id} title={p.title} blurb={p.blurb} tone={p.tone}>
       <ul className="space-y-1">
         {p.items.map((it) => {
           const label = it.label || labelOf(it.template);
@@ -195,13 +210,12 @@ function PathCard({ p, onStart }) {
                   {it.blurb && <span className="block text-[11px] font-normal leading-snug text-slate-300">{it.blurb}</span>}
                 </span>
                 <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{it.kind || kindOf(it.template)}</span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500 group-hover:text-white" aria-hidden="true" />
               </button>
             </li>
           );
         })}
       </ul>
-    </section>
+    </PathBox>
   );
 }
 
@@ -308,25 +322,17 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
           <h2 id="home-paths" className="text-lg font-bold text-white">
             Start from what you want to make
           </h2>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
             {PATHS.slice(0, 3).map((p) => (
               <PathCard key={p.id} p={p} onStart={onStart} />
             ))}
             {/* Statistics: questions the records can answer. */}
-            <section className="flex flex-col rounded-2xl border border-emerald-400/30 bg-gradient-to-br from-emerald-500/20 to-emerald-500/5 p-4 md:col-span-2 xl:col-span-1 xl:row-span-2" aria-labelledby="path-stats">
-              <div className="mb-2 flex items-center gap-2">
-                <BarChart3 className="h-5 w-5 text-white" aria-hidden="true" />
-                <h2 id="path-stats" className="text-base font-bold text-white">
-                  Ask the records
-                </h2>
-              </div>
-              <p className="mb-3 text-xs leading-snug text-slate-300">Charts, maps and data cards from the NOAA/NWS Storm Prediction Center's severe weather database. Final records run through {FINAL_YEAR}; every piece names its source, period and method.</p>
+            <PathBox id="stats" title="Ask the records" blurb={`Charts, maps and data cards from the NOAA/NWS Storm Prediction Center's severe weather database. Final records run through ${FINAL_YEAR}; every piece names its source, period and method.`} tone="border-emerald-400/30 from-emerald-500/20 to-emerald-500/5">
               <ul className="space-y-1">
                 {QUESTIONS.map((x) => (
                   <li key={x.q}>
                     <button type="button" onClick={() => onStart({ template: x.template })} className="group flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-slate-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">
                       <span className="min-w-0 flex-1">{x.q}</span>
-                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500 group-hover:text-white" aria-hidden="true" />
                     </button>
                   </li>
                 ))}
@@ -334,7 +340,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
               <Btn variant="secondary" size="sm" className="mt-3 self-start" onClick={() => onStart({ template: 'sBlank', format: '4x5', theme: 'broadcast' })}>
                 Build your own from the records
               </Btn>
-            </section>
+            </PathBox>
             {PATHS.slice(3).map((p) => (
               <PathCard key={p.id} p={p} onStart={onStart} />
             ))}
