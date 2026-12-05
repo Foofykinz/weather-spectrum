@@ -15,7 +15,7 @@ export const INTRO_KEY = 'ws.studio.intro.v1';
 
 const STEPS = ['possible', 'style', 'move', 'add', 'brand', 'done'];
 const DEMO_BRANDS = [
-  { id: 'bold', label: 'Bold', style: { font: 'anton', title: '#fde047', text: '#ffffff', accent: '#f97316' }, swatch: ['#fde047', '#f97316'] },
+  { id: 'bold', label: 'Bold', style: { font: 'barlow', title: '#fde047', text: '#ffffff', accent: '#f97316' }, swatch: ['#fde047', '#f97316'] },
   { id: 'classic', label: 'Classic', style: { font: 'playfair', title: '#ffffff', text: '#e2e8f0', accent: '#38bdf8' }, swatch: ['#ffffff', '#38bdf8'] },
   { id: 'fresh', label: 'Fresh', style: { font: 'montserrat', title: '#a7f3d0', text: '#f0fdf4', accent: '#10b981' }, swatch: ['#a7f3d0', '#10b981'] },
 ];
@@ -35,7 +35,7 @@ export default function StudioIntro({ api, onClose }) {
     const els = api.view();
     const h = headlineOf(els);
     base.current = { theme: api.theme, head: h ? { id: h.id, box: { ...h.box } } : null, count: api.doc.elements.length };
-    card.current?.querySelector('h2')?.focus();
+    card.current?.querySelector('h2')?.focus({ preventScroll: true });
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const b = base.current;
@@ -93,7 +93,7 @@ export default function StudioIntro({ api, onClose }) {
         </button>
       </div>
       {!small && (
-        <div className="max-h-[60dvh] space-y-3 overflow-y-auto px-4 py-3">
+        <div className="max-h-[42dvh] space-y-3 overflow-y-auto px-4 py-3 sm:max-h-[60dvh]">
           {progress}
           {id === 'possible' && (
             <>

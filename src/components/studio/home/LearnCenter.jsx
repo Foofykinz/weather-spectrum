@@ -55,9 +55,9 @@ export const SHORTCUTS = [
   ['Close a dialog or menu', 'Esc'],
 ];
 
-export default function LearnCenter({ onClose, onTour, onIntro, onStart }) {
+export default function LearnCenter({ lesson = null, onClose, onTour, onIntro, onStart }) {
   const [q, setQ] = useState('');
-  const [open, setOpen] = useState(null);
+  const [open, setOpen] = useState(lesson);
   const box = useRef(null);
   useEffect(() => {
     box.current?.querySelector('input')?.focus();

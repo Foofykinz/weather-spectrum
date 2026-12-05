@@ -2913,6 +2913,11 @@ function StudioEditor({ initial = null }) {
   // Not shown on its own any more: the home screen offers the hands-on intro; the tour is in Learn.
   const [showTour, setShowTour] = useState(false);
   const [showLearn, setShowLearn] = useState(false);
+  const [learnLesson, setLearnLesson] = useState(null);
+  const openLesson = (id) => {
+    setLearnLesson(id);
+    setShowLearn(true);
+  };
   const closeTour = useCallback(() => {
     remember(TOUR_KEY, true);
     setShowTour(false);
@@ -3285,7 +3290,21 @@ function StudioEditor({ initial = null }) {
   const statsControls = (
     <div className="space-y-2">
       <div>
-        <span className={label}>Design preset</span>
+        <span className={label}>Design style</span>
+        {/* The styles, visible at once (swatches of each style's background and accent); the list below says what each is for. */}
+        <div className="mb-1.5 grid grid-cols-3 gap-1" role="radiogroup" aria-label="Design style">
+          {THEME_IDS.map((id) => {
+            const t = THEMES[id];
+            const bg = t.bg.type === 'solid' ? t.bg.color : `linear-gradient(135deg, ${t.bg.stops.map(([p, c]) => `${c} ${p * 100}%`).join(', ')})`;
+            const on = (pieceTheme(cdoc) || 'broadcast') === id;
+            return (
+              <button key={id} type="button" role="radio" aria-checked={on} onClick={() => statsApi.theme(id, true)} title={`${t.label}: ${t.note}`} className={`overflow-hidden rounded-md border text-left ${on ? 'border-sky-400 ring-1 ring-sky-400' : 'border-slate-700 hover:border-slate-500'}`}>
+                <span className="block h-6" style={{ background: bg }} aria-hidden="true" />
+                <span className="block truncate px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
         <select value={pieceTheme(cdoc) || 'broadcast'} onChange={(e) => statsApi.theme(e.target.value, true)} className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Design preset for the piece">
           {THEME_IDS.map((id) => (
             <option key={id} value={id}>
@@ -5904,7 +5923,7 @@ function StudioEditor({ initial = null }) {
           <Home className="h-4 w-4" aria-hidden="true" />
           <h1 className="hidden text-lg font-bold text-white sm:block">Studio</h1>
         </button>
-        <div className="grid w-full grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto" role="tablist" aria-label="Studio">
+        <div className="grid min-w-0 flex-1 basis-[calc(100%-3.5rem)] grid-cols-3 gap-1 rounded-lg border border-slate-700/80 bg-slate-900 p-1 sm:w-auto sm:flex-none sm:basis-auto" role="tablist" aria-label="Studio">
           {[
             ['video', 'Video'],
             ['graphics', 'Graphics'],
@@ -5931,7 +5950,7 @@ function StudioEditor({ initial = null }) {
             </button>
           ))}
         </div>
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+        <div className="flex min-w-0 flex-1 basis-28 items-center gap-2 sm:flex-none sm:basis-auto">
           {project ? (
             <input
               value={project.name}
@@ -6119,12 +6138,6 @@ function StudioEditor({ initial = null }) {
               </button>
             </div>
           )}
-          {/* The editing mode that's on (anything other than picking elements), what dragging does, and the way out. */}
-          {!thumbMode && activeMode && (
-            <div className="w-full max-w-3xl">
-              <ModeBar {...activeMode} />
-            </div>
-          )}
           {!thumbMode && (
             <div className="flex w-full max-w-3xl justify-center">
               <ViewportBar zoom={viewZoom} setZoom={setViewZoom} shown={viewShown} rulers={rulers} setRulers={setRulers} grid={gridOn} setGrid={setGrid} expanded={!panels.leftOpen} setExpanded={(v) => setPanels({ leftOpen: !v })} />
@@ -6153,6 +6166,15 @@ function StudioEditor({ initial = null }) {
                     </figcaption>
                   </figure>
                 ))}
+              </div>
+            )}
+            {/* The editing mode that's on (anything other than picking elements), what dragging does, and the way out.
+                It floats over the top of the canvas: never moves the canvas (QA ST-006), and clicks go through it except on Done. */}
+            {!thumbMode && activeMode && (
+              <div className="pointer-events-none sticky top-2 z-20 h-0">
+                <div className="mx-2">
+                  <ModeBar {...activeMode} floating />
+                </div>
               </div>
             )}
             <Viewport zoom={thumbMode ? 'fit' : viewZoom} setZoom={setViewZoom} size={isPost ? gSize : vSize} rulers={rulers && !thumbMode} grid={gridOn && !thumbMode} onScale={setViewShown}>
@@ -6244,6 +6266,11 @@ function StudioEditor({ initial = null }) {
             <div className="border-b border-slate-800/80 px-4 py-3">
               <p className="text-base font-semibold text-white">{activeInfo.label}</p>
               <p className="text-xs text-slate-500">{formatText}</p>
+              {uses === 'stats' && !thumbMode && (
+                <p className="mt-2 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-emerald-100" data-editable-note>
+                  Every part of this graphic is already yours to edit: click anything on the canvas to move, resize or restyle it, or add charts, maps and text from the Library. Changing the data below keeps your edits.
+                </p>
+              )}
               {((isForecast && fx.doc) || video?.parts?.kind === 'post' || video?.parts?.kind === 'briefing') && templateShown() && (
                 <div className="mt-2.5">
                   <button
@@ -6255,6 +6282,11 @@ function StudioEditor({ initial = null }) {
                     Edit full design
                   </button>
                   <p className="mt-1 text-[11px] leading-snug text-slate-500">Move, resize and restyle every part of this graphic, and add your own. Your weather information stays connected. Undo puts the template back.</p>
+                  <div className="mt-2">
+                    <Hint id="full-design" title="This template is a starting point" onLearn={() => openLesson('fulldesign')}>
+                      Quick edit: change the words, shape and brand right here. Edit full design: take the layout apart and make it your own.
+                    </Hint>
+                  </div>
                 </div>
               )}
               {video?.still && !thumbMode && (
@@ -6281,6 +6313,12 @@ function StudioEditor({ initial = null }) {
             {isForecast ? (
               fx.doc && (
                 <>
+                  {/* (In the panel, not over the map: the map keeps its room.) */}
+                  <div className="px-4 pt-3">
+                    <Hint id="forecast-draw" title="Your forecast, drawn by you" onLearn={() => openLesson('forecast')}>
+                      Pick a tool above the map and draw. Areas take the category chosen in the toolbar, and the legend builds itself. The image always says it&apos;s an independent forecast.
+                    </Hint>
+                  </div>
                   <Section id="fcDetails" title="Forecast" aside={fx.doc.times.issued && fx.doc.times.validTo ? 'Times set' : 'Times needed'}>
                     <ForecastDetails
                       fx={fx}
@@ -6347,6 +6385,9 @@ function StudioEditor({ initial = null }) {
             )}
             {isVideo && !thumbMode && comp && (
               <Section id="scenes" title="Scenes" aside={`${comp.items.length} ${comp.items.length === 1 ? 'scene' : 'scenes'}`}>
+                <Hint id="video-motion" title="Bring elements to life" onLearn={() => openLesson('animate')}>
+                  Select any element on the preview: its Motion settings give it an entrance, an exit or keyframes. Maps can move their camera.
+                </Hint>
                 {sceneControls}
               </Section>
             )}
@@ -6593,7 +6634,11 @@ function StudioEditor({ initial = null }) {
       {showLearn && (
         <Suspense fallback={null}>
           <LearnCenter
-            onClose={() => setShowLearn(false)}
+            lesson={learnLesson}
+            onClose={() => {
+              setShowLearn(false);
+              setLearnLesson(null);
+            }}
             onTour={() => {
               setShowLearn(false);
               setShowTour(true);

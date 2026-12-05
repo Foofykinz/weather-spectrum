@@ -1,0 +1,189 @@
+# Studio creative experience: report (December 5, 2026)
+
+For the product owner. Plan: docs/studio-creative-experience-plan.md. Resume point: docs/studio-creative-experience-progress.md. Everything here is committed locally and **not pushed or deployed**.
+
+## 1. Summary
+
+Studio used to open straight into the last template's editor, with a tooltip tour. It now opens on a **home screen** that shows what can be made: breaking weather, official forecasts, your own forecasts, history, questions the records can answer, video, and creator tools. The home screen also has your recent projects and a gallery of real designs made in Studio.
+
+Every way of starting uses one mechanism (a "recipe"). Each start is a new, untitled piece behind the existing unsaved-work guard, so nothing you've saved can be overwritten by starting something.
+
+New visitors get a **hands-on intro** in the real editor on real records: restyle, move, add, brand, done. The **Learn** panel holds lessons, the editor tour and the shortcuts. **Radar now hands a live warning straight to Studio**, which opens ready to save.
+
+What this pass did **not** cover is in section 12: video storyboard and motion previews, mobile editing beyond layout fixes, high-resolution export, a recurring-series model, real devices, Safari and Firefox. The brief is larger than one pass; the progress file keeps the remaining work in order.
+
+## 2. The new journey
+
+| Who | Before | Now |
+|---|---|---|
+| First visit | Last template's editor, then a 9-card tooltip tour | Home screen, with "New here? Try the hands-on intro", "Warning on radar" and "Blank canvas" first |
+| Returning user | Editor | Home with "Continue editing" (4 most recent projects) and a "go to the editor" link; or tick "Open Studio straight into the editor next time" and home is skipped |
+| Storm chaser on the radar | No link from radar to Studio | Click a warning on the map, then **Make a graphic in Studio** in its popup. Studio opens Warning on radar with that warning picked, plus a quick bar: shape, **Save image**, **Edit full design** |
+| Link from elsewhere | `?forecast=` only | Also `?template=<id>&theme=&format=&year=&state=`, `?warning=<VTEC key>` and `?intro=1`. Any link skips home |
+
+Screenshots of the implemented interface, all taken from the running app, are in `docs/studio-creative-experience/`:
+- home-desktop.jpg, home-phone.jpg
+- gallery-desktop.jpg
+- intro-1, intro-2-style and intro-6-done, each in desktop and phone versions
+- learn-desktop.jpg
+- forecast-mode-desktop.jpg
+- radar-graphic-desktop.jpg
+
+## 3. What's new
+
+- **Home screen** (`components/studio/home/StudioHome.jsx`):
+  - The heading "What will you create today?" with "Real weather data. Powerful creative tools. Your imagination."
+  - Five paths: Breaking weather, Official forecasts, Your own forecast, Weather history, Video and social. Each item says whether it makes a graphic, a video or your own forecast.
+  - **Ask the records:** 8 questions the statistics engine answers, saying the final records run through 2025.
+  - Inspiration, Brand kits, My designs, Projects, and the "straight into the editor" setting.
+  - **Official forecasts and your own forecasts are separate cards** with different wording, so a beginner doesn't mix them up.
+- **Gallery** (`studio/gallery.js`):
+  - **10 statistics designs drawn by Studio** with `scripts/e2e/make-gallery.mjs`, which opens each one in Studio and saves its canvas. They use the six design styles across all four shapes and nine templates. The values come from the records; none is typed in.
+  - **8 Studio-made samples** that already existed on the Weather Graphics page, each labeled for what it is. Examples: "Example from a past warning. Opens with the warnings in effect now." and "Sample drawing, not a forecast."
+  - Every card has **Open editable design** and **How it was made** (the techniques used).
+  - Opening a design always makes a new untitled piece. Opening a sample with live data starts the template with *today's* data, so an expired warning or old date is never carried over.
+  - "Tornadoes by month (the starting template)" sits beside the four designs made from it, as a before and after.
+- **Hands-on intro** (`StudioIntro.jsx`): six steps, in a docked card (not a modal) over the real editor, on 2024's tornadoes by month (final SPC records, labeled).
+  1. Four Studio-made looks of the same data, with "Try it yourself" or "Skip and start creating".
+  2. Pick a design style; the step moves on when the style changes.
+  3. Move or resize the headline. The step moves on when its box changes. There are buttons for people who can't drag (select, move in four directions, bigger, smaller), and a note about arrow keys.
+  4. Add something: Text, Arrow, Shape, Number badge, Map, or browse all elements. The step moves on when an element is added.
+  5. Try an example identity (Bold, Classic or Fresh). No brand kit is made.
+  6. "Look what you made." with Keep creating, Save as my design, or Create something new.
+
+  It can be skipped and collapsed at every step, replayed from Learn, and reached by keyboard. Its animations respect reduced motion. **No project is written unless you save.** Your remembered text style is put back afterwards, so the example identities don't become your defaults.
+- **Learn** (`LearnCenter.jsx`):
+  - 15 lessons. Each has short steps and **Try it**, which opens the right starting point.
+  - The hands-on intro, and the editor tour (which no longer pops up by itself).
+  - 26 keyboard shortcuts, checked against the code.
+  - Search across all of it, and "Show the one-time tips again".
+- **Radar handoff** (`components/radar/RadarMap.jsx`):
+  - The link appears only for a warning still in effect.
+  - If it has ended by the time Studio opens, Studio says so and puts no other warning in its place. This is the existing rule; its message now covers warnings picked on the radar.
+- **Design foundation** (`components/studio/ui.jsx`):
+  - `Btn` in primary, secondary, accent, quiet and danger styles.
+  - `ModeBar`, `EmptyState`, and `Hint` (a one-time tip with "Show me how").
+- **Editor changes:**
+  - Top bar: **Home**; **Learn** replaces Tour; an orange **Export** button (desktop) goes to the save area.
+  - **"Customize layout" is now "Edit full design"**, with: "Move, resize and restyle every part of this graphic, and add your own. Your weather information stays connected. Undo puts the template back."
+  - A one-time tip explains quick edits against Edit full design.
+  - **Statistics now say they're editable:** "Every part of this graphic is already yours to edit... Changing the data below keeps your edits."
+  - **Design styles are now visible swatches** as well as the existing list.
+  - **Mode bar:** "Editing map view" (dragging moves the geography, not the box), "Framing the map", "Typing on the canvas", and "Drawing: <tool>" with the tool's tip. Each has **Done** where there's a way out. It floats over the canvas so it never moves the canvas while you draw (QA ST-006 stays fixed), and clicks pass through it.
+  - One-time tips for forecast drawing and for motion in videos.
+- **Phone top bar:** Home and the three studio tabs share one row; the project name and actions are on the next.
+
+## 4. Existing features made easier to find
+
+Without rebuilding anything:
+- The blank canvas (sBlank) is on the home screen.
+- Statistics: the 8 questions, and the gallery.
+- The six design styles, now swatches.
+- Map editing mode, through the mode bar.
+- Edit full design (renamed, explained, with a tip).
+- Brand kits, designs and projects have home screen entries, and the brand entry opens the kit editor if you have none.
+- Video shapes (vertical and landscape entries).
+- The YouTube thumbnail.
+- Shortcuts are listed in Learn.
+
+## 5. Measured results
+
+| What | Measured | Conditions |
+|---|---|---|
+| Radar warning to ready-to-save graphic | 1.6, 1.2, 1.2 s (opening `/studio?warning=` to "Save image" enabled) | Local dev server, desktop Chrome, a live NWS Flood Warning (PSR.FA.W.55), December 5, 2026 |
+| Saving it | 52 to 69 ms to the saved message | Same |
+| Clicks from the radar | 3: the warning on the map, "Make a graphic in Studio", "Save image" | The popup link was checked in code, not clicked in a browser test (see section 9) |
+| 15-second target | Met on this machine with a fast connection | A design target, not a guarantee; NWS and radar loading times vary |
+| Gallery picture weight | 8.9 to 33 KB each (WebP, 480 px), loaded lazily | 12 files |
+| Home screen | Loads no template data: no editor or canvas until you pick something (tested) | Projects, designs and kits read from IndexedDB |
+
+| Studio editor bundle (production build, same machine) | 796.2 KB (268.7 KB gzip) at d60eccb, now 811.2 KB (273.6 KB gzip): +15 KB (+4.9 KB gzip) | `vite build` |
+| New screens, each lazily loaded and fetched only when used | StudioHome 18.2 KB (5.9 gzip), StudioIntro 10.1 KB (3.7), LearnCenter 11.8 KB (4.8) | Same build |
+
+## 6. Tests
+
+- New: `scripts/e2e/studio-home.mjs`, 29 checks:
+  - Home: shown on arrival, its wording, sections and gallery; no editor underneath.
+  - Gallery opens the right template, style, year and shape, untitled.
+  - Home over the editor, and Esc, leave the editor unchanged.
+  - Learn search.
+  - The intro step by step: style, move with the buttons, add, brand, done. Style restored; still untitled.
+  - Links: `?template=` with style, year and shape; `?warning=` with an unknown key shows the quick bar and says it isn't in effect.
+  - "Straight into the editor" is remembered.
+  - Mode bar shown, and Done leaves the mode.
+  - Phone: home has no sideways scroll.
+- Updated:
+  - `studio-tour.mjs` (29 checks): the tour opens from Learn and no longer pops up.
+  - Suites that clicked "Customize layout" now click "Edit full design" (composition-d, composition-f, studio-qa).
+  - `cdp.mjs` skips home unless a test asks for it, so every older suite opens the editor as before.
+- Results: see section 10 (filled in from the final run).
+
+## 7. Decisions made without your explicit guidance
+
+1. **The tour no longer opens by itself.** The home screen offers the hands-on intro instead, and the tour is in Learn. Your brief called the tooltip tour "not the primary first-time experience".
+2. **Home is shown by default** and can be turned off with "Open Studio straight into the editor next time". Any link skips it.
+3. **The gallery's statistics examples use 2024.** It's a final year with a full season, and the pictures are regenerated by script when designs change.
+4. **Example brand identities** (Bold, Classic, Fresh) use Studio's own fonts and invented colors. They change the piece only, never your defaults.
+5. **The quick bar** appears only when Studio was opened from the radar (`?warning=`). It can be hidden.
+6. **"Current conditions" isn't offered on home:** Studio has no observations template. Adding one means a new NWS data feed.
+
+## 8. Files changed
+
+- **New:**
+  - src/components/studio/ui.jsx
+  - src/components/studio/home/StudioHome.jsx
+  - src/components/studio/home/StudioIntro.jsx
+  - src/components/studio/home/LearnCenter.jsx
+  - src/studio/gallery.js
+  - public/studio/gallery/*.webp (12)
+  - scripts/e2e/studio-home.mjs
+  - scripts/e2e/make-gallery.mjs
+  - scripts/e2e/creative-shots.mjs
+  - docs/studio-creative-experience-plan.md, -progress.md and -report.md, and the docs/studio-creative-experience/ screenshots
+- **Changed:**
+  - src/pages/Studio.jsx: wrapper and home, recipes, intro, Learn, quick bar, mode bar, top bar, statistics note and swatches, tips
+  - src/components/radar/RadarMap.jsx
+  - src/components/studio/StudioTour.jsx (wording)
+  - scripts/e2e/cdp.mjs, studio-tour.mjs, composition-d.mjs, composition-f.mjs, studio-qa.mjs
+  - scripts/test-all.mjs (studio-home added)
+
+Bundle sizes: see section 5.
+
+## 9. Not tested, and why
+
+- **The radar popup link** wasn't clicked in a browser test: it needs a live warning under a known map point. The Studio side of it is tested through `?warning=`.
+- **Firefox, Safari/WebKit and real phones** aren't available here. Phone results are Chrome emulation at 390 × 844.
+- **Screen readers** weren't run. Dialogs have roles and labels, the intro has keyboard and button alternatives, and focus moves to each step's heading.
+
+## 10. Regression results (final run)
+
+Unit tests (`node scripts/test-all.mjs`): 7 of 7 suites, 232 tests. These are the same counts as the baseline.
+
+Browser suites against the dev server:
+
+| Result | Suites |
+|---|---|
+| All passed | composition-a 20, composition-b 31, composition-c 37, composition-d 97, composition-e 24, composition-f 29, forecast-m1 26, forecast-m2 21, forecast-m3 38, forecast-m5 13, forecast-seo 14, inline-text 18, stats-studio 35, stats-events 17, studio-audit 15, studio-tour 29, studio-qa 59, studio-home 29, radar-smoke 3 |
+| Failed, then fixed and rerun green | forecast-m4: 20/20 after the fix |
+
+The forecast-m4 failure was caused by this work. The new forecast tip sat above the map and pushed it down, so the test's southern points fell below the window. A real user would have lost the same map space. The tip moved to the panel, and forecast-m1, m3, m4 and studio-home were rerun green.
+
+An earlier failure was also caused by this work: forecast-m1, "draft has 3 points". The first mode bar sat in the page flow and moved the map when a drawing tool was picked, which would have brought back QA ST-006. The bar now floats over the canvas, and forecast-m1 is 26/26.
+
+Not run this pass: forecast-m6 (an every-template sweep and performance check) and render-parity. The template renderers weren't changed; their outputs are covered by the composition and stats suites above.
+
+## 11. Remaining limitations
+
+- The gallery has no video examples yet. Making them needs rendered frames per example.
+- Live-data samples show the weather from the day they were made, and are labeled so.
+- On phones the intro card covers the lower part of the canvas. It can be collapsed, and it scrolls within 42% of the screen height.
+
+## 12. Not done, and why (ordered as the next work)
+
+1. **Video (M7):** storyboard thumbnails, motion previews before choosing, start and end views for camera moves. The timeline and scenes already exist; what's missing is the scene-thumbnail renderer and preview UI.
+2. **Mobile editing (M8):** a bottom-sheet inspector organized by Data, Design, Elements, Layers, Media and Brand. The current bar is Library, Properties and Export. This needs real-device testing.
+3. **My series:** a design plus a data recipe that makes "tomorrow's edition" as a new project. Designs, the gallery's "keep this design, change the weather" and "Start the next forecast" cover part of it today.
+4. **Inspector grouping and layer panel** (from the earlier QA enhancements ST-E01 and ST-E02): group transforms, and a pinnable layers list.
+5. **High-resolution and custom-size export:** needs output-pixel map caches (docs/studio-composition.md). Naive upscaling was deliberately not done.
+6. **Speech transcription:** captions are from the script. Real transcription would need a local model (a large download) or a paid service; neither was added.
+7. **Current conditions template:** a new data source; your decision.

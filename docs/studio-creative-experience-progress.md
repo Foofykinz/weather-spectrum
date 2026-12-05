@@ -39,7 +39,8 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 ## Log
 
-- December 5: baseline, inventory and plan. M1 to M3 and the gallery built. studio-home 29/29; studio-tour 29/29 after the change. Gallery pictures made: 12 (10 gallery, plus 2 intro-only looks).
+- December 5: baseline, inventory and plan. M1 to M3 and the gallery built (commit cbf5616). M4 so far: statistics editable note, style swatches, one-time tips, and the mode bar floating over the canvas (it moved the map while drawing; caught by forecast-m1 and fixed). The forecast tip moved to the panel (it pushed the map down; caught by forecast-m4). Final run: 26 browser suites and 7 unit suites green; see the report.
+- Earlier entry: studio-home 29/29; studio-tour 29/29 after the change. Gallery pictures made: 12 (10 gallery, plus 2 intro-only looks).
 
 ## Not done (with reasons)
 
