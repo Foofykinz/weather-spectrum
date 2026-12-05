@@ -65,7 +65,12 @@ export function recordAnimation(canvas, draw, duration, { onProgress, audio } = 
 // video is smooth however slow the computer is, and quicker than real time on
 // a fast one. Returns null where the browser has no encoder (use
 // recordAnimation then).
-const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'];
+const CODECS = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']; // H.264 level 4.0: up to 1920 x 1080
+// Level 5.1 for bigger frames (a large or 4K video: up to 4096 x 2304, 36,864 macroblocks).
+const CODECS_51 = ['avc1.640033', 'avc1.4d0033', 'avc1.42e033'];
+const codecsFor = (w, h) => (Math.ceil(w / 16) * Math.ceil(h / 16) > 8192 ? CODECS_51 : CODECS);
+// The bitrate for a frame size: 8 Mbit/s for 1080p, in step with the pixels (24 Mbit/s at 4K).
+export const bitrateFor = (w, h) => Math.round(8e6 * Math.max(1, (w * h) / (1920 * 1080)) ** 0.8);
 // Can this browser make a frame-by-frame MP4 (H.264 video, AAC audio when there's
 // sound)? -> { ok, video (the codec config), audio (or null), why (when not) }.
 // audio: { sampleRate, numberOfChannels } of the sound, or null for none. Saving
@@ -83,7 +88,7 @@ export async function mp4Support(width, height, { audio = null, fps = 30, bitrat
     }
     if (!aconf) return { ok: false, why: "this browser can't encode the AAC audio an MP4 with sound needs" };
   }
-  for (const codec of CODECS) {
+  for (const codec of codecsFor(width, height)) {
     const c = { codec, width, height, bitrate, framerate: fps };
     try {
       if ((await VideoEncoder.isConfigSupported(c)).supported) return { ok: true, video: c, audio: aconf };

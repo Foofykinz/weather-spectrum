@@ -58,10 +58,11 @@ Resume here. The plan is in docs/studio-creative-experience-plan.md and the repo
 
 - December 5: groups as one thing (resize in proportion, turn, typed box; rules in `geometry.js` scaleMembers and turnMembers, editor `gsize`/`gturn`), Layers kept beside an element's settings, Keep proportions (`keepRatio`, `keepsRatio` in editor.js), typed text sizes (`Slider typed`). test-composition 94; `group-layers.mjs` 18.
 
+- December 5: large (4K) videos: Video size choice, `makeVideo({ scale })` with the pixel ratio, H.264 level 5.1 and `bitrateFor` in record.js, scenes.js drawn at the ratio (cards, footage scenes, crossfades). `video-large.mjs` (needs ffmpeg on the machine; skips without it).
+
 ## Not done (with reasons)
 
 - **"Current conditions" pathway:** Studio has no current-observations template, so none is offered. It would be a new data feed (NWS observations); not added without a decision.
 - **Speech transcription:** captions come from the script. Adding transcription would need a local model or a paid service; neither was added.
-- **Large videos (4K):** images have a 2× size; videos don't.
 - **Series, further:** New edition is built (`studio/series.js`); a named series list or schedule isn't.
 - **Real devices, Safari and Firefox:** not available in this environment. Phone checks are Chrome emulation only.

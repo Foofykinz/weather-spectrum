@@ -36,6 +36,7 @@ const E2E = [
   ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true],
   ['hires-export', true],
   ['group-layers', true],
+  ['video-large', true],
   ['admin-auth', false], ['radar-smoke', true],
 ];
 

@@ -8,7 +8,7 @@
 // "Your scenes" are yours entirely: elements you place and animate (the
 // composition's elements with that scene's uid), drawn by Studio through
 // compose's layout(ctx, item, local) on the scene's background.
-import { W, S, wrapText, siteLogoImage, setCamAdjust, adjustCam, mixCam, ease } from './canvas';
+import { W, S, wrapText, siteLogoImage, setCamAdjust, adjustCam, mixCam, ease, toFrame, pixelRatio } from './canvas';
 import { need } from './pacing';
 
 // The template's scenes, from its (paced) script: one per line, from where
@@ -72,22 +72,24 @@ export function compose(timed, scenes, items, brand, clips = null, layout = null
   const duration = Math.max(0.5, at);
   let off = null; // a second frame, for crossfades
   const drawItem = (ctx, it, local) => {
+    toFrame(ctx); // frame units from the start (identity unless a large video is being made)
     if (it.type === 'scene') {
       setCamAdjust(sceneCamera(it, local));
       try {
         timed.draw(ctx, it.scene.from + Math.min(local / it.len, 0.9999) * it.scene.len);
       } finally {
         setCamAdjust(null);
-        ctx.setTransform(1, 0, 0, 1, 0, 0); // back to frame pixels (templates draw in their column)
+        toFrame(ctx); // back to frame units (templates draw in their column; a large video at its pixel ratio)
       }
     } else if (it.type === 'clip') drawClip(ctx, it, clips);
     else if (it.type === 'layout') {
       ctx.save();
       ctx.fillStyle = it.bg || S.bg;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       ctx.restore();
       layout?.(ctx, it, local);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      toFrame(ctx);
     }
     else drawCard(ctx, it, local, brand);
   };
@@ -115,6 +117,7 @@ export function compose(timed, scenes, items, brand, clips = null, layout = null
           }
           drawItem(off.getContext('2d'), prev, prev.len - 1e-3);
           ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0); // pixel for pixel
           ctx.globalAlpha = 1 - a;
           ctx.drawImage(off, 0, 0);
           ctx.restore();
@@ -154,8 +157,8 @@ export function sceneCamera(it, local) {
 
 // Your clip, filling the frame (cover) or whole inside it (contain).
 function drawClip(ctx, it, clips) {
-  const W = ctx.canvas.width;
-  const H = ctx.canvas.height;
+  const W = ctx.canvas.width / pixelRatio(); // frame units (a large video draws at its pixel ratio)
+  const H = ctx.canvas.height / pixelRatio();
   ctx.save();
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
@@ -177,6 +180,7 @@ function drawClip(ctx, it, clips) {
 function blackout(ctx, a) {
   if (a <= 0) return;
   ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = Math.min(1, a);
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -185,8 +189,8 @@ function blackout(ctx, a) {
 
 // ---------- Cards: your title on your branding.
 function drawCard(ctx, card, t, b) {
-  const H = ctx.canvas.height;
-  const W = ctx.canvas.width; // any shape: everything centers on the frame
+  const H = ctx.canvas.height / pixelRatio(); // frame units
+  const W = ctx.canvas.width / pixelRatio(); // any shape: everything centers on the frame
   const wrapW = Math.min(1000, W - 160);
   const brand = { ...b, logo: b.logo || (b.siteLogo ? siteLogoImage() : null) }; // the site's logo loads in its own time
   ctx.save();

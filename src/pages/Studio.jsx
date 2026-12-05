@@ -2266,7 +2266,7 @@ function StudioEditor({ initial = null }) {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -2559,6 +2559,17 @@ function StudioEditor({ initial = null }) {
     remember('ws.studio.layersPinned', v);
     setLayersPinnedState(v);
   };
+  // Video size: standard, or large (twice the pixels each way: 4K for 9:16 and 16:9), drawn sharp at
+  // that size frame by frame. Only where the browser can encode H.264 at that size (level 5.1: up
+  // to 4,096 a side, 36,864 macroblocks); never recorded in real time, which would drop frames.
+  const [videoScale, setVideoScaleState] = useState(() => (remembered('ws.studio.videoScale', 1) === 2 ? 2 : 1));
+  const setVideoScale = (v) => {
+    remember('ws.studio.videoScale', v);
+    setVideoScaleState(v);
+  };
+  const canLargeVideo = () => vSize[0] * 2 <= 4096 && vSize[1] * 2 <= 4096 && Math.ceil((vSize[0] * 2) / 16) * Math.ceil((vSize[1] * 2) / 16) <= 36864;
+  const videoScaleNow = () => (videoScale === 2 && canLargeVideo() && videoOut?.large?.ok ? 2 : 1);
+  const largeVideoName = () => (Math.max(vSize[0], vSize[1]) * 2 === 3840 ? '4K' : 'Large');
   const canLarge = () => gSize[0] * 2 <= 4096 && gSize[1] * 2 <= 4096 && gSize[0] * gSize[1] * 4 <= 16.7e6;
   const scaleNow = () => (imageScale === 2 && canLarge() ? 2 : 1);
   const transparentNow = useRef(false);
@@ -2649,8 +2660,17 @@ function StudioEditor({ initial = null }) {
     }
   };
   // The video file: { blob, name }.
-  const makeVideo = async () => {
+  const makeVideo = async ({ scale = 1 } = {}) => {
+    const cv = canvas.current;
+    const [w0, h0] = [cv.width, cv.height];
     try {
+      // A large video: the canvas holds twice the pixels while it's made, everything drawn at that
+      // ratio (map imagery a level finer, lines and text sharp); put back as it was afterwards.
+      if (scale !== 1) {
+        setPixelRatio(scale);
+        cv.width = w0 * scale;
+        cv.height = h0 * scale;
+      }
       await fontsForExport(); // (batches call this directly)
       await openExportClips();
       setFrame('video');
@@ -2664,17 +2684,18 @@ function StudioEditor({ initial = null }) {
         sceneReport.current = null;
         if (templateShown()) drawVideo(ctx, t);
         else ctx.clearRect(0, 0, canvas.current.width, canvas.current.height);
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        toFrame(ctx); // (frame units, at the pixel ratio a large video is drawn at)
         drawWatermark(ctx, watermarkImg, kit?.watermark);
         drawElements(ctx, t, 'export');
         if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
-      if (video.radarLoop || comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
+      // (A large video needs every view's imagery a level finer: always gathered first.)
+      if (scale !== 1 || video.radarLoop || comp?.items.some((it) => it.cam && it.cam.mode !== 'auto')) {
         const off = document.createElement('canvas');
-        [off.width, off.height] = vSize;
+        [off.width, off.height] = [vSize[0] * scale, vSize[1] * scale];
         const cams = collectCams(() => {
-          for (let t = 0; t < duration; t += 0.4) comp.draw(off.getContext('2d'), t);
+          for (let t = 0; t < duration; t += 0.4) (comp || video).draw(off.getContext('2d'), t);
         });
         await preloadBackdrop(backdrop, cams);
         await tilesSettled(); // map imagery, roads and radar drawn for every view the video holds still on
@@ -2682,16 +2703,30 @@ function StudioEditor({ initial = null }) {
       }
       const tr = mixTracks();
       const mix = tr.music || tr.voice || tr.clips.length ? await renderMix(tr, duration) : null;
-      const { renderMp4, recordAnimation, mp4Support } = await loadRecorder();
-      let made = await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix });
+      const { renderMp4, recordAnimation, mp4Support, bitrateFor } = await loadRecorder();
+      if (scale !== 1) {
+        // The finer map imagery for the first frame, and never a large video with imagery missing.
+        await drawFrame(0);
+        await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 8000))]);
+        if (tilesPending() > 0) throw new Error(`Map imagery for the ${largeVideoName()} video is still loading. Try again in a moment, or save the standard size.`);
+      }
+      let made = await renderMp4(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix, bitrate: bitrateFor(cv.width, cv.height) });
       let why = null; // why it isn't an MP4, when it isn't (said with the result: QA ST-119)
+      if (!made && scale !== 1) throw new Error(`This browser can't make a ${largeVideoName()} video frame by frame. Save the standard size.`);
       if (!made) {
         why = (await mp4Support(canvas.current.width, canvas.current.height, { audio: mix })).why || null;
         made = await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix });
       }
-      return { blob: made.blob, name: fileName(made.ext), label: made.label || made.ext.toUpperCase(), why: made.ext === 'mp4' ? null : why };
+      const name = scale !== 1 ? fileName(made.ext).replace(/\.(\w+)$/, `-${largeVideoName().toLowerCase()}.$1`) : fileName(made.ext);
+      return { blob: made.blob, name, label: `${made.label || made.ext.toUpperCase()}${scale !== 1 ? `, ${cv.width} × ${cv.height}` : ''}`, why: made.ext === 'mp4' ? null : why };
     } finally {
       closeExportClips();
+      if (scale !== 1) {
+        setPixelRatio(1);
+        cv.width = w0;
+        cv.height = h0;
+        drawAt(clock.current ?? 0);
+      }
     }
   };
   const save = async () => {
@@ -2713,7 +2748,7 @@ function StudioEditor({ initial = null }) {
       }
       drawAt(time);
       if (issues.length) throw refuseFor(issues);
-      const { blob, name, label: madeAs, why } = await makeVideo();
+      const { blob, name, label: madeAs, why } = await makeVideo({ scale: videoScaleNow() });
       // The file's type, said every time; and why it isn't an MP4 when it isn't.
       const what = ` Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}`;
       // Phones: a fresh tap opens the share sheet (making the video takes too
@@ -3376,11 +3411,13 @@ function StudioEditor({ initial = null }) {
     loadRecorder()
       .then(async ({ mp4Support, recordedType }) => {
         const sup = await mp4Support(vSize[0], vSize[1], { audio: sound });
+        // A large (4K) video is made frame by frame only: can this browser encode that size?
+        const large = sup.ok && canLargeVideo() ? await mp4Support(vSize[0] * 2, vSize[1] * 2, { audio: sound }) : { ok: false, why: sup.ok ? 'too big for this shape' : sup.why };
         if (!alive) return;
-        if (sup.ok) setVideoOut({ label: sound ? 'MP4 (H.264 video, AAC audio)' : 'MP4 (H.264 video)', why: null });
+        if (sup.ok) setVideoOut({ label: sound ? 'MP4 (H.264 video, AAC audio)' : 'MP4 (H.264 video)', why: null, large });
         else {
           const rt = recordedType(sound);
-          setVideoOut(rt ? { label: rt.label, why: rt.ext === 'mp4' ? null : sup.why } : { label: "nothing: this browser can't record video", why: null });
+          setVideoOut(rt ? { label: rt.label, why: rt.ext === 'mp4' ? null : sup.why, large } : { label: "nothing: this browser can't record video", why: null, large });
         }
       })
       .catch(() => alive && setVideoOut(null));
@@ -5998,6 +6035,20 @@ function StudioEditor({ initial = null }) {
           Saves as {videoOut.label}
           {videoOut.why ? `, not MP4: ${videoOut.why}${/AAC/.test(videoOut.why) ? ' (without the sound it would be MP4)' : ''}.` : '.'}
         </p>
+      )}
+      {isVideo && !thumbMode && videoOut && (
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="text-slate-400">Size</span>
+          <select value={videoScaleNow()} onChange={(e) => setVideoScale(Number(e.target.value))} disabled={recording != null} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs" aria-label="Video size">
+            <option value={1}>
+              Standard, {vSize[0]} × {vSize[1]}
+            </option>
+            <option value={2} disabled={!videoOut.large?.ok}>
+              {largeVideoName()}, {vSize[0] * 2} × {vSize[1] * 2}
+              {videoOut.large?.ok ? ' (takes longer, bigger file)' : ` (not here: ${videoOut.large?.why || 'not available'})`}
+            </option>
+          </select>
+        </label>
       )}
       {isVideo && !thumbMode && (
         <button type="button" onClick={save} disabled={recording != null || !imageryReady || !fontReady || audioLoading || !!micRec} className={primary}>
