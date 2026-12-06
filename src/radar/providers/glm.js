@@ -7,7 +7,7 @@
 // six per minute across both satellites, a few KB each).
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
-export const GLM_BASE = (import.meta.env.VITE_GLM_URL || 'https://weather-spectrum-glm.alysonwalters22.workers.dev').replace(/\/$/, '');
+export const GLM_BASE = (import.meta.env?.VITE_GLM_URL || 'https://weather-spectrum-glm.alysonwalters22.workers.dev').replace(/\/$/, '');
 
 export const GLM_ATTRIBUTION =
   'Lightning: <a href="https://www.goes-r.gov/spacesegment/glm.html" target="_blank" rel="noopener noreferrer">NOAA GOES-19/18 GLM</a>';
@@ -15,8 +15,18 @@ export const GLM_ATTRIBUTION =
 export const GLM_WINDOW_MS = 15 * 60 * 1000;
 
 // Keeps the flashes of the last 15 minutes, chunk by chunk.
-export function createGlmStore() {
+// Missing is not zero: a chunk that couldn't be downloaded is kept as a gap (and asked for again at
+// the next refresh), and so are the periods the Worker lists as gaps (couldn't read them from NOAA,
+// or not processed). A chunk with no flashes is a period that had none.
+export function createGlmStore({ get = fetchBuffered, base = GLM_BASE } = {}) {
   const chunks = new Map(); // path -> { sat, start, end, flashes: [[lat, lon, timeMs], ...] }
+  let failed = new Map(); // path -> { sat, start, end, reason } chunks listed but not downloaded
+  let serverGaps = [];
+  let health = {};
+  const meta = (m) => {
+    serverGaps = (m.gaps || []).map((g) => ({ sat: g.sat, start: Date.parse(g.start), end: Date.parse(g.end), reason: g.reason || 'missing' }));
+    health = m.health || {};
+  };
 
   const add = (c) => {
     const t0 = Date.parse(c.start);
@@ -25,23 +35,32 @@ export function createGlmStore() {
 
   async function refresh(signal) {
     if (!chunks.size) {
-      const res = await fetchBuffered(`${GLM_BASE}/window.json`, { signal });
+      const res = await get(`${base}/window.json`, { signal });
       if (!res.ok) throw new Error(`Lightning service returned ${res.status}.`);
       const win = await res.json();
       win.chunks.forEach(add);
+      meta(win);
       return summary(win.generated);
     }
-    const res = await fetchBuffered(`${GLM_BASE}/index.json`, { signal });
+    const res = await get(`${base}/index.json`, { signal });
     if (!res.ok) throw new Error(`Lightning service returned ${res.status}.`);
     const index = await res.json();
     const missing = index.chunks.filter((c) => !chunks.has(c.path));
-    const loaded = await Promise.all(
+    const nowFailed = new Map();
+    await Promise.all(
       missing.map(async (c) => {
-        const r = await fetchBuffered(`${GLM_BASE}/${c.path}`, { signal });
-        return r.ok ? r.json() : null;
+        try {
+          const r = await get(`${base}/${c.path}`, { signal });
+          if (!r.ok) throw new Error(`returned ${r.status}`);
+          add(await r.json());
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          nowFailed.set(c.path, { sat: c.sat, start: Date.parse(c.start), end: Date.parse(c.end), reason: `couldn't download (${err.message})` });
+        }
       })
     );
-    loaded.filter(Boolean).forEach(add);
+    failed = nowFailed; // what failed before and is listed again was just retried above
+    meta(index);
     const keep = new Set(index.chunks.map((c) => c.path));
     for (const p of chunks.keys()) if (!keep.has(p)) chunks.delete(p);
     return summary(index.generated);
@@ -61,7 +80,15 @@ export function createGlmStore() {
       }
     }
     flashes.sort((a, b) => a[2] - b[2]); // oldest first, so newest draw on top
+    // Periods of the window with no flashes known: the Worker's gaps and chunks that didn't download.
+    const gaps = [...serverGaps, ...failed.values()].filter((g) => g.end > Date.now() - GLM_WINDOW_MS).sort((a, b) => a.start - b.start);
+    const missingSec = Math.round(gaps.reduce((a, g) => a + (g.end - Math.max(g.start, Date.now() - GLM_WINDOW_MS)), 0) / 1000);
+    // Satellites whose last ingest try failed at the Worker (it keeps the other's flashes).
+    const failing = Object.entries(health).filter(([, h]) => h?.lastError).map(([sat, h]) => ({ sat, error: h.lastError, since: h.lastSuccess ? new Date(h.lastSuccess) : null }));
     return {
+      gaps,
+      missingSec,
+      failing,
       flashes,
       newestEnd: newestEnd ? new Date(newestEnd) : null,
       newestFlash: newestFlash ? new Date(newestFlash) : null,

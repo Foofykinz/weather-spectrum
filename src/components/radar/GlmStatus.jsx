@@ -3,6 +3,7 @@ import { Info } from 'lucide-react';
 import { GLM_AGES } from '../../radar/providers/glm';
 
 const hhmmss = (d) => d.toISOString().slice(11, 19) + 'Z';
+const satName = (s) => String(s).replace(/^G(\d+)$/, 'GOES-$1'); // the Worker's G19/G18
 
 // Compact legend + freshness for the GLM flash overlay. The accuracy notes
 // are one tap away instead of always on screen.
@@ -63,6 +64,18 @@ export default function GlmStatus({ status, now, compact = false }) {
         </p>
       )}
       {status?.error && newest && <p className="text-[10px] text-amber-300">Couldn&apos;t check for newer flashes.</p>}
+      {/* Missing is not zero: periods with no data are said, so a quiet map isn't read as no lightning. */}
+      {status?.missingSec >= 20 && (
+        <p className="text-[10px] text-amber-300">
+          No data for {status.missingSec < 120 ? `${status.missingSec} s` : `${Math.round(status.missingSec / 60)} min`} of the last 15 min
+          {' '}({[...new Set(status.gaps.map((g) => satName(g.sat)))].join(', ')}): flashes then aren&apos;t shown.
+        </p>
+      )}
+      {status?.failing?.map((f) => (
+        <p key={f.sat} className="text-[10px] text-amber-300">
+          {satName(f.sat)} not updating{f.since ? ` since ${hhmmss(f.since)}` : ''}.
+        </p>
+      ))}
     </div>
   );
 }

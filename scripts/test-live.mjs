@@ -4,6 +4,7 @@
 // Run: node scripts/test-live.mjs
 import assert from 'node:assert/strict';
 import { emptyLiveState, nextLiveState, pruneExpired, warningsCurrent, STALE_MS } from '../src/radar/providers/warnings.js';
+import { createGlmStore } from '../src/radar/providers/glm.js';
 
 let passed = 0;
 const failures = [];
@@ -79,6 +80,65 @@ test('loop frames (no streams): current unless they carry an error', () => {
   assert.equal(warningsCurrent({ warnings: [], at: new Date(T0) }, T0), true);
   assert.equal(warningsCurrent({ warnings: [], error: new Error('x') }, T0), false);
 });
+
+// ---- GLM lightning in the browser: missing is not zero
+const atest = async (name, fn) => {
+  try {
+    await fn();
+    passed++;
+  } catch (e) {
+    failures.push([name, e]);
+  }
+};
+{
+  const now = Date.now();
+  const at = (s) => new Date(now - s * 1000).toISOString();
+  const chunk = (sat, endS, flashes = []) => ({ path: `chunks/g${sat.slice(1)}/${endS}.json`, sat, start: at(endS + 20), end: at(endS), flashes });
+  const serve = (routes) => async (url) => {
+    const k = url.replace('https://glm.test/', '');
+    const v = typeof routes[k] === 'function' ? routes[k]() : routes[k];
+    if (v instanceof Error) throw v;
+    return v == null ? new Response('', { status: 404 }) : new Response(JSON.stringify(v), { status: 200 });
+  };
+  const a = chunk('G19', 100, [[35, -97, 2]]);
+  const b = chunk('G19', 80);
+  const c = chunk('G19', 60, [[35, -97, 1]]);
+  const routes = {
+    'window.json': { generated: at(90), chunks: [a] },
+    'index.json': { generated: at(50), chunks: [a, b, c].map(({ flashes, ...x }) => ({ ...x, n: flashes.length })), gaps: [{ sat: 'G18', start: at(200), end: at(140), reason: 'not processed' }], health: { G18: { lastError: 'noaa-goes18 timed out', lastSuccess: at(300) } } },
+    [b.path]: b,
+    [c.path]: () => new Error('network down'),
+  };
+  const store = createGlmStore({ get: serve(routes), base: 'https://glm.test' });
+  await store.refresh();
+  const s = await store.refresh();
+  await atest('GLM: a chunk with no flashes is a quiet period; one that failed to download is a gap with its reason', () => {
+    assert.equal(s.flashes.length, 1, 'only the first chunk has a flash (b had none; c is missing)');
+    const g = s.gaps.find((x) => x.sat === 'G19');
+    assert.ok(g, 'the failed chunk is a gap');
+    assert.match(g.reason, /network down/);
+    assert.ok(!s.gaps.some((x) => x.start === Date.parse(b.start)), 'the empty chunk is not a gap');
+  });
+  await atest('GLM: the Worker gaps and a failing satellite are passed on', () => {
+    assert.ok(s.gaps.some((x) => x.sat === 'G18' && x.reason === 'not processed'));
+    assert.ok(s.missingSec >= 80, `missing ${s.missingSec} s`);
+    assert.deepEqual(s.failing.map((f) => f.sat), ['G18']);
+  });
+  await atest('GLM: a failed chunk is asked for again, and stops being a gap once it arrives', async () => {
+    routes[c.path] = c;
+    const s2 = await store.refresh();
+    assert.equal(s2.flashes.length, 2);
+    assert.ok(!s2.gaps.some((x) => x.sat === 'G19'));
+  });
+  await atest('GLM: a Worker without gaps or health (the one deployed before this change) still works', async () => {
+    const old = createGlmStore({ get: serve({ 'window.json': { generated: at(90), chunks: [a] } }), base: 'https://glm.test' });
+    const s3 = await old.refresh();
+    assert.equal(s3.flashes.length, 1);
+    assert.deepEqual(s3.gaps, []);
+    assert.equal(s3.missingSec, 0);
+    assert.deepEqual(s3.failing, []);
+  });
+}
 
 for (const [name, e] of failures) console.log(`FAIL ${name}\n  ${e.message.split('\n').slice(0, 6).join('\n  ')}`);
 console.log(`\n${passed} passed, ${failures.length} failed`);
