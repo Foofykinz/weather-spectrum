@@ -7,7 +7,7 @@
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { lifeOf, keyOf } from './vtec.js';
-import { uniqueLives, eventOf } from './lifecycle.js';
+import { uniqueLives, eventOf, boxOf } from './lifecycle.js';
 
 const IEM = 'https://mesonet.agron.iastate.edu';
 const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
@@ -176,6 +176,102 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
     reports: Array.isArray(reports) ? reports : [],
     scans: Array.isArray(scans) ? scans : [],
     range,
+    missing,
+  };
+}
+
+// ---------- A time frame of tornado warnings (the still graphic: "Tornado warnings in a time frame").
+// spec: { mode: 'day', day: 'YYYY-MM-DD' } or { mode: 'range', from: 'YYYY-MM-DDTHH:MM', to: ... },
+// with zone ('auto': where most of the warnings were; or an IANA zone) and state ('' or 'OK').
+// Times are wall-clock times in the zone: a day is its local midnight to midnight.
+export const FRAME_MAX_DAYS = 7;
+export const FRAME_ZONES = [
+  ['auto', 'Where most warnings were'],
+  ['America/New_York', 'Eastern'],
+  ['America/Chicago', 'Central'],
+  ['America/Denver', 'Mountain'],
+  ['America/Phoenix', 'Arizona'],
+  ['America/Los_Angeles', 'Pacific'],
+  ['America/Anchorage', 'Alaska'],
+  ['Pacific/Honolulu', 'Hawaii'],
+  ['America/Puerto_Rico', 'Atlantic (Puerto Rico)'],
+  ['UTC', 'UTC'],
+];
+// A wall-clock time in a zone -> ms (UTC). (Two passes settle the zone's offset at that moment,
+// daylight saving included.)
+export function wallToUtc(wall, zone) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?$/.exec(wall || '');
+  if (!m) return NaN;
+  const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  const offset = (ms) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - ms;
+  };
+  let t = asUtc - offset(asUtc);
+  t = asUtc - offset(t);
+  return t;
+}
+const nextDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+// The frame's [start, end) in ms for a zone, or { error }.
+export function frameRange(spec, zone) {
+  const z = zone && zone !== 'auto' ? zone : 'America/Chicago';
+  const start = spec.mode === 'range' ? wallToUtc(spec.from, z) : wallToUtc(spec.day, z);
+  const end = spec.mode === 'range' ? wallToUtc(spec.to, z) : wallToUtc(nextDay(spec.day), z);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return { error: 'Pick the start and the end of the time frame.' };
+  if (end <= start) return { error: 'The time frame ends before it starts.' };
+  if (end - start > FRAME_MAX_DAYS * 864e5 + 3600e3) return { error: `A time frame can be up to ${FRAME_MAX_DAYS} days (each warning's statements are read, one by one).` };
+  return { start, end };
+}
+export const frameKey = (spec) => JSON.stringify([spec.mode, spec.mode === 'range' ? [spec.from, spec.to] : spec.day, spec.zone || 'auto', spec.state || '']);
+const statesOfLife = (l) => [...new Set(l.steps.map((s) => s.ugc?.slice(0, 2)).filter(Boolean))];
+
+// Every tornado warning issued in the frame (each counted once, with its whole life), as data for
+// createReplay (no radar, no reports). zoneOf(states) -> zone, for 'auto'.
+export async function loadFrame(spec, { zoneOf, onProgress, signal, get, now = Date.now() } = {}) {
+  const opts = { signal, get };
+  const auto = !spec.zone || spec.zone === 'auto';
+  // 'auto' on a day: read wide enough for any US zone's local day (UTC-4 to UTC-10), then cut.
+  let wide;
+  if (auto && spec.mode !== 'range') {
+    const d0 = Date.parse(`${spec.day}T00:00:00Z`);
+    if (!Number.isFinite(d0)) throw new Error('Pick a day.');
+    wide = { start: d0 + 3 * 3600e3, end: d0 + 36 * 3600e3 };
+  } else {
+    const r = frameRange(spec, auto ? 'America/Chicago' : spec.zone);
+    if (r.error) throw new Error(r.error);
+    wide = r;
+  }
+  if (wide.start > now) throw new Error('That time frame is in the future.');
+  onProgress?.(0, 1, 'warnings');
+  const issued = (await loadIssuances({ start: wide.start, end: Math.min(wide.end, now), phenomena: ['TO'] }, opts)).filter((w) => w.issued >= wide.start && w.issued < wide.end && w.issued <= now);
+  let done = 0;
+  let lives = uniqueLives(
+    await pool(issued, 6, async (w) => {
+      const l = await loadLife(w, opts);
+      onProgress?.(++done, issued.length, 'warning statements');
+      return l;
+    }),
+  ).filter((l) => l.phen === 'TO');
+  if (spec.state) lives = lives.filter((l) => statesOfLife(l).includes(spec.state));
+  const zone = auto ? (zoneOf ? zoneOf(lives.flatMap(statesOfLife).length ? lives.flatMap(statesOfLife) : spec.state ? [spec.state] : []) : 'America/Chicago') : spec.zone;
+  const range = frameRange(spec, zone);
+  if (range.error) throw new Error(range.error);
+  lives = lives.filter((l) => l.issued >= range.start && l.issued < range.end).sort((a, b) => a.issued - b.issued);
+  const missing = lives.filter((l) => l.partial).map((l) => ({ what: 'statements', key: l.key, note: l.notes[0] }));
+  return {
+    date: frameKey(spec),
+    frame: { ...spec, zone, start: range.start, end: range.end },
+    zone,
+    phenomena: ['TO'],
+    loaded: now,
+    // A frame still under way, or just over: more warnings or statements may come.
+    ongoing: range.end > now - 2 * 3600e3,
+    lives,
+    event: { keys: lives.map((l) => l.key), box: boxOf(lives.flatMap((l) => l.steps.map((s) => s.polygon)).filter(Boolean)), start: range.start, end: Math.min(range.end, now), left: [] },
+    inEvent: lives.map((l) => l.key),
+    reports: [],
+    scans: [],
+    range: { start: range.start, end: Math.min(range.end, now) },
     missing,
   };
 }

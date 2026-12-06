@@ -361,3 +361,234 @@ export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}
   }
   ctx.restore();
 }
+
+// ---------- A time frame's warnings, all at once (the still graphic).
+// Each warning's area as issued (its first polygon: later statements only take area away), colored
+// by its kind or by when it was issued. In kind mode the parts carrying a tag are drawn over it
+// with that tag's polygon (the statement's own area), so an upgrade is never painted onto area it
+// didn't cover. Earliest first, so later warnings lie on top.
+export const TIME_RAMP = ['#ffe14d', '#ffa431', '#f75a4f', '#d2368f', '#8a3fd6'];
+export function rampColor(f, ramp = TIME_RAMP) {
+  const x = Math.min(1, Math.max(0, f)) * (ramp.length - 1);
+  const i = Math.min(ramp.length - 2, Math.floor(x));
+  const a = parseInt(ramp[i].slice(1), 16);
+  const b = parseInt(ramp[i + 1].slice(1), 16);
+  const k = x - i;
+  const mix = (sh) => Math.round(((a >> sh) & 255) + (((b >> sh) & 255) - ((a >> sh) & 255)) * k);
+  return `#${((mix(16) << 16) | (mix(8) << 8) | mix(0)).toString(16).padStart(6, '0')}`;
+}
+export function paintAll(ctx, px, lives, { range, look = {}, s = 1 }) {
+  const L = { ...WARNING_LOOK, ...look, colors: { ...WARNING_LOOK.colors, ...(look.colors || {}) } };
+  const byTime = look.colorBy === 'time';
+  const span = Math.max(1, range.end - range.start);
+  const fill = look.allFill ?? (byTime ? 0.34 : 0.22);
+  const w = (look.allWidth ?? 1.6) * s;
+  const list = lives.filter((l) => l.steps[0]?.polygon).slice().sort((a, b) => a.issued - b.issued);
+  ctx.save();
+  ctx.lineJoin = 'round';
+  for (const l of list) {
+    const col = byTime ? rampColor((l.issued - range.start) / span, look.ramp || TIME_RAMP) : L.colors.warning;
+    trace(ctx, l.steps[0].polygon, px);
+    ctx.fillStyle = rgba(col, fill);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = w + 2 * s;
+    ctx.stroke();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.stroke();
+  }
+  if (!byTime) {
+    // The tagged areas, most serious on top: each step's own polygon under its tag.
+    const rank = { observed: 1, pds: 2, emergency: 3 };
+    const tagged = [];
+    for (const l of list)
+      for (const st of l.steps) {
+        const k = kindOf(st);
+        if (k !== 'warning' && st.polygon && !st.ended) tagged.push({ k, poly: st.polygon, at: st.at });
+      }
+    tagged.sort((a, b) => rank[a.k] - rank[b.k] || a.at - b.at);
+    for (const x of tagged) {
+      const col = L.colors[x.k];
+      trace(ctx, x.poly, px);
+      ctx.fillStyle = rgba(col, x.k === 'observed' ? 0.2 : 0.26);
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = w * 1.2 + 3 * s;
+      if (x.k === 'pds') ctx.setLineDash([6 * s, 4 * s]);
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w * 1.3;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// Warnings issued per hour (local, in the replay's zone) or per day, as [{ at, label, n }].
+// `per`: 'hour' | 'day' | 'auto' (hours for a frame of up to 2 days).
+export function binsOf(r, per = 'auto') {
+  const { start, end } = r.playback;
+  const z = r.zone;
+  const byDay = per === 'day' || (per === 'auto' && end - start > 2 * 864e5 + 3600e3);
+  const parts = (ms) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: z, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const keyOfT = (ms) => {
+    const p = parts(ms);
+    return byDay ? `${p.year}-${p.month}-${p.day}` : `${p.year}-${p.month}-${p.day}T${p.hour}`;
+  };
+  // The bins: one per local hour (or day) the frame touches, in order, each starting at its first instant.
+  const bins = [];
+  const index = new Map();
+  const step = byDay ? 3600e3 : 15 * 60e3;
+  for (let t = start; t < end; t += step) {
+    const k = keyOfT(t);
+    if (!index.has(k)) {
+      index.set(k, bins.length);
+      bins.push({ key: k, at: t, n: 0 });
+    }
+  }
+  for (const l of r.tornado) {
+    const i = index.get(keyOfT(l.issued));
+    if (i != null) bins[i].n++;
+  }
+  for (const b of bins) {
+    const d = new Date(b.at);
+    b.label = byDay ? d.toLocaleDateString('en-US', { timeZone: z, weekday: 'short', month: 'short', day: 'numeric' }) : d.toLocaleTimeString('en-US', { timeZone: z, hour: 'numeric' }).replace(':00', '').replace(' AM', 'a').replace(' PM', 'p');
+  }
+  return { bins, per: byDay ? 'day' : 'hour' };
+}
+
+// Bars: warnings issued per hour (or day). Colors follow the map's (the time ramp, or the warning red).
+export function paintBars(ctx, b, r, st = {}, k = 1, { look = {} } = {}) {
+  const { bins, per } = binsOf(r, st.per || 'auto');
+  if (!bins.length) return;
+  const size = (st.size || 20) * k;
+  const color = st.color || 'rgba(226,232,240,0.85)';
+  const byTime = look.colorBy === 'time';
+  const max = Math.max(1, ...bins.map((x) => x.n));
+  const labH = size * 1.4;
+  const topH = size * 1.3;
+  const x0 = b.x;
+  const y0 = b.y + topH;
+  const hh = Math.max(4, b.h - labH - topH);
+  const bw = b.w / bins.length;
+  const gap = Math.min(6 * k, bw * 0.18);
+  const span = Math.max(1, r.playback.end - r.playback.start);
+  ctx.save();
+  // A baseline.
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 1.5 * k;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 + hh + 0.5);
+  ctx.lineTo(x0 + b.w, y0 + hh + 0.5);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  const peak = bins.reduce((a, x) => (x.n > a.n ? x : a), bins[0]);
+  bins.forEach((x, i) => {
+    if (!x.n) return;
+    const h = (x.n / max) * hh;
+    const mid = per === 'day' ? x.at + 12 * 3600e3 : x.at + 1800e3;
+    ctx.fillStyle = byTime ? rampColor((mid - r.playback.start) / span, look.ramp || TIME_RAMP) : st.accent || '#ff3b3b';
+    ctx.fillRect(x0 + i * bw + gap / 2, y0 + hh - h, bw - gap, h);
+  });
+  ctx.font = `700 ${Math.round(size * 0.85)}px Inter, system-ui, sans-serif`;
+  ctx.textBaseline = 'bottom';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = color;
+  // The count over the busiest bar (and over every bar when there's room).
+  const room = bw > size * 1.6;
+  bins.forEach((x, i) => {
+    if (!x.n || (!room && x !== peak)) return;
+    ctx.fillText(String(x.n), x0 + i * bw + bw / 2, y0 + hh - (x.n / max) * hh - 4 * k);
+  });
+  // Labels under: every bin when there's room, else every 3rd (hours) or as many as fit.
+  ctx.font = `600 ${Math.round(size * 0.75)}px Inter, system-ui, sans-serif`;
+  ctx.textBaseline = 'top';
+  ctx.globalAlpha = 0.75;
+  const wLab = Math.max(...bins.map((x) => ctx.measureText(x.label).width)) + 8 * k;
+  const every = Math.max(1, Math.ceil(wLab / bw), per === 'hour' && bins.length > 12 ? 3 : 1);
+  bins.forEach((x, i) => {
+    if (i % every) return;
+    ctx.fillText(x.label, x0 + i * bw + bw / 2, y0 + hh + 6 * k);
+  });
+  ctx.restore();
+}
+
+// The states warned, most warnings first: a row each, a bar and the count. (A warning that covers
+// two states counts in each, so the rows can add up to more than the total.)
+export function statesOf(r) {
+  const n = new Map();
+  for (const l of r.tornado) for (const s of new Set(l.steps.map((x) => x.ugc?.slice(0, 2)).filter(Boolean))) n.set(s, (n.get(s) || 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+export function paintStates(ctx, b, r, st = {}, k = 1, { names = {} } = {}) {
+  const rows = statesOf(r);
+  if (!rows.length) return;
+  const size = (st.size || 22) * k;
+  const color = st.color || '#f8fafc';
+  const rowH = size * 1.75;
+  const fit = Math.max(1, Math.floor(b.h / rowH));
+  const shown = rows.slice(0, Math.min(st.max || 8, fit));
+  const max = shown[0][1];
+  ctx.save();
+  ctx.font = `700 ${Math.round(size)}px Inter, system-ui, sans-serif`;
+  const nameW = Math.min(b.w * 0.42, Math.max(...shown.map(([s]) => ctx.measureText(names[s] || s).width)) + 14 * k);
+  const numW = ctx.measureText(String(max)).width + 12 * k;
+  const barW = Math.max(10, b.w - nameW - numW);
+  ctx.textBaseline = 'middle';
+  shown.forEach(([s, n], i) => {
+    const y = b.y + i * rowH + rowH / 2;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = 0.92;
+    ctx.fillText(names[s] || s, b.x, y);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = st.accent || '#ff3b3b';
+    const w = (n / max) * barW;
+    ctx.fillRect(b.x + nameW, y - size * 0.38, w, size * 0.76);
+    ctx.fillStyle = color;
+    ctx.fillText(String(n), b.x + nameW + w + 8 * k, y);
+  });
+  ctx.restore();
+}
+
+// The time legend: the ramp, from the frame's start to its end, with the times under it.
+export function paintTimeLegend(ctx, b, r, st = {}, k = 1, { look = {} } = {}) {
+  const size = (st.size || 20) * k;
+  const color = st.color || 'rgba(226,232,240,0.85)';
+  const { start, end } = r.playback;
+  const ramp = look.ramp || TIME_RAMP;
+  ctx.save();
+  ctx.font = `600 ${Math.round(size)}px Inter, system-ui, sans-serif`;
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.fillText(st.title || 'When each warning was issued', b.x, b.y);
+  const y = b.y + size * 1.5;
+  const bh = size * 0.7;
+  const g = ctx.createLinearGradient(b.x, 0, b.x + b.w, 0);
+  ramp.forEach((c, i) => g.addColorStop(i / (ramp.length - 1), c));
+  ctx.fillStyle = g;
+  ctx.fillRect(b.x, y, b.w, bh);
+  ctx.font = `600 ${Math.round(size * 0.8)}px Inter, system-ui, sans-serif`;
+  ctx.fillStyle = color;
+  const multi = end - start > 864e5 + 3600e3;
+  const lab = (ms) => (multi ? new Date(ms).toLocaleDateString('en-US', { timeZone: r.zone, month: 'short', day: 'numeric' }) : new Date(ms).toLocaleTimeString('en-US', { timeZone: r.zone, hour: 'numeric', minute: '2-digit' }));
+  // As many labels as fit (4 spans, else 2, else the ends).
+  const fits = (n) => {
+    let w = 0;
+    for (let i = 0; i <= n; i++) w += ctx.measureText(lab(start + ((end - start) * i) / n)).width + 24 * k;
+    return w <= b.w;
+  };
+  const n = [4, 2, 1].find(fits) || 1;
+  for (let i = 0; i <= n; i++) {
+    const t = start + ((end - start) * i) / n;
+    ctx.textAlign = i === 0 ? 'left' : i === n ? 'right' : 'center';
+    ctx.fillText(lab(t), b.x + (b.w * i) / n, y + bh + 5 * k);
+  }
+  ctx.restore();
+}

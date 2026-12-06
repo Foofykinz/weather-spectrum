@@ -1,7 +1,7 @@
 import { hatchFor } from '../studio/hatch';
 import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Home } from 'lucide-react';
-import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
+import { FIRST_YEAR, STATES, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending, pixelRatio } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
@@ -109,10 +109,12 @@ import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
-import { loadEvent, packEvent, unpackEvent } from '../studio/outbreak/archive';
+import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent } from '../studio/outbreak/archive';
+import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
+import { zoneForStates } from '../studio/zones';
 import { createReplay } from '../studio/outbreak/replay';
 import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
-import { paintTimeline, paintLegend } from '../studio/outbreak/draw';
+import { paintTimeline, paintLegend, paintBars, paintStates, paintTimeLegend, binsOf, statesOf as frameStates } from '../studio/outbreak/draw';
 import { CAMERA_MODES as REPLAY_CAMERAS, highlights } from '../studio/outbreak/camera';
 import { LEGENDS } from '../radar/legends';
 
@@ -425,6 +427,11 @@ function StudioEditor({ initial = null }) {
   // The event kept with the project (a media id): a reopened replay shows exactly what was saved.
   const [replayKept, setReplayKept] = useState(null);
   const lastReplayData = useRef(null);
+  // Tornado warnings in a time frame (the still): a day (local midnight to midnight) or a custom
+  // frame, its time zone ('auto': where most warnings were), a state or all; and the preset.
+  const [frameSpec, setFrameSpec] = useState({ mode: 'day', day: '2026-12-05', from: '2026-12-05T12:00', to: '2026-12-06T06:00', zone: 'auto', state: '' });
+  const [framePreset, setFramePreset] = useState('numbers');
+  const isFrame = template === 'warnFrame';
   // Your words for a template: title, second line and facts (one per line); empty = the template's own.
   const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', facts: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
   const briefRef = useRef(brief);
@@ -555,7 +562,9 @@ function StudioEditor({ initial = null }) {
                 : uses === 'tracks'
                 ? ['t', trackDay, trackDays]
                 : uses === 'replay'
-                ? ['rp', replayDate, replayKept]
+                ? template === 'warnFrame'
+                  ? ['wf', frameKey(frameSpec), replayKept]
+                  : ['rp', replayDate, replayKept]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
@@ -625,8 +634,11 @@ function StudioEditor({ initial = null }) {
                     if (!m?.blob) throw Object.assign(new Error("The event kept with this project is no longer in this browser, so it can't be shown as saved. Load the archive again to replay the day as the archive has it now."), { code: 'KEPT_GONE' });
                     return unpackEvent(m.blob).then((ev) => Object.assign(ev, { keptId: replayKept }));
                   })
-              : loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
+              : template === 'warnFrame'
+                ? loadFrame(frameSpec, { zoneOf: zoneForStates, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
+                : loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
             ).then((ev) => {
+              if (ev.frame && !ev.lives.length) throw new Error(`No tornado warnings were issued ${ev.frame.mode === 'range' ? 'in this time frame' : 'on this day'}${ev.frame.state ? ` in ${STATES[ev.frame.state] || ev.frame.state}` : ''}, as the NWS archive has it. Try another ${ev.frame.mode === 'range' ? 'time frame' : 'day'}.`);
               if (!ev.event) throw new Error(`No tornado warnings are on record for ${new Date(`${replayDate}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })} (from midnight UTC that day to noon UTC the next). Try another date.`);
               lastReplayData.current = ev;
               return ev;
@@ -751,8 +763,26 @@ function StudioEditor({ initial = null }) {
           },
         };
       // Outbreak Replay: the composition is the piece (laid out per preset and shape); this draws its background.
+      if (uses === 'replay' && replay?.still) {
+        // Tornado warnings in a time frame: a still; the composition is the piece.
+        const f = replay.frame;
+        return {
+          still: true,
+          duration: 0,
+          fileBase: `tornado-warnings-${f.mode === 'range' ? `${f.from.replace('T', '-').replace(':', '')}-to-${f.to.replace('T', '-').replace(':', '')}` : f.day}${f.state ? `-${f.state.toLowerCase()}` : ''}`,
+          title: 'Tornado warnings',
+          parts: { kind: 'replay', replay },
+          draw: (ctx) => {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = compRef.current.canvas.background?.color || '#070b14';
+            ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+            ctx.restore();
+          },
+        };
+      }
       if (uses === 'replay') {
-        if (!replay) return null;
+        if (!replay || replay.still) return null;
         return {
           duration: replay.length(),
           fileBase: `outbreak-replay-${replayDate}`,
@@ -889,11 +919,38 @@ function StudioEditor({ initial = null }) {
       playback: cdoc.replay?.playback,
     };
   };
-  const startReplay = (preset = replayPreset, { fresh = false } = {}) => {
+  // The time frame's layout: its title from the frame itself, its counts for which counters show.
+  const frameInfo = (rp) => {
+    const a = rp.stats(0);
+    const f = rp.frame;
+    const title = f.mode === 'range' ? rp.dates() : new Date(f.start).toLocaleDateString('en-US', { timeZone: rp.zone, month: 'long', day: 'numeric', year: 'numeric' });
+    // (The data's own key, as asked for: 'auto' stays 'auto', so the kept copy matches.)
+    const key = data.replayEvent?.date || frameKey(f);
+    return {
+      date: key,
+      kicker: f.state ? `TORNADO WARNINGS · ${(STATES[f.state] || f.state).toUpperCase()}` : 'TORNADO WARNINGS',
+      title,
+      box: rp.event.box || [-104, 29, -88, 38],
+      core: rp.core(),
+      counts: { pds: a.pds, observed: a.observed, emergencies: a.emergencies },
+      per: binsOf(rp).per,
+      states: frameStates(rp).length,
+      colorBy: compRef.current.replay?.frame && compRef.current.replayTemplate?.date === key ? compRef.current.replay.look?.warnings?.colorBy : undefined,
+    };
+  };
+  const startReplay = (preset = isFrame ? framePreset : replayPreset, { fresh = false } = {}) => {
     if (!replay) return;
     const any = compRef.current.elements.some((e) => e.type !== 'template');
     if (any) markUser();
     compEditor.state.sel = [];
+    if (replay.still) {
+      const info = frameInfo(replay);
+      const next = frameDocument(preset, gFormat, info);
+      // Another preset keeps the colors you chose (and the kept copy of the data).
+      if (!fresh && compRef.current.replay?.date === info.date) next.replay = { ...next.replay, ...compRef.current.replay, preset, look: { ...compRef.current.replay.look, warnings: { ...(compRef.current.replay.look?.warnings || {}), colorBy: next.replay.look.warnings.colorBy } } };
+      setComp(next);
+      return;
+    }
     const next = replayDocument(preset, vFormat, replayInfo(replay));
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
     if (!fresh && compRef.current.replay?.date === replayDate) next.replay = { ...compRef.current.replay, preset };
@@ -903,7 +960,7 @@ function StudioEditor({ initial = null }) {
   // and reopening shows exactly this. The doc names it (doc.replay.kept).
   const keepReplay = async (ev) => {
     const blob = await packEvent(ev);
-    const id = await putMedia(blob, `Outbreak Replay data, ${replayDate}`);
+    const id = await putMedia(blob, ev.frame ? `Tornado warnings data, ${ev.frame.mode === 'range' ? `${ev.frame.from} to ${ev.frame.to}` : ev.frame.day}` : `Outbreak Replay data, ${replayDate}`);
     ev.keptId = id;
     lastReplayData.current = ev;
     const cur = compRef.current;
@@ -913,18 +970,25 @@ function StudioEditor({ initial = null }) {
   };
   useEffect(() => {
     const ev = data.replayEvent;
-    if (template !== 'outbreakReplay' || !ev || !cdoc.replay || cdoc.replay.kept || cdoc.replay.date !== ev.date) return;
+    if (uses !== 'replay' || !ev || !cdoc.replay || cdoc.replay.kept || cdoc.replay.date !== ev.date) return;
     keepReplay(ev).catch(() => {}); // (not kept: the piece still works; it reloads from the archive when reopened)
   }, [data.replayEvent, cdoc.replay?.kept, cdoc.replay?.date, template]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (template === 'outbreakReplay' && cdoc.replay?.kept && cdoc.replay.kept !== replayKept) setReplayKept(cdoc.replay.kept);
+    if (uses === 'replay' && cdoc.replay?.kept && cdoc.replay.kept !== replayKept) setReplayKept(cdoc.replay.kept);
   }, [cdoc.replay?.kept, template]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (template !== 'outbreakReplay' || !replay) return;
+    if (uses !== 'replay' || !replay) return;
     const rt = compRef.current.replayTemplate;
-    if (rt?.date === replayDate && rt?.preset === replayPreset) return;
-    startReplay(replayPreset, { fresh: rt?.date !== replayDate });
-  }, [replay, replayPreset, template]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (replay.still) {
+      // (A replay's layout or another frame's: laid out again for this one.)
+      const key = data.replayEvent?.date || frameKey(replay.frame);
+      if (rt?.date === key && rt?.preset === framePreset && compRef.current.replay?.frame) return;
+      startReplay(framePreset, { fresh: rt?.date !== key || !compRef.current.replay?.frame });
+      return;
+    }
+    if (rt?.date === replayDate && rt?.preset === replayPreset && !compRef.current.replay?.frame) return;
+    startReplay(replayPreset, { fresh: rt?.date !== replayDate || !!compRef.current.replay?.frame });
+  }, [replay, replayPreset, framePreset, template]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, setCompTick] = useState(0); // the selection changed
   const compRaf = useRef(0);
   const setComp = (next, { live = false } = {}) => {
@@ -1150,7 +1214,7 @@ function StudioEditor({ initial = null }) {
       setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
       return;
     }
-    if (cur.replayTemplate && template !== 'outbreakReplay') {
+    if (cur.replayTemplate && template !== 'outbreakReplay' && template !== 'warnFrame') {
       // Leaving Outbreak Replay: its layout goes (it was that template's content); your own elements stay.
       const { replayTemplate, replay: _rp, ...rest } = cur; // eslint-disable-line no-unused-vars
       const layout = new Set(replayTemplate.ids || []);
@@ -2279,7 +2343,11 @@ function StudioEditor({ initial = null }) {
         replay: (c, el, b, rc) => {
           const rp = videoNow.current?.parts?.replay;
           if (!rp) return false;
-          if (el.replay?.kind === 'legend') paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { stops: el.replay.radar ? LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5) : null, look: compRef.current.replay?.look?.warnings || {} });
+          const wl = compRef.current.replay?.look?.warnings || {};
+          if (el.replay?.kind === 'legend' && rp.still && wl.colorBy === 'time') paintTimeLegend(c, b, rp, el.style || {}, rc?.k || 1, { look: wl });
+          else if (el.replay?.kind === 'legend') paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { stops: el.replay.radar ? LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5) : null, look: wl });
+          else if (el.replay?.kind === 'bars') paintBars(c, b, rp, { ...(el.style || {}), per: el.replay.per }, rc?.k || 1, { look: wl });
+          else if (el.replay?.kind === 'states') paintStates(c, b, rp, el.style || {}, rc?.k || 1, { names: STATES });
           else paintTimeline(c, b, rp, rc?.time ?? 0, el.style || {}, rc?.k || 1);
           return true;
         },
@@ -3025,7 +3093,7 @@ function StudioEditor({ initial = null }) {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset, replayKept },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset, replayKept, frameSpec, framePreset },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -3051,7 +3119,7 @@ function StudioEditor({ initial = null }) {
   const snapVer = snapRef.current.ver;
   // A template's data settings (a project's, or a starting point's): only the ones given change.
   const applyDataSettings = (d) => {
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset, replayKept: setReplayKept };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset, replayKept: setReplayKept, frameSpec: setFrameSpec, framePreset: setFramePreset };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
   };
   const applySnapshot = (st, notify = false) => {
@@ -3844,7 +3912,7 @@ function StudioEditor({ initial = null }) {
           </button>
         ))}
       </div>
-      {rpS && (
+      {rpS?.playback && !rpS.frame && (
         <>
           <label className="flex items-center gap-2 text-xs text-slate-300">
             Replay length
@@ -3915,6 +3983,92 @@ function StudioEditor({ initial = null }) {
       {(data.replayEvent?.missing || []).length > 0 && (
         <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
           Missing from the archive: {data.replayEvent.missing.filter((m) => m.what === 'radar scan').length} radar scan(s){data.replayEvent.missing.some((m) => m.what === 'statements') ? `; statements for ${data.replayEvent.missing.filter((m) => m.what === 'statements').length} warning(s) (shown from their issuance)` : ''}{data.replayEvent.missing.some((m) => m.what === 'reports') ? '; storm reports' : ''}. The credit says so too.
+        </p>
+      )}
+    </div>
+  );
+  // Tornado warnings in a time frame: the frame, its zone and state, the preset and the colors.
+  const changeFrame = (patch) => {
+    setReplayKept(null);
+    setFrameSpec((f) => ({ ...f, ...patch }));
+  };
+  const frameErr = frameSpec.mode === 'range' ? frameRange(frameSpec, frameSpec.zone === 'auto' ? 'America/Chicago' : frameSpec.zone).error : null;
+  const inputCls = 'rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100';
+  const frameControls = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time frame kind">
+        <button type="button" className={chip(frameSpec.mode !== 'range')} onClick={() => frameSpec.mode === 'range' && changeFrame({ mode: 'day' })}>One day</button>
+        <button type="button" className={chip(frameSpec.mode === 'range')} onClick={() => frameSpec.mode !== 'range' && changeFrame({ mode: 'range', zone: frameSpec.zone === 'auto' ? 'America/Chicago' : frameSpec.zone })}>Time frame</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {frameSpec.mode === 'range' ? (
+          <>
+            <input type="datetime-local" value={frameSpec.from} min="2008-01-01T00:00" onChange={(e) => e.target.value && changeFrame({ from: e.target.value })} className={inputCls} aria-label="Start" />
+            <span className="text-xs text-slate-400">to</span>
+            <input type="datetime-local" value={frameSpec.to} min="2008-01-01T00:00" onChange={(e) => e.target.value && changeFrame({ to: e.target.value })} className={inputCls} aria-label="End" />
+          </>
+        ) : (
+          <input type="date" value={frameSpec.day} min="2008-01-01" max={new Date().toISOString().slice(0, 10)} onChange={(e) => e.target.value && changeFrame({ day: e.target.value })} className={inputCls} aria-label="Day" />
+        )}
+        <select value={frameSpec.zone} onChange={(e) => changeFrame({ zone: e.target.value })} className={inputCls} aria-label="Time zone">
+          {FRAME_ZONES.filter(([z]) => z !== 'auto' || frameSpec.mode !== 'range').map(([z, l]) => (
+            <option key={z} value={z}>
+              {z === 'auto' ? 'Time zone: where most warnings were' : `${l} time`}
+            </option>
+          ))}
+        </select>
+        <select value={frameSpec.state} onChange={(e) => changeFrame({ state: e.target.value })} className={inputCls} aria-label="State">
+          <option value="">All states</option>
+          {Object.entries(STATES).sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => (
+            <option key={k} value={k}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </div>
+      {frameErr && <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">{frameErr}</p>}
+      <span className="text-xs text-slate-400">{data.status === 'loading' ? (replayLoad?.total > 1 ? `Reading ${replayLoad.what}: ${replayLoad.done} of ${replayLoad.total}` : 'Loading the archive...') : ''}</span>
+      {replay?.still && (
+        <p className="text-[11px] leading-snug text-slate-400" data-replay-found>
+          Found in the archive: {replay.tornado.length} tornado warning{replay.tornado.length === 1 ? '' : 's'} issued from {rpWhen(replay.frame.start)} to {rpWhen(replay.frame.end)}{replay.tornado.length ? `, in ${replay.region(8)}` : ''}.
+          {data.replayEvent?.ongoing && ' This time frame is recent: the archive may still be filling in.'}
+        </p>
+      )}
+      {replay?.still && data.replayEvent?.keptId && (
+        <p className="text-[11px] leading-snug text-slate-400" data-replay-kept>
+          Kept with this piece as loaded {rpWhen(data.replayEvent.loaded)}, so it reopens exactly like this.{' '}
+          <button type="button" className="text-slate-200 underline" onClick={reloadReplay}>
+            Load the archive again
+          </button>
+        </p>
+      )}
+      {data.status === 'error' && replayKept && (
+        <button type="button" className={chip(false)} onClick={reloadReplay}>
+          Load the archive again
+        </button>
+      )}
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Graphic preset">
+        {FRAME_PRESETS.map((p) => (
+          <button key={p.id} type="button" title={p.blurb} className={chip(framePreset === p.id)} onClick={() => (framePreset === p.id ? startReplay(p.id) : setFramePreset(p.id))}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {rpS?.frame && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Color the warned areas">
+          {[['kind', 'Color by type'], ['time', 'Color by time issued']].map(([k, l]) => (
+            <button key={k} type="button" className={chip((rpS.look?.warnings?.colorBy || 'kind') === k)} onClick={() => setReplaySettings({ look: { ...rpS.look, warnings: { ...(rpS.look?.warnings || {}), colorBy: k } } })}>
+              {l}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="text-[11px] leading-snug text-slate-500">
+        Every NWS tornado warning issued in the {frameSpec.mode === 'range' ? 'time frame' : 'day (local midnight to midnight)'}, each counted once, with every statement read: upgrades to PDS or emergency, tornadoes observed, cancellations. Areas as issued, not tornado paths. A time frame can be up to {FRAME_MAX_DAYS} days.
+      </p>
+      {(data.replayEvent?.missing || []).some((m) => m.what === 'statements') && (
+        <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+          {data.replayEvent.missing.filter((m) => m.what === 'statements').length} warning(s) could only be read from the issuance (their statements didn&apos;t load): counted, shown to their original end, without later tags.
         </p>
       )}
     </div>
@@ -4106,7 +4260,7 @@ function StudioEditor({ initial = null }) {
         </div>
       )}
       {(template === 'bTracks' || uses === 'tracks') && trackControls}
-      {uses === 'replay' && replayControls}
+      {uses === 'replay' && (isFrame ? frameControls : replayControls)}
       {template === 'bSat' && (
         <div className="flex flex-wrap gap-1.5">
           {SAT_REGIONS.map((r) => (

@@ -3,6 +3,7 @@ import {
   W, US_CAMERA, CARD_Y, SAFE_RIGHT, clamp01, ease, fmt, toWorld, ringsOf, cameraFor, mixCam, boxOf, worldStates,
   createMapRenderer, drawBackground, drawHeader, drawFooter, segmenter, preloadBackdrop, withImagery, cityList, font, S,
 } from './canvas';
+import { zoneForStates } from './zones.js';
 
 // Shorts from the warnings in effect right now: the NWS API's active
 // warnings, as the radar page shows them (src/radar/providers/warnings.js).
@@ -14,15 +15,8 @@ const CREDIT = 'Data: NOAA/NWS active warnings.';
 export const listNames = (a) => (a.length > 2 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : a.join(' and '));
 export const plural = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 
-// Time zone for the times shown: the one most of the warned states use.
-const ZONES = {
-  'America/New_York': 'ME NH VT MA RI CT NY NJ PA DE MD DC VA WV OH MI IN KY GA FL SC NC',
-  'America/Chicago': 'AL MS LA AR TN MO IA MN WI IL OK KS NE SD ND TX',
-  'America/Denver': 'MT WY CO NM UT ID',
-  'America/Phoenix': 'AZ',
-  'America/Los_Angeles': 'WA OR CA NV',
-};
-const ZONE_OF = Object.fromEntries(Object.entries(ZONES).flatMap(([z, s]) => s.split(' ').map((st) => [st, z])));
+// Time zone for the times shown: the one most of the warned states use (zones.js).
+export { zoneForStates };
 
 // "Tulsa, OK; Creek, OK" -> [{ name: 'Tulsa', st: 'OK' }, ...]
 const areasOf = (w) =>
@@ -33,12 +27,6 @@ const areasOf = (w) =>
     .map((m) => ({ name: m[1], st: m[2] }));
 const statesOf = (w) => [...new Set(areasOf(w).map((a) => a.st))];
 
-// codes: state codes, repeated as often as they count.
-export function zoneForStates(codes) {
-  const n = new Map();
-  for (const st of codes) if (ZONE_OF[st]) n.set(ZONE_OF[st], (n.get(ZONE_OF[st]) || 0) + 1);
-  return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'America/Chicago';
-}
 const zoneFor = (warnings) => zoneForStates(warnings.flatMap(statesOf));
 // A warning's end (or any time) in the time zone of its area, for the picker.
 export const warningTime = (w, d = w.ends) => timeIn(zoneFor([w]))(d);

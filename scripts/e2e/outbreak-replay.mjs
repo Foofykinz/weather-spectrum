@@ -62,7 +62,7 @@ try {
   const credit = await b.eval(`(() => { const e = __studio.comp().elements.find((x) => x.type === 'credit'); return __studio.creditWords(e.id); })()`);
   ok('the credit names exactly the sources drawn', /NEXRAD/.test(credit) && /VTEC/.test(credit) && /preliminary/.test(credit) && /not tornado paths/.test(credit), credit);
   // A callout at the first PDS warning, in the warning's own words.
-  const pdsV = await b.eval(`(() => { const rp = __studio.video.parts.replay; const l = rp.tornado.find((x) => x.key === 'KOUN.TO.W.0106'); return rp.vOf(l.issued) + 0.3; })()`);
+  const pdsV = await b.eval(`(() => { const rp = __studio.video.parts.replay; const l = rp.tornado.find((x) => x.key === 'KOUN.TO.W.0106'); return rp.vOf(l.steps.find((x) => x.damage === 'CONSIDERABLE').at) + 0.02; })()`);
   const co = await wordsAt('Callout', pdsV);
   ok(`a callout names the PDS warning where its statement placed the storm: "${co}"`, co === 'PDS tornado warning 4 miles north of Sulphur, OK · 6:36 PM CST');
   const co2 = await wordsAt('Callout', pdsV + 4);

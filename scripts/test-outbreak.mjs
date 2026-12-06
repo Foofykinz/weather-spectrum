@@ -8,7 +8,11 @@ import { readFileSync } from 'node:fs';
 import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf } from '../src/studio/outbreak/vtec.js';
 import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
-import { missingScans, issuanceLife, pool } from '../src/studio/outbreak/archive.js';
+import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame } from '../src/studio/outbreak/archive.js';
+import { createReplay } from '../src/studio/outbreak/replay.js';
+import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
+import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
+import { zoneForStates } from '../src/studio/zones.js';
 import { scanFor, zoomFor, tilesFor, tileUrl, tileWorld, createRadar } from '../src/studio/outbreak/radar.js';
 import { warningFrame, footprintPolys, kindOf, WARNING_LOOK } from '../src/studio/outbreak/draw.js';
 import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime } from '../src/studio/outbreak/document.js';
@@ -455,6 +459,133 @@ test("places in the warnings' own words, per statement: OUN 109 near Ada, then n
   const l = lifeFor('OUN-109');
   assert.deepEqual(l.steps.map((x) => x.place), ['near Ada', 'near northwestern Ada', 'near Sasakwa', null]);
   assert.equal(Object.keys(FIX.records).map(lifeFor).filter((x) => !x.place).length, 0);
+});
+
+
+// ---------- A time frame of warnings (the still graphic)
+test('wall-clock times in a zone, daylight saving included', () => {
+  assert.equal(new Date(wallToUtc('2026-12-05', 'America/Chicago')).toISOString(), '2026-12-05T06:00:00.000Z');
+  assert.equal(new Date(wallToUtc('2026-07-04T18:30', 'America/New_York')).toISOString(), '2026-07-04T22:30:00.000Z');
+  assert.equal(new Date(wallToUtc('2026-03-08T12:00', 'America/Chicago')).toISOString(), '2026-03-08T17:00:00.000Z'); // CDT began 2 AM that day
+  assert.equal(new Date(wallToUtc('2026-12-05T00:00', 'UTC')).toISOString(), '2026-12-05T00:00:00.000Z');
+});
+test('a day is its zone\'s midnight to midnight (25 hours when the clocks go back); a frame is up to 7 days', () => {
+  const r = frameRange({ mode: 'day', day: '2026-12-05' }, 'America/Chicago');
+  assert.equal(r.end - r.start, 24 * 3600e3);
+  const fall = frameRange({ mode: 'day', day: '2026-11-01' }, 'America/Chicago');
+  assert.equal(fall.end - fall.start, 25 * 3600e3);
+  assert.ok(frameRange({ mode: 'range', from: '2026-12-05T18:00', to: '2026-12-05T12:00' }, 'UTC').error);
+  assert.ok(frameRange({ mode: 'range', from: '2026-12-01T00:00', to: '2026-12-09T00:00' }, 'UTC').error);
+  assert.ok(!frameRange({ mode: 'range', from: '2026-12-01T00:00', to: '2026-12-08T00:00' }, 'UTC').error);
+  assert.notEqual(frameKey({ mode: 'day', day: '2026-12-05', zone: 'auto', state: '' }), frameKey({ mode: 'day', day: '2026-12-05', zone: 'auto', state: 'OK' }));
+});
+// loadFrame against the fixture (its records stand in for the archive).
+const fixtureGet = async (url) => {
+  const u = new URL(url);
+  if (u.pathname.endsWith('/sbw.py')) {
+    const features = Object.entries(FIX.records).map(([id]) => {
+      const l = lifeFor(id);
+      const [wfo, etn] = id.split('-');
+      return { properties: { wfo, phenomena: 'TO', significance: 'W', status: 'NEW', eventid: +etn, year: 2026, issue: new Date(l.issued).toISOString(), expire_utc: new Date(l.steps[0].ends).toISOString() }, geometry: { type: 'Polygon', coordinates: [l.steps[0].polygon] } };
+    });
+    return new Response(JSON.stringify({ features }), { status: 200 });
+  }
+  if (u.pathname.endsWith('/vtec_event.py')) return new Response(JSON.stringify(FIX.records[`${u.searchParams.get('wfo')}-${u.searchParams.get('etn')}`]), { status: 200 });
+  return new Response('{}', { status: 404 });
+};
+atest('December 5, 2026 (Central, midnight to midnight): every warning issued that day, counted once', async () => {
+  const d = await loadFrame({ mode: 'day', day: '2026-12-05', zone: 'auto', state: '' }, { zoneOf: zoneForStates, get: fixtureGet, now: Z('2026-12-07T00:00Z') });
+  assert.equal(d.zone, 'America/Chicago');
+  assert.equal(new Date(d.frame.start).toISOString(), '2026-12-05T06:00:00.000Z');
+  // The fixture's warnings issued from 06Z Dec 5 to 06Z Dec 6: FFC 35 (10:45Z) and the event's, up to 06Z.
+  const want = ALL.filter((l) => l.issued >= Z('2026-12-05T06:00Z') && l.issued < Z('2026-12-06T06:00Z'));
+  assert.equal(d.lives.length, want.length);
+  assert.ok(d.lives.some((l) => l.key === 'KFFC.TO.W.0035'));
+  assert.equal(new Set(d.lives.map((l) => l.key)).size, d.lives.length);
+  const r = createReplay(d, { layers: { radar: false, reports: false } });
+  assert.equal(r.still, true);
+  assert.equal(r.words('total', 0), String(want.length));
+  assert.equal(r.words('frame', 0), 'Saturday, December 5, 2026, midnight to midnight CST');
+  assert.equal(r.words('frameLine', 0), 'Saturday, midnight to midnight CST');
+  assert.equal(r.words('pds', 0), String(statsAt(want, Infinity).pds));
+  assert.equal(r.words('peak', 0), String(statsAt(want, Infinity).peak));
+  assert.match(r.words('note', 0), /not the paths of tornadoes/);
+  assert.match(r.credit(), /^Warnings: NWS tornado warnings issued in this time frame/);
+  assert.doesNotMatch(r.credit(), /Radar/);
+  // By hour: every warning in exactly one local hour; the busiest hour is the biggest bin.
+  const { bins, per } = binsOf(r);
+  assert.equal(per, 'hour');
+  assert.equal(bins.length, 24);
+  assert.equal(bins.reduce((a, b) => a + b.n, 0), want.length);
+  const top = Math.max(...bins.map((b) => b.n));
+  assert.match(r.words('busiest', 0), new RegExp(`^Busiest hour: .+ CST, ${top} warnings issued`));
+  assert.equal(r.words('busiest', 0), `Busiest hour: 6 to 7 PM CST, ${top} warnings issued`);
+  // By state: each warning in each state it covered.
+  const st = statesCounted(r);
+  assert.equal(st[0][0], 'OK');
+  assert.ok(st.reduce((a, b) => a + b[1], 0) >= want.length);
+  r.dispose();
+});
+atest('one state: only warnings that covered part of it; the zone follows it', async () => {
+  const d = await loadFrame({ mode: 'day', day: '2026-12-05', zone: 'auto', state: 'GA' }, { zoneOf: zoneForStates, get: fixtureGet, now: Z('2026-12-07T00:00Z') });
+  assert.equal(d.zone, 'America/New_York');
+  assert.deepEqual(d.lives.map((l) => l.key), ['KFFC.TO.W.0035']);
+  const r = createReplay(d, {});
+  assert.equal(r.words('total', 0), '1');
+  assert.equal(r.words('totalWords', 0), 'tornado warning');
+  assert.match(r.words('note', 0), /covered part of Georgia/);
+});
+atest('a custom time frame in UTC: from 00Z to 06Z December 6', async () => {
+  const d = await loadFrame({ mode: 'range', from: '2026-12-06T00:00', to: '2026-12-06T06:00', zone: 'UTC', state: '' }, { zoneOf: zoneForStates, get: fixtureGet, now: Z('2026-12-07T00:00Z') });
+  const want = ALL.filter((l) => l.issued >= Z('2026-12-06T00:00Z') && l.issued < Z('2026-12-06T06:00Z'));
+  assert.equal(d.lives.length, want.length);
+  const r = createReplay(d, {});
+  assert.equal(r.words('frame', 0), 'Dec 6, 2026, 12:00 AM to 6:00 AM UTC');
+  assert.equal(binsOf(r).bins.length, 6);
+});
+atest('a frame in the future is refused; a frame under way says "so far"', async () => {
+  await assert.rejects(loadFrame({ mode: 'day', day: '2027-01-01', zone: 'UTC' }, { get: fixtureGet, now: Z('2026-12-06T00:00Z') }), /future/);
+  const d = await loadFrame({ mode: 'day', day: '2026-12-05', zone: 'UTC', state: '' }, { get: fixtureGet, now: Z('2026-12-05T21:00Z') });
+  assert.ok(d.ongoing);
+  assert.ok(d.lives.every((l) => l.issued < Z('2026-12-05T21:00Z')));
+  assert.match(createReplay(d, {}).words('frame', 0), /so far \(as of 9:00 PM UTC\)/);
+});
+test('the time ramp runs from its first color to its last', () => {
+  assert.equal(rampColor(0), TIME_RAMP[0]);
+  assert.equal(rampColor(1), TIME_RAMP[TIME_RAMP.length - 1]);
+  assert.equal(rampColor(-1), TIME_RAMP[0]);
+});
+test('the time frame graphic: three presets laid out for every shape, inside the frame, counts bound to the data', () => {
+  const info = { date: 'k', title: 'December 5, 2026', box: [-100, 30, -90, 37], core: [-99, 32, -95, 36], counts: { observed: 20, pds: 4, emergencies: 0 }, per: 'hour', states: 4 };
+  for (const p of FRAME_PRESETS)
+    for (const f of FRAME_SHAPES) {
+      const doc = frameDocument(p.id, f, info);
+      const [W, H] = SIZES[f];
+      assert.equal(doc.canvas.w, W);
+      for (const e of doc.elements.filter((x) => x.type !== 'template')) {
+        const b = e.box;
+        assert.ok(b.x >= -1 && b.y >= -1 && b.x + b.w <= W + 1 && b.y + b.h <= H + 1 && b.w > 0 && b.h > 0, `${p.id} ${f}: ${e.name} ${JSON.stringify(b)}`);
+      }
+      // Text never overlaps text (except a label under its own number).
+      const texts = doc.elements.filter((x) => x.type === 'text' || x.type === 'credit' || x.type === 'replay');
+      for (let i = 0; i < texts.length; i++)
+        for (let j = i + 1; j < texts.length; j++) {
+          const a = texts[i].box;
+          const b = texts[j].box;
+          const over = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 2 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 2;
+          assert.ok(!over, `${p.id} ${f}: ${texts[i].name} overlaps ${texts[j].name}`);
+        }
+      const names = doc.elements.map((e) => e.name);
+      assert.ok(names.includes('Total') && names.includes('Data sources') && names.includes('Legend'));
+      assert.ok(doc.elements.filter((e) => e.source?.replay).every((e) => typeof e.source.replay === 'string' || e.type === 'credit'));
+      assert.equal(doc.replay.frame, true);
+      if (p.id === 'breakdown') assert.ok(names.includes('Warnings by hour') && names.includes('Warnings by state'));
+      if (p.id !== 'clean') assert.ok(!names.includes('Count: Tornado emergencies'), 'no emergencies: no counter for them');
+      for (const g of FRAME_SHAPES) if (g !== f) assert.ok(doc.variants[g], `${p.id} ${f}: a ${g} layout`);
+      // The map's area is most of a tall frame's middle, and never under the header text.
+      const map = doc.elements.find((e) => e.type === 'map');
+      assert.ok(map.box.h * map.box.w > W * H * (p.id === 'breakdown' && (f === '1x1' || f === '4x5') ? 0.2 : 0.3), `${p.id} ${f}: map ${JSON.stringify(map.box)}`);
+    }
 });
 
 for (const [name, fn] of asyncTests) {

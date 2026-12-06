@@ -13,11 +13,11 @@
 
 import { at as clockAt, plan, videoAt, lengthOf, DEFAULT_PLAYBACK } from './clock.js';
 import { statsAt } from './lifecycle.js';
-import { warningFrame, paintWarnings, paintReports, KIND_LABEL, WARNING_LOOK } from './draw.js';
+import { warningFrame, paintWarnings, paintReports, paintAll, binsOf, statesOf as statesCounted, KIND_LABEL, WARNING_LOOK } from './draw.js';
 import { createRadar } from './radar.js';
 import { createCamera } from './camera.js';
-import { zoneForStates } from '../live';
-import { STATES } from '../../warnings/history';
+import { zoneForStates } from '../zones.js';
+import { STATES } from '../../warnings/history.js';
 
 export { DEFAULT_PLAYBACK };
 export const DEFAULT_LAYERS = { radar: true, warnings: true, reports: true };
@@ -40,7 +40,9 @@ export function createReplay(data, settings = {}) {
   const lives = data.lives.filter((l) => keys.has(l.key));
   const tornado = lives.filter((l) => l.phen === 'TO');
   const ev = data.event || { start: data.range.start, end: data.range.end, box: null };
-  const zone = zoneForStates(tornado.flatMap(statesOf));
+  // (A time frame names its own zone: its day is that zone's midnight to midnight.)
+  const zone = data.zone || zoneForStates(tornado.flatMap(statesOf));
+  const still = !!data.frame;
   const radar = createRadar({ scans: data.scans });
   const reports = (data.reports || []).filter((r) => r.kind?.id === 'tornado');
   let S = {};
@@ -56,10 +58,11 @@ export function createReplay(data, settings = {}) {
   };
   set(settings);
   const vOf = (ms) => videoAt(pb, ms, P);
-  const crosses = dayOf(pb.start, zone) !== dayOf(pb.end, zone);
+  const crosses = dayOf(pb.start, zone) !== dayOf(pb.end - (still ? 1 : 0), zone);
 
   // The moment: { part, t, hold, progress }.
-  const moment = (v) => clockAt(pb, Math.max(0, v ?? 0), P);
+  // A still (a time frame) is always its finished moment: every warning issued, the final counts.
+  const moment = (v) => (still ? { part: 'close', t: pb.end, into: 0, progress: 1, hold: false, rate: 1 } : clockAt(pb, Math.max(0, v ?? 0), P));
   let lastScan = null; // the scan the last drawn map showed (the clock's radar stamp)
   let waiting = null; // while an export frame is drawn: the scans it still needs
 
@@ -142,7 +145,48 @@ export function createReplay(data, settings = {}) {
         const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
         return [a.observed ? `${a.observed} with a tornado observed` : '', a.pds ? n(a.pds, 'PDS warning', 'PDS warnings') : '', a.emergencies ? n(a.emergencies, 'tornado emergency', 'tornado emergencies') : '', `as many as ${a.peak} in effect at once`].filter(Boolean).join(' · ');
       }
+      case 'frameLine': {
+        // Under a title that already gives the date: "Saturday, midnight to midnight CST".
+        const f = data.frame;
+        if (f && f.mode !== 'range') return words('frame', v).replace(/^(\w+), [A-Z][a-z]+ \d+, \d{4}, /, '$1, ');
+        return words('frame', v);
+      }
+      case 'frame': {
+        // The time frame, in its zone: "Friday, December 5, 2026, midnight to midnight CST", or its ends.
+        const f = data.frame;
+        if (!f) return '';
+        const abbr = new Date(pb.start).toLocaleTimeString('en-US', { timeZone: zone, timeZoneName: 'short' }).split(' ').pop();
+        const sofar = data.ongoing && f.end > data.loaded ? `, so far (as of ${clockWords(data.loaded, zone)})` : '';
+        if (f.mode !== 'range') return `${dateWords(f.start, zone)}, midnight to midnight ${abbr}${sofar}`;
+        const same = dayOf(f.start, zone) === dayOf(f.end - 1, zone);
+        const d = (ms) => new Date(ms).toLocaleDateString('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' });
+        return same ? `${d(f.start)}, ${clockWords(f.start, zone).replace(/ \S+$/, '')} to ${clockWords(f.end, zone)}${sofar}` : `${d(f.start)}, ${clockWords(f.start, zone).replace(/ \S+$/, '')} to ${d(f.end)}, ${clockWords(f.end, zone)}${sofar}`;
+      }
+      case 'busiest': {
+        // The busiest hour (or day) of the frame: "Busiest hour: 6 PM CST, 14 warnings issued".
+        const { bins, per } = binsOf(self, opts.per || 'auto');
+        const top = bins.reduce((a, x) => (x.n > (a?.n ?? 0) ? x : a), null);
+        if (!top) return '';
+        const ties = bins.filter((x) => x.n === top.n).length;
+        // An hour as "6 to 7 PM CST" (from the hour's start; "11 AM to 12 PM CST" across noon).
+        const hourWords = (ms) => {
+          const [h0, ap0, z0] = clockWords(ms, zone).replace(':00', '').split(' ');
+          const [h1, ap1] = clockWords(ms + 3600e3, zone).replace(':00', '').split(' ');
+          return ap0 === ap1 ? `${h0} to ${h1} ${ap1} ${z0}` : `${h0} ${ap0} to ${h1} ${ap1} ${z0}`;
+        };
+        const when = per === 'day' ? new Date(top.at).toLocaleDateString('en-US', { timeZone: zone, weekday: 'long', month: 'short', day: 'numeric' }) : `${hourWords(top.at)}${crosses ? `, ${dateWords(top.at, zone, 'short')}` : ''}`;
+        return `Busiest ${per}: ${when}, ${top.n} ${top.n === 1 ? 'warning' : 'warnings'} issued${ties > 1 ? ` (tied with ${ties - 1} other${ties > 2 ? 's' : ''})` : ''}`;
+      }
+      case 'states': {
+        const n = statesCounted(self).length;
+        return `${n} ${n === 1 ? 'state' : 'states'}`;
+      }
+      case 'offices': {
+        const n = new Set(tornado.map((l) => l.office)).size;
+        return `${n} NWS ${n === 1 ? 'office' : 'offices'}`;
+      }
       case 'note':
+        if (still) return `Shaded: the areas warned, as each warning was issued (not the paths of tornadoes). Each warning is counted once, whatever its updates.${data.frame?.state ? ` Warnings that covered part of ${STATES[data.frame.state] || data.frame.state}.` : ''}`;
         return `The shaded areas are where warnings were in effect, not the paths of tornadoes.${reports.length ? ' Storm reports are preliminary; NWS damage surveys may differ.' : ''}`;
       default:
         return '';
@@ -156,6 +200,8 @@ export function createReplay(data, settings = {}) {
     zone,
     radar,
     event: ev,
+    still,
+    frame: data.frame || null,
     crosses,
     get playback() {
       return pb;
@@ -194,6 +240,15 @@ export function createReplay(data, settings = {}) {
             if (p.list.length) radar.paint(ctx, p.list, cam, px, { alpha: S.look.radar?.alpha ?? 0.9 });
           },
         };
+      }
+      if (still) {
+        if (L.warnings !== false)
+          out.layers.push({
+            id: 'frame-warnings',
+            key: `all|${JSON.stringify(S.look.warnings || {})}|${tornado.length}`,
+            paint: (c, px) => paintAll(c, px, tornado, { range: pb, look: S.look.warnings || {}, s }),
+          });
+        return out;
       }
       if (L.warnings) {
         // The closing shows every area warned (the footprint), unless turned off.
@@ -238,8 +293,9 @@ export function createReplay(data, settings = {}) {
     // Exactly what's drawn, for the credit.
     credit() {
       const parts = [];
-      if (S.layers.radar) parts.push('Radar: NEXRAD base reflectivity national composite, every 5 minutes (Iowa Environmental Mesonet archive)');
-      if (S.layers.warnings) parts.push('Warnings: NWS tornado warnings and their statements, at their issued times (IEM VTEC archive); warned areas, not tornado paths');
+      if (S.layers.radar && !still) parts.push('Radar: NEXRAD base reflectivity national composite, every 5 minutes (Iowa Environmental Mesonet archive)');
+      if (still) parts.push('Warnings: NWS tornado warnings issued in this time frame, with every statement (IEM VTEC archive); areas as issued, not tornado paths');
+      else if (S.layers.warnings) parts.push('Warnings: NWS tornado warnings and their statements, at their issued times (IEM VTEC archive); warned areas, not tornado paths');
       if (S.layers.reports && reports.length) parts.push('Reports: NWS local storm reports, preliminary');
       const missing = (data.missing || []).filter((x) => x.what === 'radar scan');
       const partial = lives.filter((l) => l.partial).length;
@@ -277,7 +333,7 @@ export function createReplay(data, settings = {}) {
     // The dates the event covers, in its zone: "December 5, 2026" or "December 5-6, 2026".
     dates() {
       const a = new Date(pb.start);
-      const b = new Date(pb.end);
+      const b = new Date(pb.end - (still ? 1 : 0));
       const o = (d, x) => d.toLocaleDateString('en-US', { timeZone: zone, ...x });
       if (!crosses) return o(a, { month: 'long', day: 'numeric', year: 'numeric' });
       if (o(a, { month: 'long' }) === o(b, { month: 'long' })) return `${o(a, { month: 'long', day: 'numeric' })}\u2013${o(b, { day: 'numeric' })}, ${o(b, { year: 'numeric' })}`;

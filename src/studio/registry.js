@@ -14,6 +14,7 @@ export const TEMPLATES = [
   { id: 'onthisday', label: 'This day in weather history', blurb: 'A notable tornado, storm or hurricane on this date', uses: 'history', group: 'content' },
   { id: 'tracksReel', label: 'Tornado tracks', blurb: 'Surveyed paths drawing on, strongest up close', uses: 'tracks', group: 'content' },
   { id: 'outbreakReplay', label: 'Outbreak Replay', blurb: 'A severe weather event replayed: radar, tornado warnings and reports as they happened', uses: 'replay', group: 'content' },
+  { id: 'warnFrame', label: 'Tornado warnings in a time frame', blurb: 'Every tornado warning of a day or a time frame: mapped, counted, by hour and by state', uses: 'replay', group: 'posts' },
   { id: 'top3', label: 'Top 3 tornado-warned states', blurb: 'Most tornado warnings in a year or month', uses: 'period', group: 'content' },
   { id: 'busiest', label: 'Busiest tornado warning day', blurb: 'The day with the most tornado warnings', uses: 'period', group: 'content' },
   { id: 'month', label: 'Where they happen in a month', blurb: 'Tornado, hail or wind climatology for a month', uses: 'climo-month', group: 'content' },
@@ -44,7 +45,7 @@ export const CATEGORIES = {
   graphics: [
     { id: 'now', label: 'Current and breaking', ids: ['bRadar', 'bAlerts', 'bSat'] },
     { id: 'forecast', label: 'Forecasts and outlooks', ids: ['bThreat', 'pSevere', 'pRain', 'pFlood', 'pSnow', 'pTemps'] },
-    { id: 'history', label: 'History and engagement', ids: ['bTracks'] },
+    { id: 'history', label: 'History and engagement', ids: ['warnFrame', 'bTracks'] },
     { id: 'stats', label: 'Statistics', ids: STAT_TEMPLATES.map((t) => t.id) },
     { id: 'youtube', label: 'YouTube', ids: ['thumb'] },
   ],
