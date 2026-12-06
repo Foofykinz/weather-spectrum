@@ -111,6 +111,7 @@ import { wordingProblem, impersonationProblem } from '../studio/forecast/integri
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent } from '../studio/outbreak/archive';
 import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
+import { madeOf, rebind } from '../studio/outbreak/relayout';
 import { zoneForStates } from '../studio/zones';
 import { createReplay } from '../studio/outbreak/replay';
 import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
@@ -943,19 +944,33 @@ function StudioEditor({ initial = null }) {
     const any = compRef.current.elements.some((e) => e.type !== 'template');
     if (any) markUser();
     compEditor.state.sel = [];
+    // (What the template wrote, so new data later changes only that: relayout.js.)
+    const marked = (d) => ({ ...d, replayTemplate: { ...d.replayTemplate, name: d.name, made: madeOf(d) } });
+    // New data (another day, time frame, state or event) for a piece already made: your piece stays,
+    // pointed at the new data. (Another preset, or another template's piece, is laid out afresh.)
+    const keep = fresh && keepLayout.current;
+    keepLayout.current = false;
+    const kept = (next) => (keep ? rebind(compRef.current, next) : null);
     if (replay.still) {
       const info = frameInfo(replay);
-      const next = frameDocument(preset, gFormat, info);
+      const next = marked(frameDocument(preset, gFormat, info));
+      const mine = kept(next);
+      if (mine) return setComp(mine);
       // Another preset keeps the colors you chose (and the kept copy of the data).
       if (!fresh && compRef.current.replay?.date === info.date) next.replay = { ...next.replay, ...compRef.current.replay, preset, look: { ...compRef.current.replay.look, warnings: { ...(compRef.current.replay.look?.warnings || {}), colorBy: next.replay.look.warnings.colorBy } } };
       setComp(next);
       return;
     }
-    const next = replayDocument(preset, vFormat, replayInfo(replay));
+    const next = marked(replayDocument(preset, vFormat, replayInfo(replay)));
+    const mine = kept(next);
+    if (mine) return setComp(mine);
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
     if (!fresh && compRef.current.replay?.date === replayDate) next.replay = { ...compRef.current.replay, preset };
     setComp(next);
   };
+  // Set when you change the data of a piece you've made (not when a template is picked or a
+  // project opened): the next layout keeps your piece.
+  const keepLayout = useRef(false);
   // The loaded event is kept with the piece as soon as it's laid out (one small file), so saving
   // and reopening shows exactly this. The doc names it (doc.replay.kept).
   const keepReplay = async (ev) => {
@@ -3924,6 +3939,7 @@ function StudioEditor({ initial = null }) {
           max={new Date().toISOString().slice(0, 10)}
           onChange={(e) => {
             if (!e.target.value) return;
+            keepLayout.current = !!compRef.current.replayTemplate?.made;
             setReplayKept(null);
             setReplayDate(e.target.value);
           }}
@@ -4036,6 +4052,7 @@ function StudioEditor({ initial = null }) {
   );
   // Tornado warnings in a time frame: the frame, its zone and state, the preset and the colors.
   const changeFrame = (patch) => {
+    keepLayout.current = !!compRef.current.replayTemplate?.made;
     setReplayKept(null);
     setFrameSpec((f) => ({ ...f, ...patch }));
   };

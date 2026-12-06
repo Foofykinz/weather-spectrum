@@ -70,11 +70,19 @@ try {
   await b.sleep(600);
   ok('undo puts the colors by type back', (await comp()).replay.look.warnings.colorBy === 'kind');
 
-  // ---------- One state: only its warnings; the title says which.
+  // ---------- One state: only its warnings; the title says which. Your piece stays as you made it.
+  await b.eval(`(() => { const c = __studio.comp(); const t = c.elements.find((e) => e.name === 'Title'); const n = c.elements.find((e) => e.name === 'Total'); __studio.compEditor.actions.update(t.id, { text: 'My own title' }); __studio.compEditor.actions.update(n.id, { box: { ...n.box, x: n.box.x + 40 } }); })()`);
+  await b.sleep(500);
+  const mine = await comp();
   await setInput('select[aria-label="State"]', 'OK');
   const fo = await found(f.text);
+  const afterState = await comp();
+  const el = (d, n) => d.elements.find((e) => e.name === n);
+  ok('a new state keeps your piece: your title, your move, every element', el(afterState, 'Title').text === 'My own title' && el(afterState, 'Total').box.x === el(mine, 'Total').box.x && afterState.elements.length === mine.elements.length && afterState.replayTemplate.preset === mine.replayTemplate.preset, JSON.stringify([el(afterState, 'Title').text, el(afterState, 'Total').box, el(mine, 'Total').box]));
   ok(`Oklahoma alone: ${fo.n} warnings`, fo.n > 0 && fo.n < f.n && !/Georgia/.test(fo.text), fo.text);
-  ok('its total and title follow', (await wordsOf('Total')) === String(fo.n) && /OKLAHOMA/.test(await wordsOf('Kicker') || (await comp()).elements.find((e) => e.name === 'Kicker').text));
+  ok('its total and the kicker you left alone follow the data', (await wordsOf('Total')) === String(fo.n) && /OKLAHOMA/.test(el(afterState, 'Kicker').text));
+  await b.waitFor(`!!document.querySelector('[data-replay-kept]')`, 30000).catch(() => {});
+  ok("the new data is kept with the piece (not the old data's copy)", !!(await comp()).replay.kept && (await comp()).replay.kept !== mine.replay.kept);
   await setInput('select[aria-label="State"]', '');
   f = await found(fo.text);
 

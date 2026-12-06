@@ -13,6 +13,8 @@ import { createReplay } from '../src/studio/outbreak/replay.js';
 import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
 import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
 import { zoneForStates } from '../src/studio/zones.js';
+import { madeOf, rebind } from '../src/studio/outbreak/relayout.js';
+import { newElement } from '../src/studio/composition/document.js';
 import { scanFor, zoomFor, tilesFor, tileUrl, tileWorld, createRadar } from '../src/studio/outbreak/radar.js';
 import { warningFrame, footprintPolys, kindOf, WARNING_LOOK } from '../src/studio/outbreak/draw.js';
 import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime } from '../src/studio/outbreak/document.js';
@@ -586,6 +588,55 @@ test('the time frame graphic: three presets laid out for every shape, inside the
       const map = doc.elements.find((e) => e.type === 'map');
       assert.ok(map.box.h * map.box.w > W * H * (p.id === 'breakdown' && (f === '1x1' || f === '4x5') ? 0.2 : 0.3), `${p.id} ${f}: map ${JSON.stringify(map.box)}`);
     }
+});
+
+
+test('new data for a piece you made: your edits stay; only what the template wrote and you left alone follows the data', () => {
+  const mark = (d) => ({ ...d, replayTemplate: { ...d.replayTemplate, name: d.name, made: madeOf(d) } });
+  const a = mark(frameDocument('numbers', '4x5', { date: 'day5', title: 'December 5, 2026', box: [-100, 30, -90, 37], counts: { observed: 1, pds: 1 }, per: 'hour', states: 4 }));
+  const b = mark(frameDocument('numbers', '4x5', { date: 'day6', kicker: 'TORNADO WARNINGS · OKLAHOMA', title: 'December 6, 2026', box: [-99, 34, -95, 37], counts: { observed: 1, pds: 1 }, per: 'hour', states: 1 }));
+  const byName = (d, n) => d.elements.find((e) => e.name === n);
+  // You: a new title, the total moved and bigger, the map moved in 1:1 only, the note deleted, a text of your own, colors by time.
+  let cur = { ...a, replay: { ...a.replay, kept: 'm1', keptAt: 1, look: { warnings: { colorBy: 'time' } } } };
+  cur = { ...cur, elements: cur.elements.map((e) => (e.name === 'Title' ? { ...e, text: 'Friday night' } : e.name === 'Total' ? { ...e, box: { ...e.box, x: 300 }, style: { ...e.style, size: 200 } } : e)).filter((e) => e.name !== 'Note') };
+  cur.elements.push(newElement('text', { name: 'Mine', text: 'My words', box: { x: 10, y: 10, w: 100, h: 40 } }));
+  const mapId = byName(cur, 'Warnings map').id;
+  cur.variants = { ...cur.variants, '1x1': { ...cur.variants['1x1'], views: { [mapId]: { w: -1, s: 1, e: 2, n: 3 } } } };
+  const r = rebind(cur, b);
+  assert.ok(r, 'kept');
+  assert.equal(byName(r, 'Title').text, 'Friday night'); // yours
+  assert.equal(byName(r, 'Kicker').text, 'TORNADO WARNINGS · OKLAHOMA'); // the template's, for the new data
+  assert.equal(byName(r, 'Total').box.x, 300);
+  assert.equal(byName(r, 'Total').style.size, 200);
+  assert.ok(!byName(r, 'Note'));
+  assert.equal(byName(r, 'Mine').text, 'My words');
+  assert.deepEqual(byName(r, 'Warnings map').map.view, byName(b, 'Warnings map').map.view); // 4:5 framing untouched: follows
+  assert.deepEqual(r.variants['1x1'].views[mapId], { w: -1, s: 1, e: 2, n: 3 }); // you framed 1:1: stays
+  assert.deepEqual(r.variants['9x16'].views[mapId], b.variants['9x16'].views[byName(b, 'Warnings map').id]);
+  assert.equal(r.replay.date, 'day6');
+  assert.equal(r.replay.kept, undefined); // the old data's copy goes (the new data is kept)
+  assert.equal(r.replay.look.warnings.colorBy, 'time');
+  assert.equal(r.elements.length, cur.elements.length);
+  assert.deepEqual(r.elements.map((e) => e.id), cur.elements.map((e) => e.id));
+  // Next time, its "made" is the new data's: the kicker you left follows again.
+  const c = mark(frameDocument('numbers', '4x5', { date: 'day7', title: 'December 7, 2026', box: [-100, 30, -90, 37], counts: {}, per: 'hour', states: 2 }));
+  assert.equal(byName(rebind(r, c), 'Kicker').text, 'TORNADO WARNINGS');
+  // (That day had no PDS warnings: the layout for it has no PDS counter, but yours keeps it.)
+  assert.ok(!byName(c, 'Count: PDS warnings') && byName(rebind(r, c), 'Count: PDS warnings'));
+  // Another preset, or a layout without "made": not kept (laid out afresh).
+  assert.equal(rebind(cur, mark(frameDocument('breakdown', '4x5', { date: 'x', title: 't', box: [-100, 30, -90, 37], counts: {}, per: 'hour', states: 1 }))), null);
+  assert.equal(rebind({ ...cur, replayTemplate: { ...cur.replayTemplate, made: undefined } }, b), null);
+});
+test("a replay's new date keeps your piece and timing, but not the old event's holds", () => {
+  const mark = (d) => ({ ...d, replayTemplate: { ...d.replayTemplate, name: d.name, made: madeOf(d) } });
+  const info = (date, title) => ({ date, title, sub: 'Oklahoma', box: [-100, 30, -90, 37], counts: { pds: 1, observed: 1 } });
+  const a = mark(replayDocument('cinematic', '16x9', info('2026-12-05', 'December 5, 2026')));
+  const cur = { ...a, replay: { ...a.replay, playback: { ...a.replay.playback, replay: 50, holds: [{ at: 1, len: 1.5 }], slow: [{ from: 1, to: 2, rate: 0.5 }] } } };
+  const r = rebind(cur, mark(replayDocument('cinematic', '16x9', info('2024-04-26', 'April 26, 2024'))));
+  assert.equal(r.replay.playback.replay, 50);
+  assert.deepEqual(r.replay.playback.holds, []);
+  assert.deepEqual(r.replay.playback.slow, []);
+  assert.equal(r.elements.find((e) => e.name === 'Title').text, 'April 26, 2024');
 });
 
 for (const [name, fn] of asyncTests) {
