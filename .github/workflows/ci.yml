@@ -1,0 +1,153 @@
+# Weather Spectrum CI: the release gate (docs/release-engineering.md).
+# Deterministic only: nothing here depends on NOAA, the NWS or the IEM answering (those checks are
+# in live-data.yml, which never blocks a change). Standard GitHub-hosted runners, no secrets, no
+# deploys: deploying stays a separate, manual step.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  unit:
+    name: Unit suites and data
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # Every unit suite in parallel (stats, composition, studio, forecast, radar, entitlements,
+      # outbreak, tornado, live, worker). The SPC raw-file checks need the csv files: run those
+      # locally before a statistics rebuild (node scripts/test-all.mjs --spc <folder>).
+      - run: node scripts/test-all.mjs
+      # Every served JSON file parses; statistics files agree with their index and the code's format.
+      - run: node scripts/check-data.mjs
+
+  build:
+    name: Production build and bundle budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # Client, server render and prerender of every SEO page: a broken import or a page that
+      # can't render fails here.
+      - run: npm run build 2>&1 | tee build.log
+      - run: node scripts/check-bundle.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 14
+
+  workers:
+    name: Worker ${{ matrix.worker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [cloudflare-worker, glm-worker]
+    defaults:
+      run:
+        working-directory: ${{ matrix.worker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ matrix.worker }}/package-lock.json
+      - run: npm ci
+      - run: npm test --if-present
+      # Bundles the Worker exactly as a deploy would, without uploading anything (no account needed).
+      - run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-out"
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Blocking: anything that ships to browsers (production dependencies).
+      - run: npm audit --omit=dev --audit-level=high
+      # Reported, not blocking: development tooling (vite dev server, wrangler). Findings and the
+      # upgrade plan are in docs/production-hardening-report.md.
+      - if: always()
+        run: |
+          npm audit --json > audit-site.json || true
+          (cd cloudflare-worker && npm audit --json > ../audit-notifications-worker.json || true)
+          (cd glm-worker && npm audit --json > ../audit-glm-worker.json || true)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audit
+          path: audit-*.json
+          retention-days: 30
+
+  browser:
+    name: Browser suites (offline, built site)
+    needs: [unit, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # The production build with the test hooks (VITE_E2E=1; the real build never includes them),
+      # served by vite preview: the suites test built code, not the development server.
+      - run: VITE_E2E=1 npx vite build --outDir dist-e2e
+      - run: npx vite preview --outDir dist-e2e --port 5200 --strictPort --host 127.0.0.1 > preview.log 2>&1 &
+      # Suites that import Studio's source files (/src/...) need the development server as well;
+      # test-all sends each suite to the right one.
+      - run: npx vite --port 5199 --strictPort --host 127.0.0.1 > dev.log 2>&1 &
+      - run: for i in $(seq 60); do curl -sf http://127.0.0.1:5200/ >/dev/null && curl -sf http://127.0.0.1:5199/ >/dev/null && exit 0; sleep 1; done; cat preview.log dev.log; exit 1
+      # Only the suites that need no outside service (--offline): their results don't depend on the
+      # weather or on NOAA being up. scripts/e2e/cdp.mjs finds Chrome through CHROME.
+      - run: CHROME="$(which google-chrome)" node scripts/test-all.mjs --e2e --offline --base http://127.0.0.1:5200 --dev-base http://127.0.0.1:5199 --scratch "$RUNNER_TEMP/e2e"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failures
+          path: |
+            ${{ runner.temp }}/e2e/**/*.png
+            preview.log
+          retention-days: 14
+          if-no-files-found: ignore

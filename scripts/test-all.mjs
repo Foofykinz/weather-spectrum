@@ -4,12 +4,15 @@
 //   node scripts/test-all.mjs --spc <folder>       ...with the checks against SPC's raw csv files
 //   node scripts/test-all.mjs --e2e --base <url>   ...and the browser suites against a running site
 //   node scripts/test-all.mjs --e2e --only stats-studio,composition-f   only those browser suites
+//   node scripts/test-all.mjs --e2e --base <built site> --dev-base <dev server>
+//       suites that import Studio's source files (/src/...) need the development server; the
+//       rest test the built site (CI: vite preview of a VITE_E2E=1 build)
 //
 // Unit suites run in parallel. Browser suites (scripts/e2e, headless Chrome) run one
 // at a time; each prints PASS/FAIL lines, counted here. Suites that need the
 // internet (live NOAA data) are marked and can be left out with --offline.
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -76,9 +79,13 @@ if (has('--e2e')) {
   const list = E2E.filter(([n, net]) => (!only || only.includes(n)) && !(net && has('--offline')));
   const scratch = opt('--scratch') || join(tmpdir(), 'ws-e2e');
   mkdirSync(scratch, { recursive: true });
+  // (A suite that imports source files, '/src/...', can only run where Vite serves them.)
+  const devBase = opt('--dev-base') || base;
+  const needsDev = (n) => /['"`]\/src\//.test(readFileSync(`scripts/e2e/${n}.mjs`, 'utf8'));
   for (const [n] of list) {
-    process.stdout.write(`Browser: ${n}... `);
-    const r = await runOne(n, [`scripts/e2e/${n}.mjs`, scratch], { BASE: base });
+    const where = needsDev(n) ? devBase : base;
+    process.stdout.write(`Browser: ${n}${where !== base ? ' (development server)' : ''}... `);
+    const r = await runOne(n, [`scripts/e2e/${n}.mjs`, scratch], { BASE: where });
     console.log(r.ok ? `ok (${r.passes}, ${r.s} s)` : `${r.fails.length} failed`);
     results.push(r);
   }

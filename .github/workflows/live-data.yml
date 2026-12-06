@@ -1,0 +1,52 @@
+# Live data checks: the suites that read NOAA, the NWS and the IEM as they are today (radar scans
+# arrive, replays load from the archive, a Level II outage is said plainly). Kept apart from ci.yml
+# so an upstream outage never blocks a change; a failure here is a reason to look, not a red build
+# on someone's pull request. Daily, and by hand.
+name: live-data
+
+on:
+  schedule:
+    - cron: '30 13 * * *' # 13:30 UTC, before the usual afternoon severe weather in the US
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-data
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Live data suites (built site)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: VITE_E2E=1 npx vite build --outDir dist-e2e
+      - run: npx vite preview --outDir dist-e2e --port 5200 --strictPort --host 127.0.0.1 > preview.log 2>&1 &
+      - run: npx vite --port 5199 --strictPort --host 127.0.0.1 > dev.log 2>&1 &
+      - run: for i in $(seq 60); do curl -sf http://127.0.0.1:5200/ >/dev/null && curl -sf http://127.0.0.1:5199/ >/dev/null && exit 0; sleep 1; done; cat preview.log dev.log; exit 1
+      # Reachability first, so a failure says which service was down rather than only which test failed.
+      - name: Upstream reachability
+        run: |
+          for u in https://api.weather.gov/ https://mesonet.agron.iastate.edu/ https://www.spc.noaa.gov/ https://unidata-nexrad-level2.s3.amazonaws.com/ https://unidata-nexrad-level3.s3.amazonaws.com/; do
+            curl -s -o /dev/null --max-time 20 -w "%{http_code} %{time_total}s $u\n" "$u" || echo "unreachable $u"
+          done
+      - run: CHROME="$(which google-chrome)" node scripts/test-all.mjs --e2e --only radar-smoke,outbreak-replay,tornado-replay,warnings-frame --base http://127.0.0.1:5200 --dev-base http://127.0.0.1:5199 --scratch "$RUNNER_TEMP/e2e"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-failures
+          path: |
+            ${{ runner.temp }}/e2e/**/*.png
+            preview.log
+          retention-days: 14
+          if-no-files-found: ignore
