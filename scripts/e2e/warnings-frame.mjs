@@ -131,5 +131,50 @@ try {
 } finally {
   await b.close();
 }
+
+// ---------- On a phone: the map's view moves with one finger and zooms with a pinch or the buttons.
+rmSync(`${OUT}/profile-frame-mobile`, { recursive: true, force: true });
+const m = await launch({ profile: `${OUT}/profile-frame-mobile`, port: 9466, mobile: true });
+try {
+  await m.goto(`${BASE}/studio`);
+  await m.waitFor(`!!window.__studio?.recipe`, 30000);
+  await m.eval(`__studio.recipe({ template: 'warnFrame', format: '4x5' })`);
+  await m.waitFor(`!!document.querySelector('[data-replay-found]')`, 180000);
+  await m.sleep(1500);
+  const mapView = () => m.eval(`(() => { const e = __studio.comp().elements.find((x) => x.type === 'map'); return e.map.view; })()`);
+  // A point of the map on screen (fx, fy: fractions of its box).
+  const at = (fx, fy) => m.eval(`(() => { const c = document.querySelector('[aria-label="Preview"] canvas'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); const e = __studio.comp().elements.find((x) => x.type === 'map'); const k = r.width / c.width; return [r.left + (e.box.x + e.box.w * ${fx}) * k, r.top + (e.box.y + e.box.h * ${fy}) * k]; })()`);
+  const [cx, cy] = await at(0.5, 0.5);
+  await m.eval(`document.querySelector('[aria-label="Preview"] canvas').dispatchEvent(new MouseEvent('dblclick', { clientX: ${cx}, clientY: ${cy}, bubbles: true }))`);
+  await m.sleep(500);
+  ok('double-tapping the map starts editing its view, with zoom buttons', await m.eval(`[...document.querySelectorAll('[data-mode-bar] button')].some((x) => x.textContent.trim() === 'Zoom in')`));
+  const v0 = await mapView();
+  const w0 = v0.e - v0.w;
+  const [px, py] = await at(0.5, 0.5);
+  const scroll0 = await m.eval(`window.scrollY`);
+  await m.touch('touchStart', [[px - 20, py], [px + 20, py]]);
+  for (let i = 1; i <= 8; i++) await m.touch('touchMove', [[px - 20 - i * 10, py], [px + 20 + i * 10, py]]);
+  await m.touch('touchEnd', []);
+  await m.sleep(500);
+  const v1 = await mapView();
+  const ratio = w0 / (v1.e - v1.w);
+  ok(`a pinch zooms the map in as far as the fingers spread (40 to 200 px: ${ratio.toFixed(2)}x), around them`, ratio > 4.5 && ratio < 5.5 && Math.abs((v1.w + v1.e) / 2 - (v0.w + v0.e) / 2) < w0 * 0.1, JSON.stringify([v0, v1]));
+  await m.eval(`[...document.querySelectorAll('[data-mode-bar] button')].find((x) => x.textContent.trim() === 'Zoom out').click()`);
+  await m.sleep(400);
+  const v2 = await mapView();
+  ok('Zoom out zooms out', v2.e - v2.w > (v1.e - v1.w) * 1.2, JSON.stringify([v1, v2]));
+  const [qx, qy] = await at(0.5, 0.5);
+  await m.touch('touchStart', [[qx, qy]]);
+  for (let i = 1; i <= 6; i++) await m.touch('touchMove', [[qx - i * 12, qy]]);
+  await m.touch('touchEnd', []);
+  await m.sleep(400);
+  const v3 = await mapView();
+  ok('one finger moves the map (east), at the same zoom, and the page does not scroll', v3.w > v2.w && Math.abs(v3.e - v3.w - (v2.e - v2.w)) < 1e-3 && (await m.eval(`window.scrollY`)) === scroll0, JSON.stringify([v2, v3, scroll0]));
+  ok('no page errors on the phone', m.errors.filter((e) => !String(e).includes('OneSignal')).length === 0, m.errors.slice(0, 2).join(' | '));
+} catch (e) {
+  ok(`the phone part ran without crashing: ${e.message}`, false);
+} finally {
+  await m.close();
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

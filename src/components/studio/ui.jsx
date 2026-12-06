@@ -32,8 +32,9 @@ export function Btn({ variant = 'secondary', size = 'md', className = '', type =
 
 // The editing mode that's on, what dragging does in it, and the way out.
 // Shown over the canvas whenever Studio is in a mode other than plain selection.
-// floating: over the canvas (clicks pass through except on Done; the detail is kept to two lines).
-export function ModeBar({ title, detail, onDone, doneLabel = 'Done', tone = 'sky', floating = false }) {
+// floating: over the canvas (clicks pass through except on its buttons; the detail is kept to two lines).
+// actions: [{ label, onClick }] (buttons before Done, such as Zoom in and Zoom out).
+export function ModeBar({ title, detail, onDone, doneLabel = 'Done', tone = 'sky', floating = false, actions = null }) {
   const tones = { sky: 'border-sky-400/50 bg-sky-950/80 text-sky-100', amber: 'border-amber-400/50 bg-amber-950/70 text-amber-100', violet: 'border-violet-400/50 bg-violet-950/70 text-violet-100' };
   return (
     <div className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2 ${tones[tone]} ${floating ? 'pointer-events-none shadow-lg shadow-black/40 backdrop-blur' : ''}`} role="status" aria-live="polite" data-mode-bar>
@@ -45,6 +46,11 @@ export function ModeBar({ title, detail, onDone, doneLabel = 'Done', tone = 'sky
         <p className="text-sm font-semibold">{title}</p>
         {detail && <p className={`text-xs leading-snug opacity-80 ${floating ? 'line-clamp-2' : ''}`} title={floating ? detail : undefined}>{detail}</p>}
       </div>
+      {(actions || []).map((a) => (
+        <button key={a.label} type="button" onClick={a.onClick} className="pointer-events-auto shrink-0 rounded-md bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
+          {a.label}
+        </button>
+      ))}
       {onDone && (
         <button type="button" onClick={onDone} className="pointer-events-auto shrink-0 rounded-md bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
           {doneLabel}

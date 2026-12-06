@@ -131,7 +131,7 @@ try {
   await clickText('button', 'Move the map');
   await b.sleep(300);
   ok('mode bar: "Editing map view" with Done', (await text('Editing map view')) && (await has('[data-mode-bar] button')));
-  await b.eval(`document.querySelector('[data-mode-bar] button').click()`);
+  await b.eval(`[...document.querySelectorAll('[data-mode-bar] button')].find((x) => x.textContent.trim() === 'Done').click()`);
   await b.sleep(200);
   ok('mode bar: Done leaves the mode', !(await text('Editing map view')));
 

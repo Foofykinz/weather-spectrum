@@ -147,9 +147,19 @@ export function MapSection({ el, set, map }) {
         </select>
       </label>
       <div className="flex flex-wrap gap-1">
-        <button type="button" className={chipCls(map.mode === el.id)} onClick={() => map.setMode(map.mode === el.id ? null : el.id)} aria-pressed={map.mode === el.id} title="Drag on the map to move it, scroll to zoom. Double-click a map to start; Escape to stop.">
+        <button type="button" className={chipCls(map.mode === el.id)} onClick={() => map.setMode(map.mode === el.id ? null : el.id)} aria-pressed={map.mode === el.id} title="Drag on the map to move it; pinch, scroll or the zoom buttons zoom. Double-click a map to start; Escape to stop.">
           {map.mode === el.id ? 'Done moving the map' : 'Move the map'}
         </button>
+        {map.mode === el.id && map.zoom && (
+          <>
+            <button type="button" className={chipCls(false)} onClick={() => map.zoom(el, 1.25)}>
+              Zoom in
+            </button>
+            <button type="button" className={chipCls(false)} onClick={() => map.zoom(el, 0.8)}>
+              Zoom out
+            </button>
+          </>
+        )}
         {m.link && (
           <button type="button" className={chipCls(false)} onClick={() => setMap({ link: null })} title="This map moves on its own again">
             Unlink

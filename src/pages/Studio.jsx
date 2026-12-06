@@ -1395,29 +1395,75 @@ function StudioEditor({ initial = null }) {
   const mapDown = (e, p) => {
     const el = mapMode && mapEl(mapMode);
     if (!el) return false;
+    // A second finger while one is moving the map: a pinch (wherever it lands).
+    if (mapGesture.current?.pts?.size) {
+      mapGesture.current.pts.set(e.pointerId, p);
+      mapRebase(mapGesture.current);
+      canvas.current.setPointerCapture(e.pointerId);
+      return true;
+    }
     const b = panelBox(el);
     if (!inBox(b, p)) {
       setMapMode(null); // a click outside the map ends moving it
       return false;
     }
-    mapGesture.current = { el, b, p0: p, cam: camForBox(viewOfMap(el), b, 1) };
+    // One finger (or the mouse) moves the map; a second finger on it pinches to zoom.
+    mapGesture.current = { el, b, pts: new Map([[e.pointerId, p]]) };
+    mapRebase(mapGesture.current);
     canvas.current.setPointerCapture(e.pointerId);
     return true;
   };
-  const mapMove = (p) => {
+  // The gesture starts again from where the map is now (a finger was added or lifted).
+  const mapRebase = (g) => {
+    g.cam = g.view ? camForBox(g.view, g.b, 1) : camForBox(viewOfMap(g.el), g.b, 1);
+    g.base = new Map(g.pts);
+    g.p0 = [...g.pts.values()][0];
+  };
+  const mapMove = (p, id) => {
     const g = mapGesture.current;
     if (!g) return false;
-    const cam = { cx: g.cam.cx - (p[0] - g.p0[0]) / g.cam.k, cy: g.cam.cy + (p[1] - g.p0[1]) / g.cam.k, k: g.cam.k };
+    let cam;
+    if (g.pts && id != null && g.pts.has(id)) g.pts.set(id, p);
+    if (g.pts && g.pts.size >= 2) {
+      // Pinch: the place under the fingers' midpoint stays under it, the zoom follows their spread.
+      const [[ia, a], [ib, c]] = [...g.pts.entries()];
+      const a0 = g.base.get(ia) || a;
+      const c0 = g.base.get(ib) || c;
+      const d0 = Math.hypot(c0[0] - a0[0], c0[1] - a0[1]) || 1;
+      const k = Math.max(3, Math.min(60000, g.cam.k * (Math.hypot(c[0] - a[0], c[1] - a[1]) / d0)));
+      const m0 = [(a0[0] + c0[0]) / 2, (a0[1] + c0[1]) / 2];
+      const m = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+      const w = frameToWorld(m0, g.cam, g.b);
+      cam = { k, cx: w[0] - (m[0] - g.b.x - g.b.w / 2) / k, cy: w[1] + (m[1] - g.b.y - g.b.h / 2) / k };
+    } else {
+      const q = g.pts ? [...g.pts.values()][0] : p;
+      cam = { cx: g.cam.cx - (q[0] - g.p0[0]) / g.cam.k, cy: g.cam.cy + (q[1] - g.p0[1]) / g.cam.k, k: g.cam.k };
+    }
     g.view = boxOfCam(cam, g.b);
     setMapView(g.el, g.view, true);
     return true;
   };
-  const mapUp = () => {
+  const mapUp = (id) => {
     const g = mapGesture.current;
     if (!g) return false;
+    if (g.pts && id != null) {
+      g.pts.delete(id);
+      // A finger still down: it goes on moving the map from here.
+      if (g.pts.size) {
+        mapRebase(g);
+        return true;
+      }
+    }
     mapGesture.current = null;
     if (g.view) setMapView(g.el, g.view);
     return true;
+  };
+  // The zoom buttons: in or out around the map's middle (one undo step each).
+  const mapZoom = (el, f) => {
+    if (!el) return;
+    const b = panelBox(el);
+    const cam = camForBox(viewOfMap(el), b, 1);
+    setMapView(el, boxOfCam({ ...cam, k: Math.max(3, Math.min(60000, cam.k * f)) }, b));
   };
   const mapWheel = (e, p) => {
     const el = mapMode && mapEl(mapMode);
@@ -1563,6 +1609,7 @@ function StudioEditor({ initial = null }) {
     mode: mapMode,
     setMode: setMapMode,
     setView: (el, view) => setMapView(el, view),
+    zoom: (el, f) => mapZoom(mapEl(el.id) || el, f),
     // Keep a product as it is now (pin) or go back to the newest.
     pin: async (el, i, data) => {
       try {
@@ -1618,7 +1665,7 @@ function StudioEditor({ initial = null }) {
     canvas.current.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e) => {
-    if (mapGesture.current) return mapMove(canvasPoint(e));
+    if (mapGesture.current) return mapMove(canvasPoint(e), e.pointerId);
     if (video?.forecast && fx.doc) {
       if (fx.pointers.has(e.pointerId)) fx.pointers.set(e.pointerId, canvasPoint(e));
       if (camGesture.current?.pts.has(e.pointerId)) return camMove(e);
@@ -1637,7 +1684,7 @@ function StudioEditor({ initial = null }) {
     drawAt(0);
   };
   const onPointerUp = (e) => {
-    if (mapUp()) return undefined;
+    if (mapUp(e.pointerId)) return undefined;
     if (video?.forecast && fx.doc) {
       fx.pointers.delete(e.pointerId);
       if (camGesture.current?.pts.has(e.pointerId)) return camUp(e);
@@ -6690,7 +6737,7 @@ function StudioEditor({ initial = null }) {
   const activeMode = inlineEdit
     ? { title: 'Typing on the canvas', detail: 'Enter starts a new line. Ctrl+Enter or clicking away keeps your words; Esc puts them back.', tone: 'violet' }
     : mapMode && mapEl(mapMode)
-    ? { title: 'Editing map view', detail: "Dragging moves the geography inside this map, not the map's box. Scroll or pinch to zoom. The map's place in the design stays put.", onDone: () => setMapMode(null) }
+    ? { title: 'Editing map view', detail: "Drag to move the geography inside this map, not the map's box. Pinch, scroll or the buttons zoom. The map's place in the design stays put.", onDone: () => setMapMode(null), actions: [{ label: 'Zoom in', onClick: () => mapZoom(mapEl(mapMode), 1.25) }, { label: 'Zoom out', onClick: () => mapZoom(mapEl(mapMode), 0.8) }] }
     : camMode
     ? { title: 'Framing the map', detail: 'Drag the preview to move the map; scroll or pinch to zoom.', onDone: () => setCamMode(false) }
     : fcTool && fcTool !== 'select'
@@ -6982,7 +7029,7 @@ function StudioEditor({ initial = null }) {
                 ref={canvas}
                 width={isPost ? gSize[0] : vSize[0]}
                 height={isPost ? gSize[1] : vSize[1]}
-                className={`block h-auto w-full ${video?.forecast ? `touch-none ${camMode || fx.tool === 'pan' ? 'cursor-move' : fx.tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}` : camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
+                className={`block h-auto w-full ${mapMode ? 'touch-none ' : ''}${video?.forecast ? `touch-none ${camMode || fx.tool === 'pan' ? 'cursor-move' : fx.tool === 'select' ? 'cursor-default' : 'cursor-crosshair'}` : camMode ? 'cursor-move touch-none' : video?.briefing ? 'cursor-grab touch-none' : ''}`}
                 aria-label={video?.forecast ? 'Forecast map. Use the drawing tools above it; the shapes are also listed in the panel.' : undefined}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
