@@ -10,7 +10,7 @@
 // previous volume. Runs inside the Level II worker.
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
-import { recordsOf, indexBlocks } from './decode';
+import { recordsOf, indexBlocks } from './decode.js';
 
 const CHUNKS = 'https://unidata-nexrad-level2-chunks.s3.amazonaws.com';
 const N = 999;
@@ -25,6 +25,26 @@ async function listKeys(prefix, max, startAfter) {
 const stampOf = (key) => key.split('/')[2]?.slice(0, 15) || ''; // YYYYMMDD-HHMMSS (volume start)
 const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 const wrap = (n) => ((n - 1 + N) % N) + 1;
+const chunkNo = (key) => Number(key.split('/')[2]?.split('-')[2]) || 0; // ...-HHMMSS-007-I -> 7
+
+// A volume's chunks that can be used: the run numbered 1, 2, 3... without a gap, in order. A chunk
+// written but not yet listed would otherwise put later chunks after a hole.
+export function chunkRun(keys) {
+  const run = [];
+  for (const k of [...keys].sort((a, b) => chunkNo(a) - chunkNo(b))) {
+    if (chunkNo(k) !== run.length + 1) break;
+    run.push(k);
+  }
+  return run;
+}
+
+// Complete only when the end chunk (-E) is listed in an unbroken run and every chunk of it is
+// loaded: a download that failed (retried next update) leaves the volume partial, so its last
+// tilt isn't shown as finished.
+export function volumeComplete(keys, loaded) {
+  const run = chunkRun(keys);
+  return run.length > 0 && run.length === keys.length && run[run.length - 1].endsWith('-E') && run.every((k) => loaded.has(k));
+}
 
 // Folders are reused but keep older volumes' chunks too, so we always ask
 // for keys after a time: the start time of folder n's first volume newer
@@ -42,13 +62,16 @@ async function newerIn(icao, n, stamp) {
 async function latestFolder(icao, st) {
   if (st.latest) {
     let { latest: n, stamp } = st;
-    for (let i = 0; i < 5; i++) {
+    let i = 0;
+    for (; i < 5; i++) {
       const s = await newerIn(icao, wrap(n + 1), stamp);
       if (!s) break;
       n = wrap(n + 1);
       stamp = s;
     }
-    return { n, stamp };
+    // Still finding newer volumes after 5 steps (the tab slept, or the feed caught up): search
+    // afresh rather than creep forward an update at a time while an old volume is shown.
+    if (i < 5) return { n, stamp };
   }
   const since = fmt(new Date(Date.now() - 30 * 3600e3));
   const samples = [];
@@ -76,7 +99,7 @@ async function loadVolume(icao, st, n, stamp) {
   const mine = keys.filter((k) => stampOf(k) === stamp);
   // New chunks, 8 downloads at a time. Chunks are only used in order, so a
   // failed one (and everything after it) is simply retried next time.
-  const missing = mine.filter((k) => !v.chunks.has(k));
+  const missing = chunkRun(mine).filter((k) => !v.chunks.has(k));
   const got = new Map();
   let next = 0;
   await Promise.all(
@@ -98,9 +121,9 @@ async function loadVolume(icao, st, n, stamp) {
     v.chunks.set(k, recordsOf(got.get(k)));
     added = true;
   }
-  const complete = mine.some((k) => k.endsWith('-E'));
+  const complete = volumeComplete(mine, v.chunks);
   if (added || !v.index || v.complete !== complete) {
-    const blocks = [...v.chunks.keys()].sort().flatMap((k) => v.chunks.get(k));
+    const blocks = [...v.chunks.keys()].sort((a, b) => chunkNo(a) - chunkNo(b)).flatMap((k) => v.chunks.get(k));
     try {
       v.index = indexBlocks(blocks, complete);
     } catch {

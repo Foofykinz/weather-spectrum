@@ -6,6 +6,7 @@ import { workerClient } from '../src/radar/workerClient.js';
 import { parseDiscussion, textsByNumber, fetchDiscussions, discussionsAt } from '../src/radar/mesoscale.js';
 import { motionOf, arrivalsOf } from '../src/warnings/facts.js';
 import { nwsPlaces, clockOn, motionFromText, pathTowns, townsInside } from '../src/broadcast/event.js';
+import { chunkRun, volumeComplete } from '../src/radar/level2/live.js';
 
 let passed = 0;
 const failures = [];
@@ -353,6 +354,23 @@ test('reflectivity color tables: as published, in order, one color per band', as
       if (i) assert.ok(v > t[k].stops[i - 1][0]);
     });
   }
+});
+
+// ---- Level II real-time chunks (production hardening, December 6, 2026)
+const ck = (n, kind) => `KTLX/412/20261206-180212-${String(n).padStart(3, '0')}-${kind}`;
+test('Level II chunks: only the run numbered without a gap is used, in number order', () => {
+  assert.deepEqual(chunkRun([ck(2, 'I'), ck(1, 'S'), ck(3, 'I')]), [ck(1, 'S'), ck(2, 'I'), ck(3, 'I')]);
+  assert.deepEqual(chunkRun([ck(1, 'S'), ck(2, 'I'), ck(4, 'I'), ck(5, 'E')]), [ck(1, 'S'), ck(2, 'I')], 'chunk 3 not listed yet: nothing after the hole');
+  assert.deepEqual(chunkRun([ck(2, 'I')]), [], 'no start chunk yet');
+});
+test('Level II volume: complete only when every chunk through the end chunk is loaded', () => {
+  const keys = [ck(1, 'S'), ck(2, 'I'), ck(3, 'E')];
+  assert.equal(volumeComplete(keys, new Map(keys.map((k) => [k, []]))), true);
+  // The end chunk is listed but chunk 2's download failed (retried next update): partial, so its
+  // last tilt isn't shown as finished. (Before: complete as soon as -E was listed.)
+  assert.equal(volumeComplete(keys, new Map([[ck(1, 'S'), []], [ck(3, 'E'), []]])), false);
+  assert.equal(volumeComplete([ck(1, 'S'), ck(3, 'E')], new Map([[ck(1, 'S'), []], [ck(3, 'E'), []]])), false, 'a chunk missing from the listing');
+  assert.equal(volumeComplete([ck(1, 'S'), ck(2, 'I')], new Map([[ck(1, 'S'), []], [ck(2, 'I'), []]])), false, 'still scanning');
 });
 
 for (const [name, fn] of tests) {
