@@ -34,6 +34,7 @@ const UNIT = [
   ['test-tornado', ['scripts/test-tornado.mjs']],
   ['test-live', ['scripts/test-live.mjs']],
   ['worker', ['cloudflare-worker/test/admin.test.mjs']],
+  ['glm-worker', ['glm-worker/test/run.test.mjs']],
 ];
 // [name, needs the internet]
 const E2E = [
