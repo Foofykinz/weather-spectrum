@@ -7,8 +7,14 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Baseline | done |
-| 2 | Replay reliability | in progress |
-| others | | not started |
+| 2 | Replay reliability | part 1 done (4821a56); browser suites to rerun on a clean tree |
+| 3 | Live data resilience | warnings/watches streams done (01d025e), deadlines (6faea30); Level II chunk audit and provider doc open |
+| 1 | CI and release engineering | prepared, not enabled (3a676c4) |
+| 8 | Application security | notification Worker done (1f51c9f); CSP Report-Only, Vite investigation, admin panel 409/sign-out UI open |
+| 7 | GLM lightning | Worker done (c158f63); browser store gap handling open |
+| 5, 4, 9, 11, 12, 6, 10, 13, 14, 15 | | not started |
+
+Hold (December 6): another session (weather-spectrum-05) temporarily has an old src/studio/outbreak/archive.js in the working copy for video saves and asked for no src/ edits (they reload Studio mid-save) until it says the file is restored. Work outside src/ continues; src/ items wait.
 
 Resume from: the first milestone not marked done, in the plan's order.
 
@@ -66,6 +72,36 @@ Browser suites outbreak-replay and tornado-replay: **not verified**. The IEM (me
 2. Tile failures: 404/410 missing for good; everything else retried after a 30 s cool-down (growing to 2 min). A Retry-After over 2 minutes is treated as "missing for now" rather than waited for.
 3. The save message names radar gaps in a finished replay video; the credit in the video is unchanged (it already lists scans missing from the archive's list).
 
+### Milestone 3 (part): live data
+
+- 6faea30: deadlines (covering the body) for SPC mesoscale discussions, IEM storm attributes and the map style; the storm-attribute span cache is bounded (8).
+- 01d025e: warnings, watches and county outlines are independent streams in src/radar/providers/warnings.js, each with its own last success, data time, status and error; one failing keeps the others. Expired warnings are pruned on a timer even when no poll succeeds; `warningsCurrent` (5 minutes) decides whether "no warnings" may be said. WarningsStatus says "none shown (not current)", "warnings not updating", "warnings unavailable", "watches unavailable", "county outlines unavailable". The broadcast crawl uses the same rule. New scripts/test-live.mjs (9 tests).
+
+### Milestone 1: CI and release engineering (prepared, not enabled)
+
+- 3a676c4: .github/workflows/ci.yml (unit suites + data check; production build + bundle budget; both Workers' tests and `wrangler deploy --dry-run`; dependency audit, blocking only for production dependencies at high; browser suites, offline only, against a VITE_E2E=1 build served by vite preview, with suites that import /src/ sent to the dev server). live-data.yml: the NOAA/NWS/IEM suites daily, never blocking a change. scripts/check-data.mjs (every served JSON parses; statistics agree with their index), scripts/check-bundle.mjs + bundle-budget.json. docs/release-engineering.md.
+- Not enabled: the workflows run only once pushed. Branch protection and deploy gating are the owner's settings.
+
+### Milestone 8 (part): notification Worker
+
+- 1f51c9f: the legacy bare-password path is rate limited and audited like sign-in (one failure budget per address); a notification identical to one sent in the last 15 minutes is refused (409) unless `resend: true`; a refused send can be retried at once; DELETE /admin/session signs out (KV `revoked:<jti>`), ADMIN_SESSIONS_NOT_BEFORE ends every older session; census lookup limited to 20 per 10 minutes per address; bodies over 16 KB refused (413); CORS methods per path; the empty cron removed (`crons = []`). 17 tests; 6 of the 7 new ones fail against the old Worker.
+- Open: the admin panel doesn't yet offer "send again" on a 409 or a sign-out button (src/, after the hold).
+
+### Milestone 7: GLM lightning Worker
+
+- c158f63: listing (10 s) and file (15 s) deadlines covering the body; a run starts no new file after 40 s; a file that fails is retried next run and listed as a gap after 2 runs, so a bad file never holds its satellite back; one satellite failing keeps the other's chunks; `health` per satellite (last success, last attempt, last error, failures, newest period); `gaps` in window/index/status: periods that couldn't be read (with the reason) plus holes past the catch-up limit ("not processed"), so a chunk with no flashes (n: 0) is distinguishable from a missing one; the R2 write is conditional on the etag read and an overlapping run's chunks are merged; no write when nothing changed. 13 tests (npm test). Live run against NOAA's bucket with fake storage: 18 chunks, 71 flashes, both satellites healthy, 6.4 s.
+- Storage design kept: one R2 object per run, rewritten whole (about 43,000 writes a month, well inside R2's free class A allowance); per-chunk objects would multiply writes for no reader benefit, since chunks are served from the one object and edge-cached.
+- Open: the browser store (src/radar/providers/glm.js) drops a failed chunk silently; it should keep it as missing and show gaps (after the hold).
+- Not deployed.
+
+## Owner decisions needed
+
+1. Push the commits (CI only runs once pushed) and turn on branch protection requiring ci.
+2. Deploy the notification Worker, then set ALLOW_LEGACY_ADMIN_PASSWORD=false once the admin panel signs in with sessions only, and rotate ADMIN_PASSWORD afterwards.
+3. Deploy the GLM Worker.
+4. The census lookup's future (it calls a free Census service limited to one request a second).
+5. Vite upgrade (the dev-server advisories are in Vite 4; the fix is a major upgrade, investigated separately).
+
 ## Commits
 
-(see git log; listed in the report)
+4821a56 (M2), 6faea30, 01d025e (M3), 3a676c4 (M1), 1f51c9f (M8), c158f63 (M7). e2e7436 and 53f149a are the other session's.
