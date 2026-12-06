@@ -16,6 +16,36 @@ import EVENT_DATA from './event-data.json';
 
 export const EVENTS = [
   {
+    // Recent: no NWS damage survey yet (checked December 6, 2026). Only the warning, its statements
+    // and the storm report are used; add the rating, path and damage from the survey when it's out.
+    slug: 'siloam-springs-tornado-2026',
+    place: 'Siloam Springs, Arkansas',
+    short: 'Siloam Springs Tornado',
+    date: '2026-12-06',
+    dateText: 'December 6, 2026',
+    rating: 'Not yet rated',
+    radar: 'INX',
+    end: '2026-12-06T06:55Z',
+    view: { lat: 36.21, lon: -94.5, zoom: 10 },
+    tz: 'America/Chicago',
+    summary:
+      'Just after midnight on December 6, 2026, the National Weather Service in Tulsa issued a tornado warning at 12:28 AM CST for a storm over Siloam Springs, Arkansas, covering parts of Delaware County, Oklahoma, and Benton County, Arkansas. At 12:30 AM its update said "a confirmed tornado was located near Siloam Springs, moving northeast at 55 mph." A storm report at 12:26 AM from Siloam Springs reads "Radar confirmed by CC drop. Reports of power lines down." Later updates placed the storm over Springtown at 12:40, over Bentonville at 12:53 and near Pea Ridge at 1:02 AM. The warning ended at 1:15 AM. The NWS damage survey has not been published yet, so the rating, path and damage of the tornado are not known here.',
+    facts: [
+      ['Rating', 'Not yet rated (NWS damage survey not yet published)'],
+      ['Tornado warning', '12:28 to 1:15 AM CST, NWS Tulsa'],
+      ['Confirmed', '12:30 AM CST: "a confirmed tornado was located near Siloam Springs"'],
+      ['Storm report', '12:26 AM CST, Siloam Springs: radar confirmed by CC drop, power lines down (preliminary)'],
+      ['Storm motion', 'Northeast at 55 mph (NWS statement)'],
+      ['Warned counties', 'Delaware County, OK and Benton County, AR'],
+      ['NWS office', 'Tulsa, Oklahoma'],
+    ],
+    sources: [
+      { label: 'NWS Tulsa tornado warning, 12:28 AM CST December 6, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060628-KTSA-WFUS54-TORTSA' },
+      { label: 'NWS Tulsa severe weather statement, 12:31 AM CST (confirmed tornado)', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060631-KTSA-WWUS54-SVSTSA' },
+      { label: 'NWS Tulsa local storm report, 12:34 AM CST', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060634-KTSA-NWUS54-LSRTSA' },
+    ],
+  },
+  {
     slug: 'moore-tornado-2013',
     place: 'Moore, Oklahoma',
     short: 'Moore Tornado',

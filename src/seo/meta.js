@@ -163,7 +163,7 @@ function eventMeta(e) {
   const icao = r?.icao || `K${e.radar}`;
   return {
     title: `${eventTitle(e)} | ${icao} Reflectivity & Velocity Replay`,
-    description: `Replay the real ${icao} NEXRAD radar of the ${e.dateText} ${e.place} ${e.rating} tornado: reflectivity${e.dualPol === false ? ' and velocity (couplet)' : ', velocity (couplet) and correlation coefficient (debris signature)'} loops, with the NWS warning timeline and official facts.`,
+    description: `Replay the real ${icao} NEXRAD radar of the ${e.dateText} ${e.place}${/^EF/.test(e.rating) ? ` ${e.rating}` : ''} tornado: reflectivity${e.dualPol === false ? ' and velocity (couplet)' : ', velocity (couplet) and correlation coefficient (debris signature)'} loops, with the NWS warning timeline and official facts.`,
     jsonLd: [
       {
         '@type': 'Article',

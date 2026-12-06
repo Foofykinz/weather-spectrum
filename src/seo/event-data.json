@@ -1158,5 +1158,95 @@
     "link": "https://mesonet.agron.iastate.edu/vtec/?year=2007&wfo=KDDC&phenomena=TO&significance=W&eventid=0026"
    }
   ]
+ },
+ "siloam-springs-tornado-2026": {
+  "warnings": [
+   {
+    "phen": "SV",
+    "etn": 421,
+    "issued": "2026-12-06T06:22:00Z",
+    "expires": "2026-12-06T07:00:00Z",
+    "first": "60 mph wind gusts and nickel size hail. SOURCE...Radar indicated. IMPACT...Expect damage to roofs, siding, and trees. * Locations in or near the path include",
+    "tags": {
+     "tornado": null,
+     "emergency": false
+    },
+    "counties": [
+     "Adair, OK",
+     "Delaware, OK",
+     "Benton, AR",
+     "Washington, AR"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-06T06:45:00Z",
+      "line": "THE SEVERE THUNDERSTORM WARNING FOR SOUTHEASTERN DELAWARE AND CENTRAL ADAIR COUNTIES IS CANCELLED"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=SV&significance=W&eventid=0421"
+   },
+   {
+    "phen": "TO",
+    "etn": 72,
+    "issued": "2026-12-06T06:28:00Z",
+    "expires": "2026-12-06T07:15:00Z",
+    "first": "At 1227 AM CST, a severe thunderstorm capable of producing a tornado was located over Siloam Springs, moving northeast at 55 mph.",
+    "tags": {
+     "tornado": "RADAR INDICATED",
+     "emergency": false
+    },
+    "counties": [
+     "Delaware, OK",
+     "Benton, AR"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-06T06:31:00Z",
+      "line": "A TORNADO WARNING REMAINS IN EFFECT UNTIL 115 AM CST FOR CENTRAL BENTON AND SOUTHEASTERN DELAWARE COUNTIES"
+     },
+     {
+      "time": "2026-12-06T06:41:00Z",
+      "line": "THE TORNADO WARNING FOR SOUTHEASTERN DELAWARE COUNTY IS CANCELLED"
+     },
+     {
+      "time": "2026-12-06T06:53:00Z",
+      "line": "A TORNADO WARNING REMAINS IN EFFECT UNTIL 115 AM CST FOR NORTH CENTRAL BENTON COUNTY"
+     },
+     {
+      "time": "2026-12-06T07:02:00Z",
+      "line": "A TORNADO WARNING REMAINS IN EFFECT UNTIL 115 AM CST FOR NORTH CENTRAL BENTON COUNTY"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=TO&significance=W&eventid=0072"
+   },
+   {
+    "phen": "SV",
+    "etn": 422,
+    "issued": "2026-12-06T07:00:00Z",
+    "expires": "2026-12-06T07:45:00Z",
+    "first": "60 mph wind gusts and nickel size hail. SOURCE...Radar indicated. IMPACT...Expect damage to roofs, siding, and trees. * Locations in or near the path include",
+    "tags": {
+     "tornado": null,
+     "emergency": false
+    },
+    "counties": [
+     "Benton, AR",
+     "Carroll, AR",
+     "Madison, AR",
+     "Washington, AR"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-06T07:11:00Z",
+      "line": "A SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 145 AM CST FOR NORTHEASTERN BENTON...CENTRAL MADISON...CARROLL AND EASTERN WASHINGTON COUNTIES"
+     },
+     {
+      "time": "2026-12-06T07:28:00Z",
+      "line": "THE SEVERE THUNDERSTORM WARNING FOR NORTHEASTERN BENTON COUNTY IS CANCELLED"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=SV&significance=W&eventid=0422"
+   }
+  ]
  }
 }
