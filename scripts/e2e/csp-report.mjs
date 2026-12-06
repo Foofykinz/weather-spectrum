@@ -81,9 +81,14 @@ try {
   // Analytics only load after someone accepts cookies: accept, then reload.
   page = '/ (analytics accepted)';
   await b.eval("localStorage.setItem('cookieConsent', 'accepted')");
+  // ...and analytics still work after accepting (gtag.js loads and sends its page view).
+  await b.send('Network.enable');
+  const hits = [];
+  b.on((m) => m.method === 'Network.requestWillBeSent' && /(google-analytics|analytics\.google)\.com\/g\/collect/.test(m.params.request.url) && hits.push(m.params.request.url));
   await b.goto(`${BASE}/`);
   await new Promise((r) => setTimeout(r, 5000));
   collect(page, JSON.parse(await b.eval('JSON.stringify(window.__csp || [])')));
+  ok('analytics, once accepted, load and send a page view', hits.length > 0 && (await b.eval('typeof window.gtag === "function" && !!window.google_tag_manager')), `${hits.length} hits`);
 } catch (err) {
   results.push(`FAIL crashed: ${err.stack || err.message}`);
 } finally {

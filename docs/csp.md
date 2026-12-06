@@ -11,7 +11,8 @@ Cloudflare Pages allows 2,000 characters per `_headers` line (developers.cloudfl
 Result, December 6, 2026 (built site at 4821a56 + later commits):
 
 - OneSignal's SDK loads a JSONP script from `api.onesignal.com`. It was added to `script-src`.
-- **Remaining violation:** with analytics accepted, `src/components/CookieConsent.jsx` starts Google Analytics with an inline script (`script2.innerHTML = ...`). Before the policy can be enforced, that code has to run in the module itself (define `window.dataLayer` and `gtag` in JS; only the external gtag.js stays a script element). This is a src/ change, scheduled for after the current src/ hold.
+- With analytics accepted, `src/components/CookieConsent.jsx` started Google Analytics with an inline script. That code now runs in the module itself (`window.dataLayer` and `gtag` defined in JS; only the external gtag.js is a script element). The check confirms analytics still load and send a page view once accepted.
+- **No violations remain** on the pages checked.
 
 ## Directives and why
 
@@ -33,7 +34,6 @@ connect-src data hosts: mesonet.agron.iastate.edu (IEM: archives, warnings, Leve
 
 ## Before enforcing
 
-1. Move the analytics init out of the inline script (above), and rerun the check.
-2. Run the check across Studio's longer flows too (Outbreak Replay, tornado replay, video export, gallery). The page list above loads each page, but doesn't drive every feature.
-3. Watch real browsers' consoles on a preview deploy for a few days, then rename the header to Content-Security-Policy, keeping the Report-Only line out.
-4. A new external host in the app needs a line here and in the policy, or it breaks once enforced.
+1. Run the check across Studio's longer flows too (Outbreak Replay, tornado replay, video export, gallery). The page list above loads each page, but doesn't drive every feature.
+2. Watch real browsers' consoles on a preview deploy for a few days, then rename the header to Content-Security-Policy, keeping the Report-Only line out.
+3. A new external host in the app needs a line here and in the policy, or it breaks once enforced.

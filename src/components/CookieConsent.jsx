@@ -23,15 +23,16 @@ export default function CookieConsent() {
     script1.src = 'https://www.googletagmanager.com/gtag/js?id=G-9JJV2KQ27V';
     document.head.appendChild(script1);
 
-    // Initialize GA
-    const script2 = document.createElement('script');
-    script2.innerHTML = `
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-      gtag('config', 'G-9JJV2KQ27V');
-    `;
-    document.head.appendChild(script2);
+    // Initialize GA here rather than in an inline <script>, so the Content-Security-Policy needs no
+    // 'unsafe-inline' for scripts (docs/csp.md). gtag.js reads the arguments objects, as Google's
+    // snippet pushes them; a regular function keeps that.
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function gtag() {
+      // eslint-disable-next-line prefer-rest-params
+      window.dataLayer.push(arguments);
+    };
+    window.gtag('js', new Date());
+    window.gtag('config', 'G-9JJV2KQ27V');
   };
 
   const handleAccept = () => {
