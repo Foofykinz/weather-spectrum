@@ -90,16 +90,24 @@ export function level3KeyTime(key) {
   const m = /_(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})$/.exec(key);
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
 }
-const listingCache = new Map(); // hour prefix -> keys (only hours that are over)
+// Hour listings that can't change any more (hours that are over): at most LISTINGS_MAX, oldest
+// let go first; never a failure. (Each is a few KB of file names.)
+const listingCache = new Map(); // hour prefix -> keys
+const LISTINGS_MAX = 400;
 
 async function listHour(prefix, hourEnd, signal) {
   if (listingCache.has(prefix)) return listingCache.get(prefix);
   // Hours that are over can come from a saved copy (replays); the current hour can't.
   const url = `${BUCKET}/?list-type=2&prefix=${prefix}`;
-  const res = await (hourEnd < Date.now() - 600e3 ? archiveFetch : fetch)(url, { signal });
+  const over = hourEnd < Date.now() - 600e3;
+  // (A deadline that covers reading the listing too: production hardening, December 2026.)
+  const res = await fetchBuffered(url, { signal, timeout: 20000 }, over ? archiveFetch : fetch);
   if (!res.ok) throw new Error(`Level III archive returned ${res.status}.`);
   const keys = [...(await res.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
-  if (hourEnd < Date.now() - 600e3) listingCache.set(prefix, keys);
+  if (over) {
+    listingCache.set(prefix, keys);
+    while (listingCache.size > LISTINGS_MAX) listingCache.delete(listingCache.keys().next().value);
+  }
   return keys;
 }
 

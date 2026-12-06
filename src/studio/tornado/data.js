@@ -41,11 +41,16 @@ export async function loadTornadoEvent(slug, { onProgress, signal } = {}) {
   const issued = (await loadIssuances({ start: win.start - 3 * 3600e3, end: win.end, phenomena: ['TO', 'SV'] }, { signal })).filter((w) => w.expires > win.start);
   let done = 0;
   const all = uniqueLives(
-    await pool(issued, 6, async (w) => {
-      const l = await loadLife(w, { signal });
-      onProgress?.(++done, issued.length, 'warning statements');
-      return l;
-    }),
+    await pool(
+      issued,
+      6,
+      async (w) => {
+        const l = await loadLife(w, { signal });
+        onProgress?.(++done, issued.length, 'warning statements');
+        return l;
+      },
+      { signal },
+    ),
   );
   const lives = pathLives(all, path);
   onProgress?.(0, 1, 'storm reports');
@@ -53,8 +58,9 @@ export async function loadTornadoEvent(slug, { onProgress, signal } = {}) {
   let reports = [];
   const missing = [];
   try {
-    reports = pathReports(await loadStormReports({ start: new Date(win.start), end: new Date(win.end) }), path);
+    reports = pathReports(await loadStormReports({ start: new Date(win.start), end: new Date(win.end) }, { signal }), path);
   } catch (err) {
+    if (signal?.aborted) throw err;
     missing.push({ what: 'reports', note: err.message });
   }
   for (const l of lives) if (l.partial) missing.push({ what: 'statements', key: l.key, note: l.notes[0] });

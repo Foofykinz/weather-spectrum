@@ -217,6 +217,99 @@ test("an Outbreak Replay piece isn't rebound to a tornado replay (or the other w
   assert.equal(rebind(o, mark(tornadoDocument('cinematic', '16x9', INFO))), null);
 });
 
+// ---------- The site radar's lifecycle (production hardening, December 6, 2026)
+const { createSiteRadar } = await import('../src/studio/tornado/siteRadar.js');
+const atests = [];
+const atest = (name, fn) => atests.push([name, fn]);
+const SITE = { icao: 'KTLX', id: 'TLX' };
+const WIN = { start: Date.UTC(2013, 4, 20, 19), end: Date.UTC(2013, 4, 20, 20) };
+const KEYS = Array.from({ length: 12 }, (_, i) => `TLX_N0B_${WIN.start + i * 300e3}`);
+const keyT = (k) => Number(k.split('_').pop());
+const fakeIo = ({ list, read } = {}) => ({
+  getProduct: () => ({ archive: { level3: () => ['N0B'], colors: null } }),
+  listLevel3Before: list || (async () => KEYS),
+  level3KeyTime: keyT,
+  fetchLevel3Key: read || (async (k) => ({ validTime: new Date(keyT(k)), details: { k } })),
+  listLevel2Before: async () => [],
+  level2KeyTime: keyT,
+  fetchLevel2Key: async () => {
+    throw new Error('not used');
+  },
+});
+const noWait = async () => {};
+atest('a scan that fails once is tried again (not missing); one that fails twice is listed missing, never replaced', async () => {
+  const tries = new Map();
+  const io = fakeIo({
+    read: async (k) => {
+      const n = (tries.get(k) || 0) + 1;
+      tries.set(k, n);
+      if (k === KEYS[3] && n === 1) throw new Error('busy');
+      if (k === KEYS[5]) throw new Error('unreadable');
+      return { validTime: new Date(keyT(k)), details: { k } };
+    },
+  });
+  const r = createSiteRadar({ site: SITE, level3: true, win: WIN, io, wait: noWait });
+  const out = await r.ensure('ref');
+  assert.equal(out.scans.length, 12 - 1);
+  assert.ok(out.scans.some((s) => s.details.k === KEYS[3]), 'the brief failure recovered');
+  assert.deepEqual(r.missing().map((m) => m.key), [KEYS[5]]);
+  assert.equal(r.pick('ref', keyT(KEYS[5]) + 1).details.k, KEYS[4], 'the scan before stays, with its own time');
+});
+atest('dispose cancels the load (the listing is aborted), and nothing that lands afterwards is kept', async () => {
+  let seen = null;
+  let release;
+  const io = fakeIo({ list: (site, code, end, count, signal) => ((seen = signal), new Promise((res) => (release = () => res(KEYS)))) });
+  const r = createSiteRadar({ site: SITE, level3: true, win: WIN, io });
+  let notified = 0;
+  r.onChange(() => notified++);
+  const job = r.ensure('ref');
+  for (let i = 0; i < 20 && !release; i++) await new Promise((res) => setTimeout(res, 1));
+  r.dispose();
+  assert.equal(seen.aborted, true);
+  release();
+  await assert.rejects(job, (e) => e.name === 'AbortError');
+  assert.deepEqual([r.scans('ref').length, notified, r.status('ref')], [0, 0, 'idle']);
+  await assert.rejects(r.ensure('ref'), (e) => e.name === 'AbortError');
+  assert.equal(r.pick('ref', WIN.end), null);
+});
+atest('a load that failed for a reason that may pass is loaded again when next asked for (after a short wait); "no scans" is not', async () => {
+  let clock = 0;
+  let down = true;
+  let lists = 0;
+  const io = fakeIo({
+    list: async () => {
+      lists++;
+      if (down) throw new Error('network');
+      return KEYS;
+    },
+  });
+  const r = createSiteRadar({ site: SITE, level3: true, win: WIN, io, now: () => clock });
+  await assert.rejects(r.ensure('ref'));
+  assert.equal(r.status('ref'), 'error');
+  down = false;
+  r.pick('ref', WIN.end);
+  await new Promise((res) => setTimeout(res, 5));
+  assert.equal(lists, 1, 'not straight away');
+  clock = 20000;
+  r.pick('ref', WIN.end);
+  await new Promise((res) => setTimeout(res, 5));
+  assert.equal(r.status('ref'), 'ok');
+  const none = createSiteRadar({ site: SITE, level3: true, win: WIN, io: fakeIo({ list: async () => [] }), now: () => clock });
+  await assert.rejects(none.ensure('ref'), /No reflectivity scans/);
+  clock = 99e9;
+  none.pick('ref', WIN.end);
+  await new Promise((res) => setTimeout(res, 5));
+  assert.equal(none.status('ref'), 'error', 'no scans stays an answer, not a retry');
+});
+for (const [name, fn] of atests) {
+  try {
+    await fn();
+    passed++;
+  } catch (e) {
+    failures.push([name, e]);
+  }
+}
+
 for (const [name, e] of failures) console.log(`FAIL ${name}\n  ${e.message.split('\n').slice(0, 6).join('\n  ')}`);
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

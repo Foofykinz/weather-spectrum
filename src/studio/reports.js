@@ -29,9 +29,9 @@ export function stormDay(at = new Date(), back = 0) {
   return { start: new Date(start), end: new Date(start + 86400e3) };
 }
 
-export async function loadStormReports({ start, end }) {
+export async function loadStormReports({ start, end }, { signal } = {}) {
   const iso = (d) => d.toISOString().slice(0, 16) + 'Z';
-  const res = await fetchBuffered(`${LSR}?sts=${iso(start)}&ets=${iso(end)}`);
+  const res = await fetchBuffered(`${LSR}?sts=${iso(start)}&ets=${iso(end)}`, { signal });
   if (!res.ok) throw new Error(`Storm reports returned ${res.status}`);
   const json = await res.json();
   // The service stops at 10,000 reports (of every kind) without saying so: a list that

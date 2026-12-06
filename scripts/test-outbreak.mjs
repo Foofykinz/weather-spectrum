@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf, ugcStates } from '../src/studio/outbreak/vtec.js';
 import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions, stormChain, overlaps } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
-import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm, loadEvent } from '../src/studio/outbreak/archive.js';
+import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm, loadEvent, getJson } from '../src/studio/outbreak/archive.js';
 import { createReplay, stormPlace, stateOfUgc } from '../src/studio/outbreak/replay.js';
 import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
 import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
@@ -300,17 +300,216 @@ atest('the preview shows a whole earlier scan until the wanted one is all here; 
   assert.equal(e.scan, 300e3);
   assert.equal(r.pick(300e3, cam, 400, 300).shown, 300e3);
 });
-atest('compressed tiles stay within their budget, oldest let go first; decoded ones within their count', async () => {
-  const r = createRadar({ scans: [0], blobBudget: 5000, decoded: 3, fetcher: async (u) => ({ ok: true, blob: async () => ({ size: 1000, u }) }), decode: async (b) => ({ u: b.u, close() {} }) });
-  await r.ensure(0, { cx: -97, cy: 36, k: 200 }, 1600, 1600);
-  const st = r.stats();
-  assert.ok(st.blobBytes <= 5000 && st.bitmaps <= 3, JSON.stringify(st));
+// (Changed December 6, 2026, production hardening: an export frame's tiles are held until the frame
+// is drawn, even past the count, so a frame needing more tiles than the count is never drawn with
+// holes; the count holds again once the frame lets them go.)
+atest('compressed tiles stay within their budget, oldest let go first; decoded ones within their count once a frame lets them go', async () => {
+  const closed = [];
+  const r = createRadar({ scans: [0], blobBudget: 5000, decoded: 3, fetcher: async (u) => ({ ok: true, blob: async () => ({ size: 1000, u }) }), decode: async (b) => ({ u: b.u, close() { closed.push(b.u); } }) });
+  const e = await r.ensure(0, { cx: -97, cy: 36, k: 200 }, 1600, 1600);
+  let st = r.stats();
+  assert.ok(st.blobBytes <= 5000, JSON.stringify(st));
+  assert.equal(e.missing, 0, 'every tile of the export frame is here to draw');
+  assert.equal(st.bitmaps, e.list.length, 'held for the frame');
+  r.release();
+  st = r.stats();
+  assert.ok(st.bitmaps <= 3, JSON.stringify(st));
+  assert.equal(closed.length, e.list.length - st.bitmaps, 'the ones let go are closed');
 });
 atest('a tile that fails twice is drawn without and listed, not waited for forever', async () => {
   const r = createRadar({ scans: [0], fetcher: async () => ({ ok: false }), decode: async () => ({}) });
   const e = await r.ensure(0, { cx: -97, cy: 36, k: 40 }, 300, 300);
   assert.ok(e.missing > 0 && e.missing === e.list.length);
   assert.equal(r.failed().length, e.list.length);
+});
+
+// ---------- Archive requests (production hardening, December 6, 2026)
+atest("IEM JSON: a 429 waits the server's Retry-After, a 5xx a growing randomized wait, a 404 isn't asked again", async () => {
+  const waited = [];
+  const wait = async (ms) => waited.push(ms);
+  let n = 0;
+  const seq = [new Response('', { status: 429, headers: { 'Retry-After': '2' } }), new Response('', { status: 502 }), new Response('{"ok":1}', { status: 200 })];
+  const j = await getJson('https://x.test/a', { get: async () => seq[n++], wait, random: () => 1 });
+  assert.deepEqual(j, { ok: 1 });
+  assert.deepEqual(waited, [2000, 1200], 'Retry-After 2 s, then backoff for the second retry (600 * 2)');
+  let asked = 0;
+  await assert.rejects(getJson('https://x.test/b', { get: async () => (asked++, new Response('', { status: 404 })), wait }), /404/);
+  assert.equal(asked, 1);
+  asked = 0;
+  await assert.rejects(getJson('https://x.test/c', { get: async () => (asked++, new Response('', { status: 503 })), wait }), /503/);
+  assert.deepEqual([asked, waited.length], [3, 4], 'three tries, no wait after the last');
+});
+atest('IEM JSON: a cancel during the wait between tries ends it at once', async () => {
+  const c = new AbortController();
+  const p = getJson('https://x.test/d', { get: async () => new Response('', { status: 503 }), signal: c.signal });
+  setTimeout(() => c.abort(), 20);
+  const t0 = Date.now();
+  await assert.rejects(p, (e) => e.name === 'AbortError');
+  assert.ok(Date.now() - t0 < 400);
+});
+atest('pool: once cancelled, nothing new starts and it rejects', async () => {
+  const c = new AbortController();
+  const started = [];
+  const p = pool([1, 2, 3, 4, 5, 6], 2, async (x) => {
+    started.push(x);
+    if (x === 2) c.abort();
+    await new Promise((res) => setTimeout(res, 5));
+    return x;
+  }, { signal: c.signal });
+  await assert.rejects(p, (e) => e.name === 'AbortError');
+  assert.deepEqual(started, [1, 2]);
+});
+
+// ---------- Radar tile lifecycle (production hardening, December 6, 2026)
+const CAM = { cx: -97, cy: 36, k: 40 };
+const tick = (ms = 0) => new Promise((res) => setTimeout(res, ms));
+const png = (u) => ({ ok: true, status: 200, headers: new Map(), blob: async () => ({ size: 1000, u }) });
+const bitmap = (b) => ({ u: b.u, closed: false, close() { this.closed = true; } });
+const noWait = async () => {};
+// The view's tiles, and one of them (the first) singled out as the bad one.
+const VIEW = tilesFor(CAM, 300, 300, zoomFor(CAM.k)).map((t) => tileUrl(0, t));
+const isBad = (u) => u === VIEW[0];
+atest('a request that never answers (and ignores its signal) ends at its deadline and is counted missing, as a timeout', async () => {
+  const r = createRadar({ scans: [0], fetcher: () => new Promise(() => {}), decode: async (b) => bitmap(b), timeout: 30, tries: 2, wait: noWait });
+  const t0 = Date.now();
+  const e = await r.ensure(0, CAM, 300, 300);
+  assert.ok(Date.now() - t0 < 2000, 'settles');
+  assert.equal(e.missing, e.list.length);
+  assert.ok(e.failures.every((f) => f.kind === 'timeout'), JSON.stringify(e.failures[0]));
+  assert.equal(r.stats().timeouts, e.list.length * 2, 'each try timed out');
+});
+atest('a body that stops half way ends at the deadline too', async () => {
+  const r = createRadar({ scans: [0], fetcher: async () => ({ ok: true, status: 200, headers: new Map(), blob: () => new Promise(() => {}) }), decode: async (b) => bitmap(b), timeout: 30, tries: 1, wait: noWait });
+  const e = await r.ensure(0, CAM, 300, 300);
+  assert.ok(e.missing > 0 && e.failures.every((f) => f.kind === 'timeout'));
+});
+atest('an image that cannot be decoded is counted missing (not silently skipped), and the frame is still complete', async () => {
+  const r = createRadar({ scans: [0], fetcher: async (u) => png(u), decode: async (b) => (isBad(b.u) ? Promise.reject(new Error('bad PNG')) : bitmap(b)), wait: noWait });
+  const e = await r.ensure(0, CAM, 300, 300);
+  const bad = e.list.filter((x) => isBad(x.url)).length;
+  assert.ok(bad > 0, 'the test view has a bad tile');
+  assert.equal(e.missing, bad);
+  assert.ok(e.failures.every((f) => f.kind === 'decode'));
+  assert.equal(r.stats().decodeFailures, bad);
+  const p = r.pick(0, CAM, 300, 300);
+  assert.deepEqual([p.shown, p.loading, p.gaps], [0, false, bad], 'the preview shows the scan, saying how many tiles it lacks');
+});
+atest('an empty body is not a tile: asked again, then missing', async () => {
+  let n = 0;
+  const r = createRadar({ scans: [0], fetcher: async () => (n++, { ok: true, status: 200, headers: new Map(), blob: async () => ({ size: 0 }) }), decode: async (b) => bitmap(b), tries: 2, wait: noWait });
+  const e = await r.ensure(0, CAM, 300, 300);
+  assert.equal(n, e.list.length * 2);
+  assert.ok(e.failures.every((f) => f.kind === 'empty'));
+});
+atest("429 with Retry-After: every request pauses for the server's time, then the tile arrives", async () => {
+  let first = true;
+  const at = [];
+  const r = createRadar({
+    scans: [0],
+    parallel: 1,
+    fetcher: async (u) => {
+      at.push(Date.now());
+      if (first) {
+        first = false;
+        return { ok: false, status: 429, headers: new Map([['Retry-After', '0.15']]) };
+      }
+      return png(u);
+    },
+    decode: async (b) => bitmap(b),
+  });
+  const t0 = Date.now();
+  const e = await r.ensure(0, CAM, 300, 300);
+  assert.equal(e.missing, 0);
+  assert.equal(r.stats().rateLimited, 1);
+  assert.ok(at[1] - t0 >= 140, `waited ${at[1] - t0} ms`);
+});
+atest('Retry-After longer than is worth waiting: missing for now, not waited for', async () => {
+  const r = createRadar({ scans: [0], fetcher: async () => ({ ok: false, status: 429, headers: new Map([['Retry-After', '3600']]) }), decode: async (b) => bitmap(b) });
+  const t0 = Date.now();
+  const e = await r.ensure(0, CAM, 300, 300);
+  assert.ok(Date.now() - t0 < 1000 && e.missing === e.list.length);
+});
+atest('a temporary failure recovers after its cool-down; a 404 stays missing', async () => {
+  let down = true;
+  let asked404 = 0;
+  const r = createRadar({
+    scans: [0],
+    cooldown: 40,
+    fetcher: async (u) => {
+      if (isBad(u)) return asked404++, { ok: false, status: 404, headers: new Map() };
+      return down ? { ok: false, status: 502, headers: new Map() } : png(u);
+    },
+    decode: async (b) => bitmap(b),
+    wait: noWait,
+  });
+  const e1 = await r.ensure(0, CAM, 300, 300);
+  assert.equal(e1.missing, e1.list.length);
+  const n404 = asked404;
+  assert.equal(n404, 1, '404 asked once, not retried');
+  down = false;
+  assert.equal((await r.ensure(0, CAM, 300, 300)).missing, e1.list.length, 'within the cool-down: still missing, not asked');
+  await tick(60);
+  const e2 = await r.ensure(0, CAM, 300, 300);
+  assert.equal(e2.missing, n404, 'the 502s recovered; the 404s did not');
+  assert.ok(e2.failures.every((f) => f.status === 404));
+  assert.equal(asked404, n404, 'a 404 is not asked again');
+});
+atest('dispose: waiting exports settle at once, in-flight requests are cancelled, and late answers are not kept', async () => {
+  const gates = [];
+  const signals = [];
+  let decodes = 0;
+  const r = createRadar({ scans: [0], parallel: 2, fetcher: (u, o) => (signals.push(o.signal), new Promise((res) => gates.push(() => res(png(u))))), decode: async (b) => (decodes++, bitmap(b)) });
+  const pending = r.ensure(0, CAM, 300, 300);
+  const pre = r.prefetch([{ t: 0, cam: { cx: -90, cy: 40, k: 40 }, w: 300, h: 300 }]);
+  await tick();
+  assert.equal(r.stats().running, 2);
+  r.dispose();
+  const e = await pending;
+  await pre;
+  assert.ok(e.missing > 0);
+  assert.ok(signals.every((s) => s.aborted), 'in-flight requests aborted');
+  for (const g of gates) g(); // the answers arrive late
+  await tick(10);
+  const st = r.stats();
+  assert.deepEqual([st.blobs, st.bitmaps, decodes], [0, 0, 0], JSON.stringify(st));
+  r.dispose(); // twice is harmless
+  const after = await r.ensure(0, CAM, 300, 300);
+  assert.equal(after.list.length, 0, 'nothing is started after dispose');
+});
+atest('a cancelled export stops waiting at once (the downloads go on for the preview)', async () => {
+  const r = createRadar({ scans: [0], fetcher: () => new Promise(() => {}), decode: async (b) => bitmap(b), timeout: 60000 });
+  const c = new AbortController();
+  const p = r.ensure(0, CAM, 300, 300, 1, { signal: c.signal });
+  await tick();
+  c.abort();
+  const e = await p;
+  assert.ok(e.failures.every((f) => f.kind === 'cancelled'));
+  r.dispose();
+});
+atest('a decode that lands after dispose is closed, never kept', async () => {
+  let release;
+  const bm = bitmap({ u: 'x' });
+  const r = createRadar({ scans: [0], parallel: 1, fetcher: async (u) => png(u), decode: () => new Promise((res) => (release = () => res(bm))) });
+  const p = r.ensure(0, { cx: -97, cy: 36, k: 2 }, 10, 10);
+  for (let i = 0; i < 20 && !release; i++) await tick(1);
+  r.dispose();
+  release();
+  await p;
+  await tick();
+  assert.equal(bm.closed, true);
+});
+atest('what the screen needs goes ahead of prefetching', async () => {
+  const order = [];
+  const gates = [];
+  const r = createRadar({ scans: [0, 300e3], parallel: 1, fetcher: (u) => (order.push(u), new Promise((res) => gates.push(() => res(png(u))))), decode: async (b) => bitmap(b) });
+  r.prefetch([{ t: 300e3, cam: CAM, w: 300, h: 300 }]);
+  r.pick(0, CAM, 300, 300);
+  for (let i = 0; i < 400; i++) {
+    if (gates.length) gates.shift()();
+    await tick();
+  }
+  assert.ok(order[1].includes('197001010000/'), `the screen's scan second (after the one already running): ${order[1]}`);
+  r.dispose();
 });
 
 // ---------- Drawing decisions

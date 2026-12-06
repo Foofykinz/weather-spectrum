@@ -56,8 +56,10 @@ export function createReplay(data, settings = {}) {
   const still = !!data.frame;
   // One radar's scans (Tornado replay: data.siteRadar, tornado/siteRadar.js, made where the event
   // loads), or the national composite's tiles (Outbreak Replay).
+  // (The site radar belongs to the loaded event, which disposes it; the composite's tiles to this replay.)
   const site = data.siteRadar || null;
   const radar = site || createRadar({ scans: data.scans });
+  const ownsRadar = !site;
   // A map's product at a moment: its own (ref by default), or the one it switches to.
   const productAt = (cfg, t) => (cfg.switch?.to && t >= cfg.switch.at ? cfg.switch.to : cfg.product || 'ref');
   const PRODUCT_NAME = { ref: 'reflectivity', vel: 'velocity', cc: 'correlation coefficient' };
@@ -83,6 +85,10 @@ export function createReplay(data, settings = {}) {
   let lastScan = null; // the scan the last drawn map showed (the clock's radar stamp)
   let waiting = null; // while an export frame is drawn: the scans it still needs
   let drawnScans = []; // (one radar) the scans the frame being exported drew: 'product:time'
+  let exportCtl = new AbortController(); // cancel(): an export's waits for scans stop at once
+  // An export's radar gaps: scans drawn with tiles the archive couldn't give (scan -> tiles missing).
+  // Said with the result; the map there stays blank, never filled from another scan.
+  const gaps = new Map();
 
   // Callouts: one line per significant moment, in the NWS's own terms.
   const significant = () => {
@@ -281,7 +287,8 @@ export function createReplay(data, settings = {}) {
           paint: (ctx, cam, px, w, h) => {
             const p = radar.pick(t, cam, w, h, pr);
             // An export frame: if this isn't the exact scan yet, wait for it and draw again.
-            if (waiting && p.want != null && p.shown !== p.want) waiting.push(radar.ensure(t, cam, w, h, pr));
+            if (waiting && p.want != null && p.shown !== p.want) waiting.push(radar.ensure(t, cam, w, h, pr, { signal: exportCtl.signal }));
+            if (waiting && p.shown != null && p.shown === p.want && p.gaps) gaps.set(p.shown, Math.max(gaps.get(p.shown) || 0, p.gaps));
             lastScan = p.want ? { scan: p.want, shown: p.shown, loading: p.loading } : null;
             if (p.list.length) radar.paint(ctx, p.list, cam, px, { alpha: S.look.radar?.alpha ?? 0.9 });
           },
@@ -316,7 +323,18 @@ export function createReplay(data, settings = {}) {
     exact() {
       waiting = [];
       drawnScans = [];
+      radar.release?.(); // the last frame's tiles may be let go again
     },
+    // An export starts: its gap list starts empty. cancel(): its waits for scans stop at once.
+    startExport() {
+      gaps.clear();
+      if (exportCtl.signal.aborted) exportCtl = new AbortController();
+    },
+    cancel() {
+      exportCtl.abort();
+    },
+    // After an export: how many scans were drawn with tiles missing, and how many tiles (0 and 0: none).
+    exportGaps: () => ({ scans: gaps.size, tiles: [...gaps.values()].reduce((a, b) => a + b, 0) }),
     // (One radar) which scans the last exported frame drew: a new one has its sharp view drawn
     // for the map before the frame is kept (Studio waits for it).
     drawnKey: () => drawnScans.join(','),
@@ -397,7 +415,10 @@ export function createReplay(data, settings = {}) {
       if (o(a, { month: 'long' }) === o(b, { month: 'long' })) return `${o(a, { month: 'long', day: 'numeric' })}\u2013${o(b, { day: 'numeric' })}, ${o(b, { year: 'numeric' })}`;
       return `${o(a, { month: 'long', day: 'numeric' })} \u2013 ${o(b, { month: 'long', day: 'numeric', year: 'numeric' })}`;
     },
-    dispose: () => radar.dispose(),
+    dispose() {
+      exportCtl.abort();
+      if (ownsRadar) radar.dispose();
+    },
   };
   return self;
 }

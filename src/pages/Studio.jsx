@@ -607,6 +607,11 @@ function StudioEditor({ initial = null }) {
   // Load what the template needs, and the state outlines.
   useEffect(() => {
     let alive = true;
+    // Replay loads are cancelled when what's loaded changes (another project, day or event): their
+    // requests stop, and a tornado replay's radar made for a load nobody will use is let go.
+    const loadCtl = new AbortController();
+    let madeSite = null;
+    let adopted = false;
     setData({ status: 'loading', key: loadKey });
     // The warnings to pick from (with drawn areas), and the one picked (Warning on radar).
     const pickRadarWarning = async () => {
@@ -652,15 +657,15 @@ function StudioEditor({ initial = null }) {
                     return unpackEvent(m.blob).then((ev) => Object.assign(ev, { keptId: replayKept }));
                   })
               : template === 'tornadoReplay'
-                ? loadTornadoEvent(tornadoSlug, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) }).then(async (ev) => {
+                ? loadTornadoEvent(tornadoSlug, { signal: loadCtl.signal, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) }).then(async (ev) => {
                     // The event's radar: reflectivity first (every preset shows it); the others when a map needs them.
-                    ev.siteRadar = createSiteRadar({ site: getStation(eventBySlug(tornadoSlug).radar), level3: ev.level3, win: ev.win });
+                    ev.siteRadar = madeSite = createSiteRadar({ site: getStation(eventBySlug(tornadoSlug).radar), level3: ev.level3, win: ev.win });
                     await ev.siteRadar.ensure('ref', (done, total) => alive && setReplayLoad({ done, total, what: `${ev.site.icao} reflectivity scans` }));
                     return ev;
                   })
               : template === 'warnFrame'
-                ? loadFrame(frameSpec, { zoneOf: zoneForStates, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
-                : loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
+                ? loadFrame(frameSpec, { signal: loadCtl.signal, zoneOf: zoneForStates, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
+                : loadEvent({ date: replayDate }, { signal: loadCtl.signal, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
             ).then((ev) => {
               if (ev.frame && !ev.lives.length) throw new Error(`No tornado warnings were issued ${ev.frame.mode === 'range' ? 'in this time frame' : 'on this day'}${ev.frame.state ? ` in ${STATES[ev.frame.state] || ev.frame.state}` : ''}, as the NWS archive has it. Try another ${ev.frame.mode === 'range' ? 'time frame' : 'day'}.`);
               if (ev.siteRadar) {
@@ -715,10 +720,16 @@ function StudioEditor({ initial = null }) {
           ? Promise.all([loadTornadoWarnings({ kind: 'year', year }, now), loadTornadoWarnings({ kind: 'year', year: year - 1 }, now)]).then(([list, prev]) => ({ list, prev }))
           : loadClim(hazard).then((clim) => ({ clim }));
     Promise.all([job, loadStates()])
-      .then(([d, states]) => alive && setData({ status: 'ok', ...d, states, key: loadKey }))
+      .then(([d, states]) => {
+        if (!alive) return;
+        adopted = true; // (the loaded event's radar now belongs to the data: let go when it changes)
+        setData({ status: 'ok', ...d, states, key: loadKey });
+      })
       .catch((err) => alive && setData({ status: 'error', error: err.message, key: loadKey }));
     return () => {
       alive = false;
+      loadCtl.abort();
+      if (!adopted) madeSite?.dispose();
     };
   }, [loadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -739,6 +750,12 @@ function StudioEditor({ initial = null }) {
     return createReplay((!ev.frame && !ev.siteRadar && replayStorm && focusStorm(ev, replayStorm)) || ev, {});
   }, [data.replayEvent, replayStorm]);
   useEffect(() => () => replay?.dispose(), [replay]);
+  // A tornado replay's radar belongs to its loaded event (replays made from it come and go with the
+  // storm choice): let go, with its loads cancelled, when another event is loaded or Studio closes.
+  useEffect(() => {
+    const site = data.replayEvent?.siteRadar;
+    return () => site?.dispose();
+  }, [data.replayEvent]);
   // Radar tiles arriving: the still preview draws again (once a frame at most).
   useEffect(() => {
     if (!replay) return undefined;
@@ -3084,6 +3101,7 @@ function StudioEditor({ initial = null }) {
       setFrame('video');
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       const rp = video.parts?.replay || null;
+      rp?.startExport?.();
       const drawFrame = async (t) => {
         if (cancelExport.current) throw new Error('Cancelled.');
         await syncClips(t, true);
@@ -3150,7 +3168,9 @@ function StudioEditor({ initial = null }) {
         made = await recordAnimation(canvas.current, drawFrame, duration, { onProgress: setRecording, audio: mix });
       }
       const name = scale !== 1 ? fileName(made.ext).replace(/\.(\w+)$/, `-${largeVideoName().toLowerCase()}.$1`) : fileName(made.ext);
-      return { blob: made.blob, name, label: `${made.label || made.ext.toUpperCase()}${scale !== 1 ? `, ${cv.width} × ${cv.height}` : ''}`, why: made.ext === 'mp4' ? null : why };
+      // (An Outbreak Replay's scans drawn with tiles the archive couldn't give: said with the result.)
+      const gaps = rp?.exportGaps?.() || null;
+      return { blob: made.blob, name, label: `${made.label || made.ext.toUpperCase()}${scale !== 1 ? `, ${cv.width} × ${cv.height}` : ''}`, why: made.ext === 'mp4' ? null : why, gaps: gaps?.scans ? gaps : null };
     } finally {
       closeExportClips();
       if (scale !== 1) {
@@ -3181,9 +3201,11 @@ function StudioEditor({ initial = null }) {
       }
       drawAt(time);
       if (issues.length) throw refuseFor(issues);
-      const { blob, name, label: madeAs, why } = await makeVideo({ scale: videoScaleNow() });
-      // The file's type, said every time; and why it isn't an MP4 when it isn't.
-      const what = `${fixed?.length ? ` Fixed first: ${fixed.join('; ')}.` : ''} Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}`;
+      const { blob, name, label: madeAs, why, gaps } = await makeVideo({ scale: videoScaleNow() });
+      // The file's type, said every time; and why it isn't an MP4 when it isn't. Radar tiles the
+      // archive couldn't give are said too: those parts of the map are blank, never another scan.
+      const gapWords = gaps ? ` Radar: ${gaps.scans} ${gaps.scans === 1 ? 'scan was' : 'scans were'} drawn without ${gaps.tiles} map ${gaps.tiles === 1 ? 'tile' : 'tiles'} the radar archive couldn't provide; ${gaps.tiles === 1 ? 'that part is' : 'those parts are'} blank, never filled from another scan. Saving again later may get them.` : '';
+      const what = `${fixed?.length ? ` Fixed first: ${fixed.join('; ')}.` : ''} Format: ${madeAs}.${why ? ` Not MP4: ${why}${/AAC/.test(why) ? ' (without the sound it would be MP4)' : ''}.` : ''}${gapWords}`;
       // Phones: a fresh tap opens the share sheet (making the video takes too
       // long for the Save tap to still count), so it waits on "Save to phone".
       if (shareToSave()) {
@@ -6847,7 +6869,7 @@ function StudioEditor({ initial = null }) {
       )}
       {batchBlock}
       {(batch || recording != null) && (
-        <button type="button" className={chip(false)} onClick={() => (cancelExport.current = true)} aria-label="Cancel saving">
+        <button type="button" className={chip(false)} onClick={() => ((cancelExport.current = true), replay?.cancel?.())} aria-label="Cancel saving">
           Cancel
         </button>
       )}
@@ -6859,7 +6881,7 @@ function StudioEditor({ initial = null }) {
               <div className="h-full bg-sky-400" style={{ width: `${(((batch.done || 0) + (recording || 0)) / (batch.of || 1)) * 100}%` }} />
             </div>
             <p className="text-[11px] text-slate-500">Studio is locked until these are made, so nothing changes between them.</p>
-            <button type="button" className={chip(false)} onClick={() => (cancelExport.current = true)}>
+            <button type="button" className={chip(false)} onClick={() => ((cancelExport.current = true), replay?.cancel?.())}>
               Cancel
             </button>
           </div>

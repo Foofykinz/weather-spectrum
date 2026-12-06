@@ -6,39 +6,49 @@
 // Anything that can't be loaded is kept in `missing`, never filled in (plan section 3, rule 6).
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
+import { abortError, backoff, retryAfterMs, retryable, sleep } from '../../utils/retry.js';
 import { lifeOf, keyOf, ugcStates } from './vtec.js';
 import { uniqueLives, eventOf, boxOf, stormChain } from './lifecycle.js';
 
 const IEM = 'https://mesonet.agron.iastate.edu';
 const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
 
-// Run `fn` over items, at most `n` at a time.
-export async function pool(items, n, fn) {
+// Run `fn` over items, at most `n` at a time. With a signal, no new item starts once it aborts and
+// the pool rejects with an AbortError.
+export async function pool(items, n, fn, { signal } = {}) {
   const out = new Array(items.length);
   let i = 0;
   const work = async () => {
     while (i < items.length) {
+      if (signal?.aborted) throw abortError();
       const k = i++;
       out[k] = await fn(items[k], k);
     }
   };
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, work));
+  if (signal?.aborted) throw abortError();
   return out;
 }
 
-async function getJson(url, { tries = 3, signal, get } = {}) {
+// JSON from the IEM: a deadline per try (30 s, body included), up to `tries` tries for a busy or
+// broken server (429, 5xx, network), waiting a growing, randomized time between them, or the
+// server's Retry-After. Other statuses fail at once. A cancel ends the waits too.
+export async function getJson(url, { tries = 3, signal, get, wait = sleep, random = Math.random } = {}) {
   let err;
   for (let k = 0; k < tries; k++) {
+    let after = null;
     try {
       const res = await fetchBuffered(url, { timeout: 30000, signal }, get);
       if (res.ok) return await res.json();
-      err = new Error(`${res.status} from ${url}`);
-      if (res.status < 500 && res.status !== 429) break;
+      err = Object.assign(new Error(`${res.status} from ${url}`), { status: res.status });
+      if (!retryable(res.status)) break;
+      after = retryAfterMs(res);
+      if (after === Infinity) break; // asked to wait longer than is worth it
     } catch (e) {
       if (signal?.aborted) throw e;
       err = e;
     }
-    await new Promise((r) => setTimeout(r, 600 * (k + 1)));
+    if (k < tries - 1) await wait(after ?? backoff(k + 1, { base: 600, random }), signal);
   }
   throw err;
 }
@@ -139,11 +149,16 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
     onProgress?.(0, 1, 'warnings');
     const issued = await loadIssuances({ start: a, end: b, phenomena }, opts);
     all += issued.length;
-    return pool(issued, 6, async (w) => {
-      const l = await loadLife(w, opts);
-      onProgress?.(++done, all, 'warning statements');
-      return l;
-    });
+    return pool(
+      issued,
+      6,
+      async (w) => {
+        const l = await loadLife(w, opts);
+        onProgress?.(++done, all, 'warning statements');
+        return l;
+      },
+      { signal },
+    );
   };
   let lives = uniqueLives(await livesIn(from, to));
   // The event is found from the tornado warnings (the story), or from all of them if none.
@@ -194,8 +209,14 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
   const range = { start: evStart - margin, end: evEnd + margin };
   onProgress?.(0, 1, 'reports and radar');
   const [reports, scans] = await Promise.all([
-    reportsOf({ start: new Date(range.start), end: new Date(range.end) }).catch((e) => ({ error: e.message })),
-    loadScans(range, opts).catch((e) => ({ error: e.message })),
+    reportsOf({ start: new Date(range.start), end: new Date(range.end) }, { signal }).catch((e) => {
+      if (signal?.aborted) throw e;
+      return { error: e.message };
+    }),
+    loadScans(range, opts).catch((e) => {
+      if (signal?.aborted) throw e;
+      return { error: e.message };
+    }),
   ]);
   const missing = [...cut];
   for (const l of lives) if (l.partial) missing.push({ what: 'statements', key: l.key, note: l.notes[0] });
@@ -284,11 +305,16 @@ export async function loadFrame(spec, { zoneOf, onProgress, signal, get, now = D
   const issued = (await loadIssuances({ start: wide.start, end: Math.min(wide.end, now), phenomena: ['TO'] }, opts)).filter((w) => w.issued >= wide.start && w.issued < wide.end && w.issued <= now);
   let done = 0;
   let lives = uniqueLives(
-    await pool(issued, 6, async (w) => {
-      const l = await loadLife(w, opts);
-      onProgress?.(++done, issued.length, 'warning statements');
-      return l;
-    }),
+    await pool(
+      issued,
+      6,
+      async (w) => {
+        const l = await loadLife(w, opts);
+        onProgress?.(++done, issued.length, 'warning statements');
+        return l;
+      },
+      { signal },
+    ),
   ).filter((l) => l.phen === 'TO');
   if (spec.state) lives = lives.filter((l) => statesOfLife(l).includes(spec.state));
   const zone = auto ? (zoneOf ? zoneOf(lives.flatMap(statesOfLife).length ? lives.flatMap(statesOfLife) : spec.state ? [spec.state] : []) : 'America/Chicago') : spec.zone;
