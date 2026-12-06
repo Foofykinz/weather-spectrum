@@ -77,6 +77,16 @@ Browser suites outbreak-replay and tornado-replay: **not verified**. The IEM (me
 - 6faea30: deadlines (covering the body) for SPC mesoscale discussions, IEM storm attributes and the map style; the storm-attribute span cache is bounded (8).
 - 01d025e: warnings, watches and county outlines are independent streams in src/radar/providers/warnings.js, each with its own last success, data time, status and error; one failing keeps the others. Expired warnings are pruned on a timer even when no poll succeeds; `warningsCurrent` (5 minutes) decides whether "no warnings" may be said. WarningsStatus says "none shown (not current)", "warnings not updating", "warnings unavailable", "watches unavailable", "county outlines unavailable". The broadcast crawl uses the same rule. New scripts/test-live.mjs (9 tests).
 
+### Milestone 3: Level II real-time chunk audit (src/radar/level2/live.js, worker.js), findings
+
+Confirmed by reading the code (fixes wait for the src/ hold):
+
+1. **Defect:** a volume counts as complete when the listing shows its `-E` chunk (`complete = mine.some(k => k.endsWith('-E'))`), even when the chunks loaded stop short of it (a failed download stops the sequence, by design, to be retried). `indexBlocks(blocks, true)` then keeps the last cut, which is partial, so a partly scanned tilt can be drawn as finished, and the volume can serve as the "complete previous volume" for the tilt list. Fix: complete only when every listed chunk of the volume is loaded and the `-E` one is among them.
+2. **Defect:** chunks are joined in key order without checking that their numbers (`-001-S`, `-002-I`, ...) run without a gap. A listing that momentarily lacks a chunk (written but not yet listed) puts later chunks' radials next to earlier ones. Harmless for whole messages (radials are self-describing) but the same completeness question as 1; fix together: load only the contiguous run from 001.
+3. After a long sleep (tab in the background for hours), `latestFolder` steps at most 5 folders per update from the last known one, so catching up takes several updates while an older volume is shown (with its own time). Fix: when the 5 steps are all used, search afresh.
+4. Kept: deadlines on listings (20 s) and chunks (30 s); one update per radar at a time; two radars and two volumes each kept; NO_DATA said plainly (radar-smoke covers the source being down).
+5. Silent: a chunk that keeps failing gives no sign; the tilt comes from the previous volume (its time shown). Acceptable; noted.
+
 ### Milestone 1: CI and release engineering (prepared, not enabled)
 
 - 3a676c4: .github/workflows/ci.yml (unit suites + data check; production build + bundle budget; both Workers' tests and `wrangler deploy --dry-run`; dependency audit, blocking only for production dependencies at high; browser suites, offline only, against a VITE_E2E=1 build served by vite preview, with suites that import /src/ sent to the dev server). live-data.yml: the NOAA/NWS/IEM suites daily, never blocking a change. scripts/check-data.mjs (every served JSON parses; statistics agree with their index), scripts/check-bundle.mjs + bundle-budget.json. docs/release-engineering.md.
