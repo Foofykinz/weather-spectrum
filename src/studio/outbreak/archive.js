@@ -123,28 +123,66 @@ export function missingScans(scans, start, end, { step = 5 * 60e3, now = Date.no
 }
 
 // A whole day's event: the warnings of the 36 hours from 00Z on `date` (an outbreak running past
-// midnight UTC is kept whole), their lives, the event found among them, and the reports and scans
+// midnight UTC is kept whole; one still going at either edge is followed up to two days further),
+// their lives, the event found among them, and the reports and scans
 // for the event's time (with a margin). onProgress(done, total, what).
 export async function loadEvent({ date, phenomena = ['TO'], start, end, margin = 30 * 60e3 }, { onProgress, signal, get, loadReports, now = Date.now() } = {}) {
   const opts = { signal, get };
   // (Loaded when needed, so this module's pure helpers run outside the browser too.)
   const reportsOf = loadReports || (await import('../reports.js')).loadStormReports;
   const day0 = Date.parse(`${date}T00:00:00Z`);
-  const from = start ?? day0;
-  const to = end ?? day0 + 36 * 3600e3;
-  onProgress?.(0, 1, 'warnings');
-  const issued = await loadIssuances({ start: from, end: to, phenomena }, opts);
+  let from = start ?? day0;
+  let to = end ?? day0 + 36 * 3600e3;
   let done = 0;
-  const lives = uniqueLives(
-    await pool(issued, 6, async (w) => {
+  let all = 0;
+  const livesIn = async (a, b) => {
+    onProgress?.(0, 1, 'warnings');
+    const issued = await loadIssuances({ start: a, end: b, phenomena }, opts);
+    all += issued.length;
+    return pool(issued, 6, async (w) => {
       const l = await loadLife(w, opts);
-      onProgress?.(++done, issued.length, 'warning statements');
+      onProgress?.(++done, all, 'warning statements');
       return l;
-    }),
-  );
+    });
+  };
+  let lives = uniqueLives(await livesIn(from, to));
   // The event is found from the tornado warnings (the story), or from all of them if none.
-  const tor = lives.filter((l) => l.phen === 'TO');
-  const found = eventOf(tor.length ? tor : lives);
+  const findEvent = (seed = null) => {
+    const tor = lives.filter((l) => l.phen === 'TO');
+    return eventOf(tor.length ? tor : lives, { seed });
+  };
+  let found = findEvent();
+  // (The day's own event leads: what another day adds joins it, never replaces it.)
+  const seed = found ? new Set(found.lives.map((l) => l.key)) : null;
+  // An outbreak that runs past the day's window (warnings still being issued within EDGE of its
+  // edge) is followed into the day before or after, up to two days each way: its extent comes from
+  // the warnings, never from the calendar. A day that can't be loaded isn't guessed at: what was
+  // loaded stays, that side stops, and `missing` says which hours of warnings weren't read.
+  const EDGE = 3 * 3600e3;
+  const cut = [];
+  let later = true;
+  let earlier = true;
+  for (let k = 0; k < 4 && found; k++) {
+    const issuedTimes = found.lives.map((l) => l.issued);
+    const side =
+      later && end == null && to < now && Math.max(...issuedTimes) > to - EDGE && to - (day0 + 36 * 3600e3) < 2 * 864e5 ? 'later'
+      : earlier && start == null && Math.min(...issuedTimes) < from + EDGE && day0 - from < 2 * 864e5 ? 'earlier'
+      : null;
+    if (!side) break;
+    const [a, b] = side === 'later' ? [to, Math.min(to + 864e5, now)] : [from - 864e5, from];
+    try {
+      lives = uniqueLives([...lives, ...(await livesIn(a, b))]);
+      if (side === 'later') to = b;
+      else from = a;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      cut.push({ what: 'warnings', side, from: a, to: b, note: e.message });
+      if (side === 'later') later = false;
+      else earlier = false;
+      continue;
+    }
+    found = findEvent(seed);
+  }
   const evStart = start ?? (found ? found.start : from);
   const evEnd = end ?? (found ? found.end : to);
   const keys = new Set((found?.lives || []).map((l) => l.key));
@@ -159,7 +197,7 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
     reportsOf({ start: new Date(range.start), end: new Date(range.end) }).catch((e) => ({ error: e.message })),
     loadScans(range, opts).catch((e) => ({ error: e.message })),
   ]);
-  const missing = [];
+  const missing = [...cut];
   for (const l of lives) if (l.partial) missing.push({ what: 'statements', key: l.key, note: l.notes[0] });
   if (reports.error) missing.push({ what: 'reports', note: reports.error });
   if (scans.error) missing.push({ what: 'radar list', note: scans.error });

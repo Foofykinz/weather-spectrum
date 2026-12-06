@@ -355,6 +355,9 @@ export function createReplay(data, settings = {}) {
       const notes = [];
       if (missing.length) notes.push(`${missing.length} radar scan${missing.length === 1 ? '' : 's'} missing from the archive (the previous scan stays, with its time)`);
       if (partial) notes.push(`${partial} warning${partial === 1 ? '' : 's'} shown from the issuance only (statements unavailable)`);
+      // (Warnings for a stretch the event may run into couldn't be read: said, never filled in.)
+      for (const c of (data.missing || []).filter((x) => x.what === 'warnings'))
+        notes.push(`warnings ${c.side === 'later' ? `after ${dateWords(c.from, zone, 'short')}, ${clockWords(c.from, zone)}` : `before ${dateWords(c.to, zone, 'short')}, ${clockWords(c.to, zone)}`} could not be loaded; the event may have run ${c.side === 'later' ? 'longer' : 'earlier'}`);
       if (data.ongoing) notes.push(`archive as of ${clockWords(data.loaded, zone)}`);
       const te = data.tornadoEvent;
       if (te?.sources?.length) parts.push(`Facts: ${te.sources.map((x) => x.label).join('; ')}`);

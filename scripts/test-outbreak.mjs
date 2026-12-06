@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf, ugcStates } from '../src/studio/outbreak/vtec.js';
 import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions, stormChain, overlaps } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
-import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm } from '../src/studio/outbreak/archive.js';
+import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm, loadEvent } from '../src/studio/outbreak/archive.js';
 import { createReplay, stormPlace, stateOfUgc } from '../src/studio/outbreak/replay.js';
 import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
 import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
@@ -17,7 +17,7 @@ import { madeOf, rebind } from '../src/studio/outbreak/relayout.js';
 import { newElement } from '../src/studio/composition/document.js';
 import { scanFor, zoomFor, tilesFor, tileUrl, tileWorld, createRadar } from '../src/studio/outbreak/radar.js';
 import { warningFrame, footprintPolys, kindOf, WARNING_LOOK } from '../src/studio/outbreak/draw.js';
-import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime } from '../src/studio/outbreak/document.js';
+import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime, withPresetReplay, withoutPresetReplay } from '../src/studio/outbreak/document.js';
 import { SIZES } from '../src/studio/composition/document.js';
 import { createCamera, highlights } from '../src/studio/outbreak/camera.js';
 
@@ -386,6 +386,28 @@ test('Raw: the radar and the tornado warnings only, the whole frame, in every sh
     assert.equal(doc.replay.playback.close, 0);
   }
 });
+test('Warnings only: no radar, steady warnings on the terrain map, held in every shape; Raw stays off the site', () => {
+  for (const f of REPLAY_SHAPES) {
+    const doc = replayDocument('warnings', f, INFO);
+    const els = doc.elements.filter((e) => e.type !== 'template');
+    assert.deepEqual(els.map((e) => e.type), ['map'], f);
+    assert.equal(els[0].map.basemap, 'terrain');
+    assert.equal(els[0].map.replay.camera.mode, 'fixed', f);
+    assert.deepEqual(doc.replay.layers, { radar: false, reports: false });
+    assert.equal(doc.replay.look.warnings.pulse, 'none');
+    assert.equal(doc.replay.playback.open + doc.replay.playback.close, 0);
+  }
+  assert.equal(replayDocument('raw', '16x9', INFO).elements.find((e) => e.type === 'map').map.basemap, 'plain');
+  assert.ok(REPLAY_PRESETS.find((p) => p.id === 'raw').local && !REPLAY_PRESETS.find((p) => p.id === 'warnings').local);
+});
+test('leaving a bare preset puts its settings back; what you set yourself stays', () => {
+  const bare = withPresetReplay('warnings', { playback: { open: 3, replay: 50, close: 6 }, layers: { reports: true }, look: { warnings: { pulse: 'ring', fadeLen: 2 } } });
+  const back = withoutPresetReplay('warnings', bare);
+  assert.deepEqual(back.layers, {});
+  assert.deepEqual(back.look.warnings, { fadeLen: 2 });
+  assert.equal(back.playback.open, 3);
+  assert.equal(back.playback.replay, 50);
+});
 test('the opening and closing follow the timing: a longer replay moves the closing; no closing hides it', () => {
   const doc = replayDocument('cinematic', '16x9', INFO);
   const before = doc.replay.playback;
@@ -696,6 +718,76 @@ test('focusing the storm: counts its warning only, draws the neighbor, keeps its
   assert.equal(rp.stats(1e9).observed, 1);
   assert.equal(stormPlace(rp), 'Siloam Springs, AR');
   assert.match(rp.words('note', 1e9), /other warnings nearby are shown, not counted/);
+});
+
+// ---------- An outbreak followed across days (loadEvent). The saved warnings (real IEM records)
+// are served from their issuances, shifted in time, through a stand-in for the network.
+const ISSUED = ALL.filter((l) => l.phen === 'TO').map((l) => ({ wfo: l.office.replace(/^K/, ''), etn: l.etn, issued: l.issued, ends: l.steps[0].ends ?? l.ends, polygon: l.steps[0].polygon }));
+const archiveStandIn = (shift, { fail = [], extra = [] } = {}) => {
+  const asked = [];
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const get = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/sbw.py')) {
+      const a = Date.parse(u.searchParams.get('sts'));
+      const b = Date.parse(u.searchParams.get('ets'));
+      asked.push([u.searchParams.get('sts'), u.searchParams.get('ets')]);
+      if (fail.includes(u.searchParams.get('sts'))) return json({ error: 'unavailable' }, 404);
+      const features = [...ISSUED.map((w) => ({ ...w, issued: w.issued + shift, ends: w.ends + shift })), ...extra].filter((w) => w.issued >= a && w.issued < b).map((w) => ({
+        properties: { significance: 'W', phenomena: 'TO', status: 'NEW', wfo: w.wfo, eventid: w.etn, year: 2026, issue: new Date(w.issued).toISOString(), expire_utc: new Date(w.ends).toISOString() },
+        geometry: { type: 'Polygon', coordinates: [w.polygon] },
+      }));
+      return json({ features });
+    }
+    if (u.pathname.endsWith('/radar.py')) return json({ scans: [] });
+    return json({}, 404); // each warning's statements: not served (shown from the issuance)
+  };
+  return { get, asked };
+};
+const wholeEvent = (shift) => eventOf(ISSUED.map((w) => issuanceLife({ ...w, phen: 'TO', sig: 'W', issued: w.issued + shift, expires: w.ends + shift })));
+const loadWith = (date, standIn) => loadEvent({ date }, { get: standIn.get, loadReports: async () => [], now: Z('2026-12-20T00:00:00Z') });
+atest('an outbreak running past the day it was picked on is followed into the next day, whole', async () => {
+  const shift = -12 * 3600e3; // the outbreak moved to 07:52Z Dec 5 to about 00Z Dec 6: past the Dec 4 window's 12Z end
+  const want = wholeEvent(shift);
+  const st = archiveStandIn(shift);
+  const ev = await loadWith('2026-12-04', st);
+  assert.equal(ev.event.keys.length, want.lives.length);
+  assert.equal(ev.event.start, want.start);
+  assert.equal(ev.event.end, want.end);
+  assert.deepEqual(st.asked.slice(0, 2), [['2026-12-04T00:00Z', '2026-12-05T12:00Z'], ['2026-12-05T12:00Z', '2026-12-06T12:00Z']]);
+  assert.ok(!ev.missing.some((m) => m.what === 'warnings'));
+});
+atest('an outbreak already going when the day begins is followed into the day before', async () => {
+  const want = wholeEvent(0);
+  const st = archiveStandIn(0);
+  const ev = await loadWith('2026-12-06', st); // its window starts 00Z Dec 6, hours into the outbreak
+  assert.equal(ev.event.keys.length, want.lives.length);
+  assert.equal(ev.event.start, want.start);
+  assert.ok(st.asked.some(([a, b]) => a === '2026-12-05T00:00Z' && b === '2026-12-06T00:00Z'));
+});
+atest("a day that can't be loaded isn't guessed at: what was loaded stays, and it's said", async () => {
+  const shift = -12 * 3600e3;
+  const st = archiveStandIn(shift, { fail: ['2026-12-05T12:00Z'] });
+  const ev = await loadWith('2026-12-04', st);
+  const inFirst = wholeEvent(shift).lives.filter((l) => l.issued < Z('2026-12-05T12:00:00Z')).length;
+  assert.equal(ev.event.keys.length, inFirst);
+  const cut = ev.missing.find((m) => m.what === 'warnings');
+  assert.equal(cut.side, 'later');
+  assert.equal(cut.from, Z('2026-12-05T12:00:00Z'));
+  assert.equal(st.asked.filter(([a]) => a === '2026-12-05T12:00Z').length, 1); // not asked again
+});
+atest("a bigger, separate outbreak the next day doesn't take over the one being followed", async () => {
+  const shift = -12 * 3600e3;
+  // Twice as many warnings, 25 degrees west (over 1,000 km clear of it), the next afternoon (made up for this test only).
+  const far = [0, 1].flatMap((n) => ISSUED.map((w) => ({ ...w, wfo: 'XXX', etn: 5000 + n * 1000 + w.etn, issued: w.issued + 6 * 3600e3, ends: w.ends + 6 * 3600e3, polygon: w.polygon.map(([x, y]) => [x - 25, y]) })));
+  const ev = await loadWith('2026-12-04', archiveStandIn(shift, { extra: far }));
+  assert.equal(ev.event.keys.length, wholeEvent(shift).lives.length);
+  assert.ok(ev.event.keys.every((k) => !k.includes('XXX')));
+});
+atest('a day inside the outbreak picked with its own start and end is never extended', async () => {
+  const st = archiveStandIn(0);
+  await loadEvent({ date: '2026-12-05', start: Z('2026-12-05T18:00:00Z'), end: Z('2026-12-06T12:00:00Z') }, { get: st.get, loadReports: async () => [], now: Z('2026-12-20T00:00:00Z') });
+  assert.equal(st.asked.length, 1);
 });
 
 for (const [name, fn] of asyncTests) {

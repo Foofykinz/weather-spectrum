@@ -19,9 +19,25 @@ export const REPLAY_PRESETS = [
   { id: 'detailed', label: 'Detailed Storm Analysis', blurb: 'Every count, the legend and the timeline' },
   { id: 'vertical', label: 'Vertical Social Media Replay', blurb: 'Made for 9:16 first: big type in the safe zones' },
   // (Raw is made for one person: offered only on the owner's own copy (the dev server), never on the site.)
+  { id: 'warnings', label: 'Warnings only, no radar', blurb: 'The tornado warnings on the terrain map, steady (no pulse), the whole event held: no words, no opening or closing' },
   { id: 'raw', local: true, label: 'Raw, radar and warnings only', blurb: 'Only the radar and the tornado warnings: no words, no opening or closing, for your own graphics' },
 ];
 export const REPLAY_SHAPES = ['16x9', '9x16', '1x1', '4x5'];
+// The replay settings a bare preset sets, whatever they were (laid out fresh or switched to).
+export const PRESET_REPLAY = {
+  raw: { playback: { open: 0, close: 0 }, layers: { reports: false } },
+  warnings: { playback: { open: 0, close: 0 }, layers: { radar: false, reports: false }, look: { warnings: { pulse: 'none' } } },
+};
+export function withPresetReplay(preset, replay) {
+  const o = PRESET_REPLAY[preset];
+  if (!o) return replay;
+  return {
+    ...replay,
+    playback: { ...replay.playback, ...o.playback },
+    layers: { ...replay.layers, ...(o.layers || {}) },
+    look: { ...replay.look, ...(o.look ? { warnings: { ...(replay.look?.warnings || {}), ...o.look.warnings } } : {}) },
+  };
+}
 
 const FONT = 'inter';
 const WHITE = '#f8fafc';
@@ -45,7 +61,7 @@ export function viewFor([w, s, e, n], [W, H], pad = 0.12) {
 
 // One preset in one shape: { elements, background, open, close }.
 export function replayComposition(preset, [W, H], info) {
-  if (preset === 'raw') return rawComposition([W, H], info);
+  if (preset === 'raw' || preset === 'warnings') return rawComposition([W, H], info, preset);
   const u = Math.min(W, H) / 1080;
   const landscape = W / H > 1.25;
   const tall = H / W > 1.5;
@@ -187,18 +203,33 @@ export function replayComposition(preset, [W, H], info) {
   return { elements: els, background: { type: 'solid', color: '#05080f' } };
 }
 
+// Leaving a bare preset for another: what it set goes back to the usual (timing from the defaults).
+export function withoutPresetReplay(preset, replay) {
+  const o = PRESET_REPLAY[preset];
+  if (!o) return replay;
+  const layers = { ...replay.layers };
+  for (const k of Object.keys(o.layers || {})) delete layers[k];
+  const warnings = { ...(replay.look?.warnings || {}) };
+  for (const k of Object.keys(o.look?.warnings || {})) delete warnings[k];
+  const playback = { ...replay.playback };
+  for (const k of Object.keys(o.playback || {})) playback[k] = DEFAULT_PLAYBACK[k];
+  return { ...replay, playback, layers, look: { ...replay.look, warnings } };
+}
+
 // Raw: the map alone, the whole frame, held on the event (radar and tornado warnings; no reports,
-// no words, no shades). The playback has no opening or closing (replayDocument). Made tall, the
+// no words, no shades). The playback has no opening or closing (PRESET_REPLAY). Made tall, the
 // camera follows the warnings (a narrow frame can't hold the whole event); otherwise it holds.
-function rawComposition([W, H], info) {
+// Warnings only: the same bare frame on the terrain map, no radar, the warnings steady, never moving.
+function rawComposition([W, H], info, preset = 'raw') {
+  const raw = preset === 'raw';
   const tall = H / W > 1.5;
   const map = newElement('map', {
     name: 'Replay map',
     box: { x: 0, y: 0, w: W, h: H },
     map: {
       view: viewFor(tall && info.core ? info.core : info.box, [W, H], tall ? 0.04 : 0.1),
-      basemap: 'plain', look: null, layers: [], link: null, labels: true, stateLabels: true, roads: false,
-      replay: { layers: {}, camera: { mode: tall ? 'follow' : 'fixed' } },
+      basemap: raw ? 'plain' : 'terrain', look: null, layers: [], link: null, labels: true, stateLabels: true, roads: false,
+      replay: { layers: {}, camera: { mode: raw && tall ? 'follow' : 'fixed' } },
       cityScale: 0.72, cityThin: 2.4,
     },
     style: { radius: 0, stroke: null, strokeW: 0 },
@@ -248,7 +279,7 @@ export function replayDocument(preset, format, info) {
     canvas: { ...doc.canvas, background: main.background },
     variants,
     // (storm: one storm of the event, a tornado warning's key; the data stays the whole day's.)
-    replay: { date: info.date, ...(info.storm ? { storm: info.storm } : {}), preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}), ...(preset === 'raw' ? { open: 0, close: 0 } : {}) }, look: {}, layers: preset === 'raw' ? { reports: false } : {} },
+    replay: withPresetReplay(preset, { date: info.date, ...(info.storm ? { storm: info.storm } : {}), preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}) }, look: {}, layers: {} }),
     replayTemplate: { preset, date: info.date, ...(info.storm ? { storm: info.storm } : {}), ids: main.elements.map((e) => e.id) },
     elements: [tpl, ...main.elements],
   };

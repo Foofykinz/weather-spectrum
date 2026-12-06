@@ -174,10 +174,13 @@ export function clusters(lives, { km = 250, gap = 2 * 3600e3 } = {}) {
 // The event to replay: the largest group, joined by any other group that is close to it in place
 // (its box within `km` of the event's box) and time (starting within `gap` of the event's end, or
 // during it). Returns { lives, box, start, end, left: [groups not included] } so the start panel
-// can say what was left out (and offer it).
-export function eventOf(lives, { km = 400, gap = 3 * 3600e3 } = {}) {
-  const groups = clusters(lives);
-  if (!groups.length) return null;
+// can say what was left out (and offer it). seed (a Set of keys): start from the group holding
+// them instead (an event followed into another day stays that event, however big the next day's).
+export function eventOf(lives, { km = 400, gap = 3 * 3600e3, seed = null } = {}) {
+  const all = clusters(lives);
+  if (!all.length) return null;
+  const first = (seed && all.find((g) => g.lives.some((l) => seed.has(l.key)))) || all[0];
+  const groups = [first, ...all.filter((g) => g !== first)];
   const ev = { ...groups[0], lives: [...groups[0].lives] };
   const left = [];
   const near = (a, b) => {

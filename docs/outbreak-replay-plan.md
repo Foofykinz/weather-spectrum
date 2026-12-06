@@ -59,7 +59,7 @@ Library > Video > History > **Outbreak Replay**. The panel asks for the date, th
 
 ## 6. Presets (each laid out for 16:9, 9:16, 1:1 and 4:5)
 
-Cinematic Outbreak Replay (default), Broadcast Weather Coverage, Minimalist Radar Replay, Detailed Storm Analysis, Vertical Social Media Replay (9:16 first), and Raw (added 2026-12-06 on request: only the radar and the tornado warnings, full frame, no words, reports, opening or closing, for someone to put their own graphics on). Vertical layouts stack: map full-bleed with the clock and counts in the top and bottom safe zones, never a cropped landscape.
+Cinematic Outbreak Replay (default), Broadcast Weather Coverage, Minimalist Radar Replay, Detailed Storm Analysis, Vertical Social Media Replay (9:16 first), Raw (added 2026-12-06 on request: only the radar and the tornado warnings, full frame, no words, reports, opening or closing; made in 9:16 it follows the warnings; offered only on the owner's own copy, the dev server, never on the site), and Warnings only (the public bare preset: the tornado warnings on the terrain map, steady with no pulse, the whole event held, no radar, no words). Switching away from Raw or Warnings only puts back the timing, layers and pulse they set. Vertical layouts stack: map full-bleed with the clock and counts in the top and bottom safe zones, never a cropped landscape.
 
 ## 7. Milestones
 
@@ -77,6 +77,7 @@ Cinematic Outbreak Replay (default), Broadcast Weather Coverage, Minimalist Rada
 - Radar is reflectivity from the national composite: a regional story needs every radar at once, and it is the only archive that gives that in one image per time.
 - No blending of radar scans by default.
 - The region and times are found from the data and always shown, never assumed.
+- A day's event is the 36 hours from 00Z on the date; an outbreak still producing tornado warnings within 3 hours of either edge is followed into the day before or after, up to two days each way (2026-12-06, after the December 5-6 outbreak ran past 12Z Dec 6). The day's own event leads: what another day adds joins it, never replaces it. A day that can't be loaded is never guessed at: what was loaded stays, and the panel and the credit say the event may have run longer. Tested with the saved December 5 records served offline (scripts/test-outbreak.mjs).
 
 ## 9. Not in the first version (and why)
 

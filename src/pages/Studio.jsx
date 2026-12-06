@@ -119,7 +119,7 @@ import { createSiteRadar } from '../studio/tornado/siteRadar';
 import { tornadoDocument, presetsFor as tornadoPresetsFor, TORNADO_PRESETS } from '../studio/tornado/document';
 import { PRODUCT_WORDS } from '../studio/tornado/select';
 import { getStation } from '../radar/stations';
-import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
+import { replayDocument, REPLAY_PRESETS, retime, withPresetReplay, withoutPresetReplay } from '../studio/outbreak/document';
 import { paintTimeline, paintLegend, paintBars, paintStates, paintTimeLegend, binsOf, statesOf as frameStates } from '../studio/outbreak/draw';
 import { CAMERA_MODES as REPLAY_CAMERAS, highlights } from '../studio/outbreak/camera';
 import { LEGENDS } from '../radar/legends';
@@ -1037,11 +1037,13 @@ function StudioEditor({ initial = null }) {
     const mine = kept(next);
     if (mine) return setComp(mine);
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
+    const was = compRef.current.replay?.preset;
     if (!fresh && compRef.current.replay?.date === replayDate && (compRef.current.replay.storm || '') === replayStorm) next.replay = { ...compRef.current.replay, preset };
-    // (Raw has no opening or closing and no reports, whatever they were.)
-    if (preset === 'raw') Object.assign(next.replay, { playback: { ...next.replay.playback, open: 0, close: 0 }, layers: { ...next.replay.layers, reports: false } });
     // (Another storm of the same data: the data's kept copy stays.)
     else if (compRef.current.replay?.date === replayDate && compRef.current.replay.kept && !compRef.current.replay.frame) Object.assign(next.replay, { kept: compRef.current.replay.kept, keptAt: compRef.current.replay.keptAt });
+    // (Raw and Warnings only set their own timing, layers and look; leaving one puts those back.)
+    if (was && was !== preset) next.replay = withoutPresetReplay(was, next.replay);
+    next.replay = withPresetReplay(preset, next.replay);
     setComp(next);
   };
   // Set when you change the data of a piece you've made (not when a template is picked or a
@@ -4230,7 +4232,7 @@ function StudioEditor({ initial = null }) {
       </p>
       {(data.replayEvent?.missing || []).length > 0 && (
         <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
-          Missing from the archive: {data.replayEvent.missing.filter((m) => m.what === 'radar scan').length} radar scan(s){data.replayEvent.missing.some((m) => m.what === 'statements') ? `; statements for ${data.replayEvent.missing.filter((m) => m.what === 'statements').length} warning(s) (shown from their issuance)` : ''}{data.replayEvent.missing.some((m) => m.what === 'reports') ? '; storm reports' : ''}. The credit says so too.
+          Missing from the archive: {data.replayEvent.missing.filter((m) => m.what === 'radar scan').length} radar scan(s){data.replayEvent.missing.some((m) => m.what === 'statements') ? `; statements for ${data.replayEvent.missing.filter((m) => m.what === 'statements').length} warning(s) (shown from their issuance)` : ''}{data.replayEvent.missing.some((m) => m.what === 'reports') ? '; storm reports' : ''}{data.replayEvent.missing.some((m) => m.what === 'warnings') ? '; the warnings of a day the event may run into (it may have run longer than shown)' : ''}. The credit says so too.
         </p>
       )}
     </div>
