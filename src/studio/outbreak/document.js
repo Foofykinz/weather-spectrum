@@ -18,7 +18,8 @@ export const REPLAY_PRESETS = [
   { id: 'minimal', label: 'Minimalist Radar Replay', blurb: 'Radar, warnings and the time. Nothing else' },
   { id: 'detailed', label: 'Detailed Storm Analysis', blurb: 'Every count, the legend and the timeline' },
   { id: 'vertical', label: 'Vertical Social Media Replay', blurb: 'Made for 9:16 first: big type in the safe zones' },
-  { id: 'raw', label: 'Raw, radar and warnings only', blurb: 'Only the radar and the tornado warnings: no words, no opening or closing, for your own graphics' },
+  // (Raw is made for one person: offered only on the owner's own copy (the dev server), never on the site.)
+  { id: 'raw', local: true, label: 'Raw, radar and warnings only', blurb: 'Only the radar and the tornado warnings: no words, no opening or closing, for your own graphics' },
 ];
 export const REPLAY_SHAPES = ['16x9', '9x16', '1x1', '4x5'];
 

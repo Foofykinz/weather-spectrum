@@ -998,8 +998,10 @@ function StudioEditor({ initial = null }) {
       playback: compRef.current.replay?.tornado ? compRef.current.replay.playback : undefined,
     };
   };
-  const startReplay = (preset = isFrame ? framePreset : isTornado ? tornadoPreset : replayPreset, { fresh = false } = {}) => {
+  const startReplay = (pick = isFrame ? framePreset : isTornado ? tornadoPreset : replayPreset, { fresh = false } = {}) => {
     if (!replay) return;
+    // (A preset kept to the owner's own copy is never laid out on the site, whatever asks for it.)
+    const preset = !import.meta.env.DEV && REPLAY_PRESETS.some((p) => p.local && p.id === pick) ? 'cinematic' : pick;
     const any = compRef.current.elements.some((e) => e.type !== 'template');
     if (any) markUser();
     compEditor.state.sel = [];
@@ -4150,7 +4152,7 @@ function StudioEditor({ initial = null }) {
           </button>
         )}
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Replay preset">
-          {REPLAY_PRESETS.map((p) => (
+          {REPLAY_PRESETS.filter((p) => !p.local || import.meta.env.DEV).map((p) => (
             <button key={p.id} type="button" title={p.blurb} className={chip(replayPreset === p.id)} onClick={() => (replayPreset === p.id ? startReplay(p.id) : setReplayPreset(p.id))}>
               {p.label.replace(/ (Outbreak|Weather|Radar|Storm|Social Media) /, ' ').replace(' Replay', '')}
             </button>
