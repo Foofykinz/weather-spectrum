@@ -1,0 +1,181 @@
+// Loading an event from the archives (all from the Iowa Environmental Mesonet, free, open CORS):
+// - the warnings issued in the time range (geojson/sbw.py: issuance polygons),
+// - each warning's full life (json/vtec_event.py: the warning text and every statement),
+// - storm reports (geojson/lsr.geojson, via reports.js),
+// - the radar scan list (json/radar.py, the national reflectivity composite every 5 minutes).
+// Anything that can't be loaded is kept in `missing`, never filled in (plan section 3, rule 6).
+
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
+import { lifeOf, keyOf } from './vtec.js';
+import { uniqueLives, eventOf } from './lifecycle.js';
+
+const IEM = 'https://mesonet.agron.iastate.edu';
+const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
+
+// Run `fn` over items, at most `n` at a time.
+export async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const work = async () => {
+    while (i < items.length) {
+      const k = i++;
+      out[k] = await fn(items[k], k);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, work));
+  return out;
+}
+
+async function getJson(url, { tries = 3, signal, get } = {}) {
+  let err;
+  for (let k = 0; k < tries; k++) {
+    try {
+      const res = await fetchBuffered(url, { timeout: 30000, signal }, get);
+      if (res.ok) return await res.json();
+      err = new Error(`${res.status} from ${url}`);
+      if (res.status < 500 && res.status !== 429) break;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      err = e;
+    }
+    await new Promise((r) => setTimeout(r, 600 * (k + 1)));
+  }
+  throw err;
+}
+
+// The warnings issued between start and end (ms), of the given phenomena ('TO', 'SV', 'FF'), as
+// [{ wfo, phen, sig, etn, year, issued, expires, polygon, pds, emergency }] (issuance only).
+export async function loadIssuances({ start, end, phenomena = ['TO'] }, opts = {}) {
+  const json = await getJson(`${IEM}/geojson/sbw.py?sts=${iso(start)}&ets=${iso(end)}`, opts);
+  const seen = new Set();
+  const out = [];
+  for (const f of json.features || []) {
+    const p = f.properties || {};
+    if (p.significance !== 'W' || !phenomena.includes(p.phenomena) || p.status !== 'NEW') continue;
+    const id = `${p.wfo}.${p.phenomena}.${p.eventid}.${p.year}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ring = f.geometry?.type === 'MultiPolygon' ? f.geometry.coordinates[0]?.[0] : f.geometry?.coordinates?.[0];
+    out.push({
+      wfo: p.wfo,
+      phen: p.phenomena,
+      sig: p.significance,
+      etn: p.eventid,
+      year: p.year,
+      issued: Date.parse(p.issue || p.polygon_begin),
+      expires: Date.parse(p.expire_utc || p.expire),
+      polygon: ring || null,
+      pds: !!p.is_pds,
+      emergency: !!p.is_emergency,
+      tornado: p.tornadotag || null,
+      damage: p.damagetag || null,
+    });
+  }
+  return out.sort((a, b) => a.issued - b.issued);
+}
+
+// A life made from the issuance alone, when the statements can't be read: issued to its original
+// end with its first polygon. Marked `partial` and listed.
+export function issuanceLife(w) {
+  const key = keyOf({ office: w.wfo.length === 3 ? `K${w.wfo}` : w.wfo, phen: w.phen, sig: w.sig, etn: w.etn });
+  return {
+    key,
+    office: w.wfo,
+    phen: w.phen,
+    sig: w.sig,
+    etn: w.etn,
+    issued: w.issued,
+    ends: w.expires,
+    partial: true,
+    steps: [{ at: w.issued, kind: 'issued', polygon: w.polygon, tornado: w.tornado, damage: w.damage, motion: null, ends: w.expires, product: null }],
+    notes: ['statements could not be loaded; shown from the issuance only, to its original end time'],
+  };
+}
+
+// One warning's full life.
+export async function loadLife(w, opts = {}) {
+  const url = `${IEM}/json/vtec_event.py?wfo=${w.wfo}&year=${w.year}&phenomena=${w.phen}&significance=${w.sig}&etn=${w.etn}`;
+  try {
+    const rec = await getJson(url, opts);
+    const life = lifeOf(rec, { wfo: w.wfo, phen: w.phen, sig: w.sig, etn: w.etn });
+    if (!life || !life.steps.length) return issuanceLife(w);
+    return life;
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    return issuanceLife(w);
+  }
+}
+
+// The national composite's scans between start and end: [ms, ...] (every 5 minutes, as archived).
+export async function loadScans({ start, end }, opts = {}) {
+  const json = await getJson(`${IEM}/json/radar.py?operation=list&radar=USCOMP&product=N0Q&start=${iso(start)}&end=${iso(end)}`, opts);
+  return (json.scans || []).map((s) => Date.parse(s.ts)).filter(Number.isFinite).sort((a, b) => a - b);
+}
+
+// Scans the archive should have (every 5 minutes) but doesn't list. Scans of the last 15 minutes
+// before `now` (or after it) may simply not be archived yet: they aren't called missing.
+export function missingScans(scans, start, end, { step = 5 * 60e3, now = Date.now() } = {}) {
+  const have = new Set(scans);
+  const out = [];
+  const last = Math.min(end, now - 15 * 60e3);
+  for (let t = Math.ceil(start / step) * step; t <= last; t += step) if (!have.has(t)) out.push(t);
+  return out;
+}
+
+// A whole day's event: the warnings of the 36 hours from 00Z on `date` (an outbreak running past
+// midnight UTC is kept whole), their lives, the event found among them, and the reports and scans
+// for the event's time (with a margin). onProgress(done, total, what).
+export async function loadEvent({ date, phenomena = ['TO'], start, end, margin = 30 * 60e3 }, { onProgress, signal, get, loadReports, now = Date.now() } = {}) {
+  const opts = { signal, get };
+  // (Loaded when needed, so this module's pure helpers run outside the browser too.)
+  const reportsOf = loadReports || (await import('../reports.js')).loadStormReports;
+  const day0 = Date.parse(`${date}T00:00:00Z`);
+  const from = start ?? day0;
+  const to = end ?? day0 + 36 * 3600e3;
+  onProgress?.(0, 1, 'warnings');
+  const issued = await loadIssuances({ start: from, end: to, phenomena }, opts);
+  let done = 0;
+  const lives = uniqueLives(
+    await pool(issued, 6, async (w) => {
+      const l = await loadLife(w, opts);
+      onProgress?.(++done, issued.length, 'warning statements');
+      return l;
+    }),
+  );
+  // The event is found from the tornado warnings (the story), or from all of them if none.
+  const tor = lives.filter((l) => l.phen === 'TO');
+  const found = eventOf(tor.length ? tor : lives);
+  const evStart = start ?? (found ? found.start : from);
+  const evEnd = end ?? (found ? found.end : to);
+  const keys = new Set((found?.lives || []).map((l) => l.key));
+  // Other hazards' warnings are kept if they fall in the event's time and box.
+  const box = found?.box;
+  const inEvent = (l) =>
+    keys.has(l.key) ||
+    (l.phen !== 'TO' && l.issued < evEnd && (l.ends ?? l.issued) > evStart && (!box || l.steps.some((s) => (s.polygon || []).some(([x, y]) => x >= box[0] - 1 && x <= box[2] + 1 && y >= box[1] - 1 && y <= box[3] + 1))));
+  const range = { start: evStart - margin, end: evEnd + margin };
+  onProgress?.(0, 1, 'reports and radar');
+  const [reports, scans] = await Promise.all([
+    reportsOf({ start: new Date(range.start), end: new Date(range.end) }).catch((e) => ({ error: e.message })),
+    loadScans(range, opts).catch((e) => ({ error: e.message })),
+  ]);
+  const missing = [];
+  for (const l of lives) if (l.partial) missing.push({ what: 'statements', key: l.key, note: l.notes[0] });
+  if (reports.error) missing.push({ what: 'reports', note: reports.error });
+  if (scans.error) missing.push({ what: 'radar list', note: scans.error });
+  else for (const t of missingScans(scans, range.start, range.end, { now })) missing.push({ what: 'radar scan', at: t });
+  return {
+    date,
+    phenomena,
+    loaded: now,
+    // Recent enough that more warnings or statements may still come: the piece says "as of".
+    ongoing: lives.some((l) => l.ends == null || l.ends > now) || to > now - 2 * 3600e3,
+    lives,
+    event: found ? { keys: [...keys], box: found.box, start: evStart, end: evEnd, left: found.left.map((g) => ({ count: g.lives.length, box: g.box, start: g.start, end: g.end, offices: [...new Set(g.lives.map((l) => l.office))] })) } : null,
+    inEvent: lives.filter(inEvent).map((l) => l.key),
+    reports: Array.isArray(reports) ? reports : [],
+    scans: Array.isArray(scans) ? scans : [],
+    range,
+    missing,
+  };
+}

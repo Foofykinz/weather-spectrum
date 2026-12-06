@@ -1,0 +1,256 @@
+// Tests for Outbreak Replay's data (src/studio/outbreak): reading NWS warning products into each
+// warning's life, the warnings in effect over time, the statistics (each warning counted once), the
+// event found from the data, and video time <-> event time. The December 5, 2026 numbers were
+// checked by hand against the products (docs/outbreak-replay-progress.md).
+// Run: node scripts/test-outbreak.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf } from '../src/studio/outbreak/vtec.js';
+import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions } from '../src/studio/outbreak/lifecycle.js';
+import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
+import { missingScans, issuanceLife, pool } from '../src/studio/outbreak/archive.js';
+
+let passed = 0;
+const failures = [];
+const asyncTests = [];
+const test = (name, fn) => {
+  try {
+    fn();
+    passed++;
+  } catch (e) {
+    failures.push([name, e]);
+  }
+};
+const atest = (name, fn) => asyncTests.push([name, fn]);
+
+const FIX = JSON.parse(readFileSync(new URL('./fixtures/outbreak-2026-12-05.json', import.meta.url)));
+const rec = (id) => FIX.records[id];
+const lifeFor = (id) => {
+  const [wfo, etn] = id.split('-');
+  return lifeOf(rec(id), { wfo, phen: 'TO', sig: 'W', etn: +etn });
+};
+const ALL = uniqueLives(Object.keys(FIX.records).map(lifeFor));
+const Z = (s) => Date.parse(s);
+const hm = (ms) => new Date(ms).toISOString().slice(11, 16);
+
+// ---------- Reading products
+test('VTEC times: 261206T1015Z is UTC; 000000T0000Z means unchanged', () => {
+  assert.equal(vtecTime('261206T1015Z'), Z('2026-12-06T10:15:00Z'));
+  assert.equal(vtecTime('000000T0000Z'), null);
+});
+test('LAT...LON over several lines, west longitudes, closed; five-digit longitudes past 100W', () => {
+  const p = readPolygon('LAT...LON 3298 9026 3286 9015 3269 9044\n      3273 9055 3301 10147\nTIME...MOT...LOC');
+  assert.deepEqual(p[0], [-90.26, 32.98]);
+  assert.deepEqual(p[4], [-101.47, 33.01]);
+  assert.deepEqual(p[p.length - 1], p[0]);
+});
+test('TIME...MOT...LOC: time, direction moving from, speed, position', () => {
+  assert.deepEqual(readMotion('TIME...MOT...LOC 0930Z 230DEG 35KT 3281 9051 \n'), { at: '0930', from: 230, kt: 35, points: [[-90.51, 32.81]] });
+});
+test('tags as written: TORNADO...OBSERVED, TORNADO DAMAGE THREAT...CATASTROPHIC; none when absent', () => {
+  assert.deepEqual(readTags('TORNADO...OBSERVED\nTORNADO DAMAGE THREAT...CATASTROPHIC\n'), { tornado: 'OBSERVED', damage: 'CATASTROPHIC' });
+  assert.deepEqual(readTags('MAX HAIL SIZE...1.00 IN'), { tornado: null, damage: null });
+});
+test('a partial cancellation is two segments for one warning: CAN and CON', () => {
+  const s = readProduct(rec('JAN-54').svs.find((x) => x.product_id === '202612060931-KJAN-WWUS54-SVSJAN').text);
+  assert.deepEqual(s.map((x) => [x.key, x.action]), [['KJAN.TO.W.0054', 'CAN'], ['KJAN.TO.W.0054', 'CON']]);
+  assert.equal(s[1].tornado, 'RADAR INDICATED');
+});
+
+// ---------- Lives
+test('OUN 109 (Ada): issued PDS, observed at 01:15Z, back to radar indicated without the PDS tag at 01:28Z, expired 01:44Z', () => {
+  const l = lifeFor('OUN-109');
+  assert.equal(l.key, 'KOUN.TO.W.0109');
+  assert.deepEqual(l.steps.map((s) => [hm(s.at), s.kind, s.tornado, s.damage]), [
+    ['01:07', 'issued', 'RADAR INDICATED', 'CONSIDERABLE'],
+    ['01:15', 'continued', 'OBSERVED', 'CONSIDERABLE'],
+    ['01:28', 'continued', 'RADAR INDICATED', null],
+    ['01:44', 'expired', 'RADAR INDICATED', null],
+  ]);
+  assert.equal(l.ends, Z('2026-12-06T01:45:00Z'));
+});
+test('JAN 54: the partial cancellation keeps the warning going with the CON polygon', () => {
+  const l = lifeFor('JAN-54');
+  const part = l.steps.find((s) => s.kind === 'cancelled-part');
+  assert.ok(part && part.polygon.length > 3);
+  assert.equal(stepAt(l, part.at + 60e3), part);
+});
+test('LZK 40: a correction (RRA) stands for its product', () => {
+  const l = lifeFor('LZK-40');
+  assert.ok(l.steps.some((s) => /-RRA$/.test(s.product)));
+});
+test('a correction replaces the product it corrects (same product, later suffix)', () => {
+  const r = rec('OUN-109');
+  const first = r.svs[0];
+  const wrong = { ...first, text: first.text.replace('TORNADO...OBSERVED', 'TORNADO...RADAR INDICATED') };
+  const l = lifeOf({ report: r.report, svs: [wrong, { ...first, product_id: `${first.product_id}-RRA` }, ...r.svs.slice(1)] }, 'KOUN.TO.W.0109');
+  assert.equal(l.steps[1].tornado, 'OBSERVED');
+  assert.equal(l.steps.length, 4);
+});
+test('FFC 35: an expiry ends the warning at its end time', () => {
+  const l = lifeFor('FFC-35');
+  assert.equal(l.steps[l.steps.length - 1].kind, 'expired');
+  assert.equal(l.ends, Z('2026-12-05T11:15:00Z'));
+  assert.equal(stepAt(l, Z('2026-12-05T11:15:00Z')), null);
+});
+test('a cancellation ends it at the statement time', () => {
+  const l = ALL.find((x) => x.steps.some((s) => s.kind === 'cancelled'));
+  const c = l.steps.find((s) => s.kind === 'cancelled');
+  assert.equal(l.ends, c.at);
+  assert.equal(stepAt(l, c.at), null);
+  assert.ok(stepAt(l, c.at - 1));
+});
+test('every December 5 statement is read: 119 continuations (82 + 37 partial cancellations), 59 cancellations, 20 expiries', () => {
+  const k = {};
+  for (const l of ALL) for (const s of l.steps) k[s.kind] = (k[s.kind] || 0) + 1;
+  assert.deepEqual(k, { issued: 78, continued: 82, 'cancelled-part': 37, cancelled: 22, expired: 20 });
+});
+test("each warning's end matches the archive's own end time, unless cancelled", () => {
+  for (const [id, r] of Object.entries(FIX.records)) {
+    const l = ALL.find((x) => x.key === lifeFor(id).key);
+    if (l.steps.some((s) => s.kind === 'cancelled')) assert.ok(l.ends <= Z(r.utc_expire), id);
+    else assert.equal(l.ends, Z(r.utc_expire), id);
+  }
+});
+
+// ---------- Counting
+test('December 5 (checked by hand): 78 tornado warnings; PDS 4 (OUN 106, 107, 109, SHV 80); observed 21; no emergencies', () => {
+  const s = statsAt(ALL);
+  assert.equal(s.issued, 78);
+  assert.equal(s.pds, 4);
+  assert.equal(s.observed, 21);
+  assert.equal(s.emergencies, 0);
+  const pds = ALL.filter((l) => l.steps.some((x) => x.damage === 'CONSIDERABLE')).map((l) => l.key).sort();
+  assert.deepEqual(pds, ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109', 'KSHV.TO.W.0080']);
+});
+test('a warning is counted once, however many statements and however often it is loaded', () => {
+  const twice = uniqueLives([...ALL, ...Object.keys(FIX.records).map(lifeFor)]);
+  assert.equal(twice.length, 78);
+  assert.equal(statsAt(twice).issued, 78);
+});
+test('tags count as they happen: OUN 109 counts as observed from 01:15Z, not before', () => {
+  const l = [lifeFor('OUN-109')];
+  assert.equal(statsAt(l, Z('2026-12-06T01:14:00Z')).observed, 0);
+  assert.equal(statsAt(l, Z('2026-12-06T01:15:00Z')).observed, 1);
+  assert.equal(statsAt(l, Z('2026-12-06T01:30:00Z')).pds, 1, 'it stays counted after the tag is dropped');
+});
+test('in effect at each minute matches a count of each warning, and the peak is the most at once (12 at 00:13Z)', () => {
+  let peak = 0;
+  for (let t = Z('2026-12-05T10:00:00Z'); t <= Z('2026-12-06T11:00:00Z'); t += 60e3) {
+    const brute = ALL.filter((l) => stepAt(l, t)).length;
+    assert.equal(activeCount(ALL, t).now, brute, new Date(t).toISOString());
+    assert.equal(stateAt(ALL, t).active.length, brute);
+    peak = Math.max(peak, brute);
+  }
+  const s = statsAt(ALL);
+  assert.equal(s.peak, peak);
+  assert.equal(s.peak, 12);
+  assert.equal(hm(s.peakAt), '00:13');
+});
+test('one ending and another starting the same minute are not counted together', () => {
+  const a = { key: 'A', issued: 0, ends: 600e3, steps: [{ at: 0, kind: 'issued' }] };
+  const b = { key: 'B', issued: 600e3, ends: 1200e3, steps: [{ at: 600e3, kind: 'issued' }] };
+  assert.equal(statsAt([a, b]).peak, 1);
+  assert.equal(transitions([a, b])[1].what, 'ended');
+});
+test('statistics before the first warning are zeros', () => {
+  assert.deepEqual(statsAt(ALL, Z('2026-12-05T00:00:00Z')), { issued: 0, active: 0, peak: 0, peakAt: null, pds: 0, emergencies: 0, observed: 0 });
+});
+
+// ---------- The event, from the data
+test('the event: 77 warnings in the southern Plains and lower Mississippi valley, 19:52Z Dec 5 to 10:30Z Dec 6; the Georgia morning warning left out and named', () => {
+  const ev = eventOf(ALL);
+  assert.equal(ev.lives.length, 77);
+  assert.equal(new Date(ev.start).toISOString(), '2026-12-05T19:52:00.000Z');
+  assert.equal(new Date(ev.end).toISOString(), '2026-12-06T10:30:00.000Z');
+  assert.deepEqual(ev.left.map((g) => [g.lives.length, g.lives[0].office]), [[1, 'KFFC']]);
+  assert.deepEqual(ev.box, [-101.47, 31.22, -90.15, 36.5]);
+  const s = statsAt(ev.lives);
+  assert.deepEqual([s.issued, s.pds, s.observed, s.emergencies, s.peak], [77, 4, 20, 0, 12]);
+});
+test('groups are found by place and time: far apart or hours apart are separate', () => {
+  const mk = (key, lon, lat, t) => ({ key, issued: t, ends: t + 1800e3, steps: [{ at: t, polygon: [[lon, lat], [lon + 0.2, lat], [lon, lat + 0.2], [lon, lat]] }] });
+  const g = clusters([mk('a', -97, 35, 0), mk('b', -96, 35, 600e3), mk('c', -84, 34, 0), mk('d', -97, 35, 10 * 3600e3)]);
+  assert.deepEqual(g.map((x) => x.lives.map((l) => l.key).join('')), ['ab', 'c', 'd']);
+});
+
+// ---------- Video time <-> event time
+const PB = { open: 3, replay: 30, close: 5, start: Z('2026-12-05T20:00:00Z'), end: Z('2026-12-06T10:00:00Z') };
+test('the parts: opening, replay, closing; the clock stands at the start during the opening and at the end after', () => {
+  assert.equal(lengthOf(PB), 38);
+  assert.deepEqual([at(PB, 1).part, at(PB, 1).t], ['open', PB.start]);
+  assert.equal(at(PB, 3).part, 'replay');
+  assert.equal(at(PB, 3).t, PB.start);
+  assert.deepEqual([at(PB, 34).part, at(PB, 34).t], ['close', PB.end]);
+});
+test('a steady replay: 14 hours in 30 seconds is 28 minutes a second, and halfway is halfway', () => {
+  assert.ok(Math.abs(minutesPerSecond(PB) - 28) < 1e-9);
+  assert.ok(Math.abs(at(PB, 18).t - (PB.start + 7 * 3600e3)) < 1);
+});
+test('a hold stands the clock still for its length, and the rest speeds up to keep the length', () => {
+  const pb = { ...PB, holds: [{ at: Z('2026-12-06T01:15:00Z'), len: 4 }] };
+  const v = videoAt(pb, Z('2026-12-06T01:15:00Z'));
+  assert.equal(at(pb, v + 2).t, Z('2026-12-06T01:15:00Z'));
+  assert.equal(at(pb, v + 2).hold, true);
+  assert.ok(at(pb, v + 4.01).t > Z('2026-12-06T01:15:00Z'));
+  assert.ok(Math.abs(at(pb, 32.999).t - PB.end) < 60e3);
+  assert.ok(Math.abs(minutesPerSecond(pb) - 840 / 26) < 1e-9);
+});
+test('a slow passage runs at its rate relative to the rest', () => {
+  const pb = { ...PB, slow: [{ from: Z('2026-12-06T00:00:00Z'), to: Z('2026-12-06T02:00:00Z'), rate: 0.25 }] };
+  const a = videoAt(pb, Z('2026-12-06T00:00:00Z'));
+  const b = videoAt(pb, Z('2026-12-06T02:00:00Z'));
+  const c = videoAt(pb, Z('2026-12-06T04:00:00Z'));
+  assert.ok(Math.abs((b - a) / (c - b) - 4) < 1e-6);
+  assert.ok(Math.abs(videoAt(pb, PB.end) - 33) < 1e-6);
+});
+test('video time and event time are inverses through the replay', () => {
+  const pb = { ...PB, holds: [{ at: Z('2026-12-06T00:13:00Z'), len: 3 }], slow: [{ from: Z('2026-12-06T01:00:00Z'), to: Z('2026-12-06T02:00:00Z'), rate: 0.5 }] };
+  const p = plan(pb);
+  for (let t = PB.start; t <= PB.end; t += 17 * 60e3) assert.ok(Math.abs(at(pb, videoAt(pb, t, p), p).t - t) < 1000, new Date(t).toISOString());
+});
+test('holds longer than half the replay are shortened in proportion', () => {
+  const pb = { ...PB, holds: [{ at: PB.start + 3600e3, len: 20 }, { at: PB.start + 7200e3, len: 20 }] };
+  const h = plan(pb).pieces.filter((x) => x.hold);
+  assert.deepEqual(h.map((x) => x.v1 - x.v0), [7.5, 7.5]);
+});
+
+// ---------- Archive helpers
+test('missing radar scans are listed, but not the last 15 minutes (not archived yet) or the future', () => {
+  const s = Z('2026-12-06T09:00:00Z');
+  const have = [s, s + 300e3, s + 900e3];
+  assert.deepEqual(missingScans(have, s, s + 3600e3, { now: s + 1800e3 }).map(hm), ['09:10']);
+});
+test('a warning whose statements cannot be read is drawn from its issuance, marked and explained', () => {
+  const l = issuanceLife({ wfo: 'OUN', phen: 'TO', sig: 'W', etn: 7, issued: 0, expires: 1800e3, polygon: [[0, 0], [1, 0], [0, 1], [0, 0]] });
+  assert.equal(l.key, 'KOUN.TO.W.0007');
+  assert.equal(l.partial, true);
+  assert.equal(l.ends, 1800e3);
+  assert.match(l.notes[0], /issuance only/);
+});
+atest('loading runs a few at a time and keeps the order', async () => {
+  let running = 0;
+  let most = 0;
+  const out = await pool([5, 1, 4, 2, 3, 0], 2, async (x) => {
+    running++;
+    most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, x * 3));
+    running--;
+    return x * 10;
+  });
+  assert.deepEqual(out, [50, 10, 40, 20, 30, 0]);
+  assert.equal(most, 2);
+});
+test('keys are office.phenomenon.significance.number', () => assert.equal(keyOf({ office: 'KSHV', phen: 'TO', sig: 'W', etn: 80 }), 'KSHV.TO.W.0080'));
+
+for (const [name, fn] of asyncTests) {
+  try {
+    await fn();
+    passed++;
+  } catch (e) {
+    failures.push([name, e]);
+  }
+}
+for (const [name, e] of failures) console.log(`FAIL ${name}\n  ${e.message.split('\n').slice(0, 6).join('\n  ')}`);
+console.log(`\n${passed} passed, ${failures.length} failed`);
+process.exit(failures.length ? 1 : 0);
