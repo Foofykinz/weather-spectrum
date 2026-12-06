@@ -24,7 +24,7 @@ export function motionOf(raw) {
   return { at, from, toward, mph, points, dir: SHORT[i], words: mph ? `${POINTS[i]} at ${mph} mph` : 'stationary' };
 }
 
-function insideRings(rings, lon, lat) {
+export function insideRings(rings, lon, lat) {
   let ok = false;
   for (const r of rings) {
     for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
@@ -35,7 +35,7 @@ function insideRings(rings, lon, lat) {
   }
   return ok;
 }
-const ringsOfGeometry = (g) => (!g ? [] : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : []);
+export const ringsOfGeometry = (g) => (!g ? [] : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : []);
 
 // Miles along the storm's motion before it reaches a town (null if it isn't headed
 // there): for one storm point, the town must lie within `width` miles of its track;

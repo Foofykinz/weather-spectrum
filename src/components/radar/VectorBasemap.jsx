@@ -83,11 +83,19 @@ function splitStyle(style) {
   return { below, above };
 }
 
+// Town and city names left out (state and country names stay), for maps that
+// draw their own town labels (the broadcast's warning screen: TownLabels).
+const withoutTownNames = (style) => ({
+  ...style,
+  layers: style.layers.filter((l) => !(l['source-layer'] === 'place' && !/state|country|continent/.test(l.id))),
+});
+
 // split=false draws the whole style in one layer (labels under the radar). Used
 // in multi-panel views to halve the number of WebGL contexts per panel.
 // theme: 'dark' (default), 'light' (OpenFreeMap Positron, recolored: see slateStyle)
 // or 'terrain' (satellite imagery with counties and highways: see radar/terrainStyle).
-export default function VectorBasemap({ labelsPane, onError, split = true, theme = 'dark' }) {
+// places=false leaves out the town and city names.
+export default function VectorBasemap({ labelsPane, onError, split = true, theme = 'dark', places = true }) {
   const map = useMap();
 
   useEffect(() => {
@@ -112,7 +120,7 @@ export default function VectorBasemap({ labelsPane, onError, split = true, theme
         if (cancelled) return;
         maplibre.setWorkerUrl(workerUrl);
 
-        const styled =
+        const themed =
           theme === 'light'
             ? slateStyle(style)
             : theme === 'terrain'
@@ -120,6 +128,7 @@ export default function VectorBasemap({ labelsPane, onError, split = true, theme
               : theme === 'night'
                 ? nightStyle(style)
                 : style;
+        const styled = places ? themed : withoutTownNames(themed);
         const { below, above } = theme === 'terrain' ? splitPlain(styled) : splitStyle(styled);
         const common = { interactive: false, attributionControl: false };
         if (split) {
@@ -163,7 +172,7 @@ export default function VectorBasemap({ labelsPane, onError, split = true, theme
       map.attributionControl?.removeAttribution(USGS_ATTRIBUTION);
       map.attributionControl?.removeAttribution(NASA_ATTRIBUTION);
     };
-  }, [map, labelsPane, split, theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [map, labelsPane, split, theme, places]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }

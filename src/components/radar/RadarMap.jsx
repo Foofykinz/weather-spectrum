@@ -704,6 +704,8 @@ export default function RadarMap({
   stormsRadar = null, // only this radar's detections (single-radar view)
   stormsTimes, // all loop frame times, preloaded
   overlay, // GeoJSON features with their own fill/stroke colors (e.g. SPC outlooks)
+  places = true, // the basemap's own town names (off when the page draws its own)
+  children, // extra map layers (react-leaflet children)
 }) {
   const [loopShown, setLoopShown] = useState(false);
   const loopShownTimer = useRef(0);
@@ -728,7 +730,7 @@ export default function RadarMap({
     >
       <Panes />
       {mapRef && <MapHandle mapRef={mapRef} />}
-      <VectorBasemap labelsPane="labels" onError={onBasemapError} split={splitBasemap} theme={basemap} />
+      <VectorBasemap labelsPane="labels" onError={onBasemapError} split={splitBasemap} theme={basemap} places={places} />
       {animation && (
         <AnimationLayers
           specs={animation.specs}
@@ -763,6 +765,7 @@ export default function RadarMap({
       {(warnings || watches) && <WarningsLayer frame={warningsFrame} onStatus={onWarningsStatus} live={liveOverlays} warnings={warnings} watches={watches} />}
       {storms && <StormsLayer time={stormsTime} times={stormsTimes} radar={stormsRadar} live={liveOverlays} />}
       {overlay?.length > 0 && <GeoOverlay features={overlay} />}
+      {children}
       <MapSync group={syncGroup} />
       <AutoResize />
       {primary && <ViewWatcher onViewChange={onViewChange} />}

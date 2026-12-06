@@ -30,14 +30,7 @@ import { DraftBar, TemplatesPanel } from '../PostMemory';
 import { useMarkEditor } from '../MarkEditor';
 import { videoType, recordVideo } from '../../radar/video';
 import { arrivalsOf } from '../../warnings/facts';
-
-// Town list for arrival times (cities and towns with their coordinates), loaded once when first needed.
-let townsP = null;
-const loadTowns = () =>
-  (townsP ||= Promise.all(['/data/cities.json', '/data/towns.json'].map((u) => fetch(u).then((r) => (r.ok ? r.json() : [])))).then(([a, b]) => [...a, ...b]).catch(() => {
-    townsP = null;
-    return [];
-  }));
+import { loadTowns } from '../../warnings/towns';
 import BrandPanel from '../BrandPanel';
 import { useBrand } from '../../brand/brand';
 import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../utils/saveFile';
@@ -154,7 +147,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
   const [showArrivals, setShowArrivals] = useState(true);
   const wantsTowns = !base.past && inView.warnings.some((w) => w.motion);
   useEffect(() => {
-    if (wantsTowns && !towns) loadTowns().then(setTowns);
+    if (wantsTowns && !towns) loadTowns().then((t) => setTowns(t || false)); // false: the town list didn't load
   }, [wantsTowns]); // eslint-disable-line react-hooks/exhaustive-deps
   const openedAt = useMemo(() => new Date(), []);
   const arrivals = useMemo(() => {
@@ -612,7 +605,7 @@ export default function PostMaker({ snap, base, makeVideoFrames, onClose }) {
                 </label>
                 <label className="flex items-center gap-1.5" title="Estimated times the storm reaches the towns in its path, from the warning's NWS storm motion">
                   <input type="checkbox" checked={showArrivals && !!arrivals} onChange={(e) => setShowArrivals(e.target.checked)} disabled={!arrivals} /> Arrival times
-                  {!arrivals && <span className="text-slate-500">({base.past ? 'live warnings only' : !top?.motion ? 'needs a warning with a storm motion' : !towns ? 'loading' : 'no towns ahead of the storm'})</span>}
+                  {!arrivals && <span className="text-slate-500">({base.past ? 'live warnings only' : !top?.motion ? 'needs a warning with a storm motion' : towns === false ? "the town list didn't load" : !towns ? 'loading' : 'no towns ahead of the storm'})</span>}
                 </label>
               </div>
                   </div>

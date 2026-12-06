@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { workerClient } from '../src/radar/workerClient.js';
 import { parseDiscussion, textsByNumber, fetchDiscussions, discussionsAt } from '../src/radar/mesoscale.js';
 import { motionOf, arrivalsOf } from '../src/warnings/facts.js';
+import { nwsPlaces, clockOn, motionFromText, pathTowns, townsInside } from '../src/broadcast/event.js';
 
 let passed = 0;
 const failures = [];
@@ -236,6 +237,99 @@ test('warning facts: arrival times for towns in the warning and in the path, soo
   const l = arrivalsOf(line, [['Between', 'AL', -87.8, 30.45, 900]], { now: at });
   assert.equal(l.list.length, 1);
   assert.ok(Math.abs(l.list[0].minutes - 36) <= 2, `${l.list[0].minutes}`);
+});
+
+// Broadcast warning screen: the towns in the path (src/broadcast/event.js).
+const TOR_TEXT = `* At 438 PM CDT, a confirmed tornado was located near Moore, moving
+  northeast at 30 mph.
+
+  HAZARD...Damaging tornado.
+
+  SOURCE...Radar confirmed tornado.
+
+* This tornado will be near...
+  Norman around 445 PM CDT.
+  Noble and St. Joseph around 455 PM CDT.
+
+Other locations in the path of this tornado include Lexington, Purcell,
+and Interstate 35 near mile marker 100.
+
+TIME...MOT...LOC 2138Z 234DEG 26KT 3530 9741`;
+test('broadcast path: places and times quoted from the NWS warning, roads left out', () => {
+  const p = nwsPlaces(TOR_TEXT);
+  assert.deepEqual(p.timed, [
+    { name: 'Norman', time: '4:45 PM CDT' },
+    { name: 'Noble', time: '4:55 PM CDT' },
+    { name: 'St. Joseph', time: '4:55 PM CDT' },
+  ]);
+  assert.deepEqual(p.named, ['Lexington', 'Purcell']);
+  assert.deepEqual(nwsPlaces('* Locations impacted include...\n  Oklahoma City, Midwest City, Del City and Moore.').named, ['Oklahoma City', 'Midwest City', 'Del City', 'Moore']);
+  assert.deepEqual(nwsPlaces(''), { timed: [], named: [] });
+  assert.deepEqual(nwsPlaces('At 438 PM CDT, a severe thunderstorm was located near Moore.'), { timed: [], named: [] });
+});
+test('broadcast path: NWS clock times and the TIME...MOT...LOC line read as UTC', () => {
+  assert.equal(clockOn('4:50 PM CDT', '2026-05-06T21:40:00Z').toISOString(), '2026-05-06T21:50:00.000Z');
+  // A statement at 11:50 PM CST naming 12:10 AM: the next day.
+  assert.equal(clockOn('12:10 AM CST', '2026-12-06T05:50:00Z').toISOString(), '2026-12-06T06:10:00.000Z');
+  assert.equal(clockOn('11:55 PM CST', '2026-12-06T05:50:00Z').toISOString(), '2026-12-06T05:55:00.000Z');
+  assert.equal(clockOn('4:50 PM XYZ', '2026-05-06T21:40:00Z'), null);
+  const m = motionFromText(TOR_TEXT, '2026-05-06T21:40:00Z');
+  assert.equal(m.at.toISOString(), '2026-05-06T21:38:00.000Z');
+  assert.equal(m.toward, 54);
+  assert.equal(m.mph, 30);
+  assert.deepEqual(m.points, [[-97.41, 35.3]]);
+  // Storm time 2358Z in a product issued 0002Z the next day.
+  assert.equal(motionFromText('TIME...MOT...LOC 2358Z 270DEG 30KT 3500 10123', '2026-05-07T00:02:00Z').at.toISOString(), '2026-05-06T23:58:00.000Z');
+  assert.deepEqual(motionFromText('TIME...MOT...LOC 2358Z 270DEG 30KT 3500 10123', '2026-05-07T00:02:00Z').points, [[-101.23, 35]]);
+  assert.equal(motionFromText('no motion line', '2026-05-07T00:02:00Z'), null);
+  assert.equal(motionFromText(TOR_TEXT, null), null);
+});
+test('broadcast path: best source first (NWS times, estimate, NWS names, towns inside), passed times dropped', () => {
+  const geometry = { type: 'Polygon', coordinates: [[[-97.6, 35.1], [-97.0, 35.1], [-97.0, 35.5], [-97.6, 35.5], [-97.6, 35.1]]] };
+  const towns = [
+    ['Norman', 'OK', -97.44, 35.22, 128000],
+    ['Noble', 'OK', -97.39, 35.14, 7000],
+    ['Ahead', 'OK', -97.2, 35.42, 900], // about 13 miles northeast of 35.30,-97.41, on a 54-degree track
+    ['Far Away', 'OK', -95.0, 35.3, 50000], // outside the warning
+  ];
+  const sent = '2026-05-06T21:40:00Z';
+  const w = { geometry, sent, ends: '2026-05-06T22:30:00Z' };
+  // 1. The warning's own times, with the state from the matching Census town.
+  const a = pathTowns(w, TOR_TEXT, towns, { now: new Date('2026-05-06T21:41:00Z'), valid: sent });
+  assert.equal(a.kind, 'nws-times');
+  assert.deepEqual(a.items[0], { name: 'Norman', state: 'OK', time: '4:45 PM CDT' });
+  assert.equal(a.items[2].state, null); // St. Joseph isn't a town inside this warning
+  // Once Norman's time has passed, it drops off.
+  assert.deepEqual(pathTowns(w, TOR_TEXT, towns, { now: new Date('2026-05-06T21:50:00Z'), valid: sent }).items.map((t) => t.name), ['Noble', 'St. Joseph']);
+  // 2. All NWS times passed: the places the NWS names; a named Census town the storm
+  // is heading for gets an estimated time from the motion line (replay text) and comes first.
+  const named = TOR_TEXT.replace('Lexington, Purcell', 'Lexington, Ahead, Purcell');
+  const b = pathTowns(w, named, towns, { now: new Date('2026-05-06T22:00:00Z'), valid: sent });
+  assert.equal(b.kind, 'nws');
+  assert.deepEqual(b.items.map((t) => t.name), ['Ahead', 'Lexington', 'Purcell']);
+  assert.ok(b.items[0].eta instanceof Date);
+  assert.equal(b.items[0].state, 'OK');
+  assert.equal(b.items[1].eta, undefined);
+  // No motion that's recent enough: the NWS names, no estimates.
+  const c = pathTowns(w, named, towns, { now: new Date('2026-05-06T22:20:00Z'), valid: sent });
+  assert.deepEqual(c.items.map((t) => [t.name, !!t.eta]), [['Lexington', false], ['Ahead', false], ['Purcell', false]]);
+  // 3. Nothing named, a storm motion: the Census towns ahead, estimated.
+  const est = pathTowns(w, 'TIME...MOT...LOC 2138Z 234DEG 26KT 3530 9741', towns, { now: new Date('2026-05-06T22:00:00Z'), valid: sent });
+  assert.equal(est.kind, 'estimate');
+  assert.deepEqual(est.items.map((t) => t.name), ['Ahead']);
+  // 4. Nothing named: the largest Census towns inside the polygon.
+  const d = pathTowns(w, 'At 438 PM CDT, a severe thunderstorm was located near Norman.', towns, { now: new Date('2026-05-06T21:41:00Z') });
+  assert.equal(d.kind, 'inside');
+  assert.deepEqual(d.items.map((t) => t.name), ['Norman', 'Noble', 'Ahead']);
+  // The town list didn't load and the warning names nothing: nothing to list (not "no towns").
+  assert.equal(pathTowns(w, 'no places', null, { now: new Date('2026-05-06T21:41:00Z') }), null);
+  // max and "more".
+  const e = pathTowns(w, '* Locations impacted include...\n  A, B, C, D, E, F, G and H.', towns, { now: new Date('2026-05-06T21:41:00Z'), max: 6 });
+  assert.equal(e.items.length, 6);
+  assert.equal(e.more, 2);
+  // townsInside: largest first, outside left out.
+  assert.deepEqual(townsInside(towns, geometry).map((t) => t[0]), ['Norman', 'Noble', 'Ahead']);
+  assert.deepEqual(townsInside(null, geometry), []);
 });
 test("mesoscale: the service's placeholder when none are in effect isn't drawn", async () => {
   const none = { features: [{ properties: { name: 'NoArea', folderpath: null, popupinfo: null }, geometry: { type: 'Polygon', coordinates: [[[-97.71, 39.922], [-97.711, 39.922], [-97.711, 39.923], [-97.71, 39.922]]] } }] };

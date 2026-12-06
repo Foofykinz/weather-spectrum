@@ -6,11 +6,15 @@ import { useArchive, loadArchive } from '../../radar/archive';
 import { nearestStation } from '../../radar/stations';
 import { stormsAt, subscribeStorms, selectStorms, compassOf } from '../../radar/providers/storms';
 import { warningName, bannerText, bannerTime, zoneForStation } from '../../radar/post';
-import { boundsOf, narration, pastDetails } from '../../broadcast/event';
+import { boundsOf, narration, pastDetails, pathTowns } from '../../broadcast/event';
+import { loadTowns } from '../../warnings/towns';
+import TownLabels from '../radar/TownLabels';
 
 // One warning on screen during event mode: the nearest radar zoomed to the
 // warning, reflectivity (and velocity beside it for tornado warnings), a
-// banner, and narration quoted from the NWS warning text.
+// banner, the towns in the path, and narration quoted from the NWS warning text.
+// The map is the terrain basemap with roads, county lines and highway shields
+// drawn above the radar, and our own large town names (TownLabels) on top.
 // replay: a Date to show a past moment instead of live data.
 
 const REF = getProduct('site-reflectivity');
@@ -34,7 +38,7 @@ function useRadarLoop(product, station, tilt, end, live, enabled = true) {
   return { frames, latest, stillTime };
 }
 
-function Pane({ product, loop, index, station, label, initialView, mapRef, group, replay, width, tz }) {
+function Pane({ product, loop, index, station, label, initialView, mapRef, group, replay, width, tz, towns }) {
   const specs = useMemo(() => loop?.frames?.map((f) => f.layer), [loop?.frames]);
   const i = specs ? Math.min(index, specs.length - 1) : 0;
   const scan = loop?.frames ? loop.frames[i] : loop?.latest;
@@ -62,8 +66,11 @@ function Pane({ product, loop, index, station, label, initialView, mapRef, group
         embed
         syncGroup={group}
         mapRef={mapRef}
-        splitBasemap={false}
-      />
+        basemap="terrain"
+        places={false}
+      >
+        <TownLabels towns={towns?.list} geometry={towns?.geometry} path={towns?.path} color={towns?.color} />
+      </RadarMap>
       <div className="pointer-events-none absolute top-[92px] left-4 z-[600] bg-[#0c1638]/85 px-3 py-1 text-[24px] font-semibold text-slate-100" style={shadow}>
         {label} &middot; {station.icao}
         {scan ? ` · ${scan.validTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined, timeZoneName: 'short' })}` : ' · loading'}
@@ -132,6 +139,24 @@ export default function EventView({ warning, list, index, replay, width, height 
     return () => clearInterval(id);
   }, [nFrames, ref?.frames]);
   const [details, setDetails] = useState(null); // replay: text + counties from IEM
+  // Census town list (warnings/towns.js): null while loading or if it didn't load.
+  const [towns, setTowns] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    loadTowns().then((t) => alive && setTowns(t));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // "Now" for the path list: the replay moment, or the clock (every 30 s, so
+  // towns the storm has passed drop off).
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => {
+    if (replay) return undefined;
+    const id = setInterval(() => setClock(new Date()), 30000);
+    return () => clearInterval(id);
+  }, [replay]);
+  const now = replay?.time || clock;
   const [storms, setStorms] = useState([]);
 
   const state = (warning.area || '').match(/,\s*([A-Z]{2})\b/)?.[1] || station.state;
@@ -140,7 +165,8 @@ export default function EventView({ warning, list, index, replay, width, height 
   // Frame the warning polygon.
   useEffect(() => {
     const map = mapRef.current;
-    if (map) map.fitBounds(box, { padding: [120, 120], maxZoom: 10, animate: false });
+    // Room at the bottom for the path list and the NWS quote.
+    if (map) map.fitBounds(box, { paddingTopLeft: [120, 130], paddingBottomRight: [120, 330], maxZoom: 10, animate: false });
   }, [box, ref?.latest ? 1 : 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -163,14 +189,30 @@ export default function EventView({ warning, list, index, replay, width, height 
   }, [station, box, replay]);
 
   const w = details?.area ? { ...warning, area: details.area } : warning;
-  const lines = narration(details?.text ?? warning.text);
+  const text = details?.text ?? warning.text;
+  const lines = narration(text);
+  const path = useMemo(
+    () => pathTowns(warning, text, towns, { now, valid: details?.valid || null }),
+    [warning, text, towns, now, details?.valid]
+  );
+  const pathNote = path && {
+    'nws-times': 'Times from the NWS warning',
+    estimate: 'Estimated arrival from the NWS storm motion',
+    nws: path.items.some((t) => t.eta) ? 'Named in the NWS warning · ~ estimated arrival from its storm motion' : 'Named in the NWS warning',
+    inside: 'Largest towns inside the warning (US Census)',
+  }[path.kind];
+  const mapTowns = useMemo(
+    () => ({ list: towns, geometry: warning.geometry, path: path ? path.items.map((t) => t.name) : [], color: warning.type.color }),
+    [towns, warning, path]
+  );
   // A short strip: where the storm is and how it moves, hazard and source on
   // one line, and the towns in its path. (The long impact text is left out.)
   const get = (label) => lines.find((l) => l.label === label)?.text;
   const shown = [
     get('Storm') && { label: 'Storm', text: get('Storm') },
     (get('Hazard') || get('Source')) && { label: 'Hazard', text: [get('Hazard'), get('Source') && `Source: ${get('Source')}`].filter(Boolean).join('  ·  ') },
-    get('In the path') && { label: 'In the path', text: get('In the path') },
+    // The NWS's own list is shown above as the path list; otherwise quote it here.
+    get('In the path') && !(path && (path.kind === 'nws' || path.kind === 'nws-times')) && { label: 'In the path', text: get('In the path') },
   ].filter(Boolean);
   const top = storms.find((s) => s.tvs) || storms.find((s) => s.meso) || storms[0];
   const detection = top
@@ -185,11 +227,11 @@ export default function EventView({ warning, list, index, replay, width, height 
   return (
     <div className="absolute inset-0" style={{ width, height }}>
       <div className="flex h-full">
-        <Pane product={REF} loop={ref} index={frameIdx} station={station} label="Reflectivity" initialView={initialView} mapRef={mapRef} group={group} replay={replay} tz={tz} width={split ? width / 2 : width} />
+        <Pane product={REF} loop={ref} index={frameIdx} station={station} label="Reflectivity" initialView={initialView} mapRef={mapRef} group={group} replay={replay} tz={tz} towns={mapTowns} width={split ? width / 2 : width} />
         {split && (
           <>
             <div className="h-full w-[4px] bg-[#0b1530]" />
-            <Pane product={VEL} loop={vel} index={frameIdx} station={station} label="Velocity" initialView={initialView} group={group} replay={replay} tz={tz} width={width / 2 - 4} />
+            <Pane product={VEL} loop={vel} index={frameIdx} station={station} label="Velocity" initialView={initialView} group={group} replay={replay} tz={tz} towns={mapTowns} width={width / 2 - 4} />
           </>
         )}
       </div>
@@ -222,9 +264,34 @@ export default function EventView({ warning, list, index, replay, width, height 
         </div>
       )}
 
+      <div className="absolute bottom-[56px] left-6 right-6 z-[700] flex flex-col gap-2">
+      {/* Towns in the path */}
+      {path && (
+        <div key={`path-${warning.id}`} className="ws-bc-line flex items-stretch bg-[#0c1638]/90" style={shadow}>
+          <div className="flex items-center px-5 text-[28px] font-extrabold uppercase leading-none tracking-wide" style={{ background: color, color: dark ? '#0b1530' : '#fff' }}>
+            {path.kind === 'inside' ? 'In the warning' : 'In the path'}
+          </div>
+          <div className="flex flex-1 flex-wrap items-baseline gap-x-7 gap-y-1 px-5 py-2">
+            {path.items.map((t) => (
+              <span key={t.name} className="whitespace-nowrap">
+                <span className="text-[34px] font-bold text-white">{t.name}</span>
+                {t.state && <span className="text-[20px] font-semibold text-slate-300"> {t.state}</span>}
+                {t.time && <span className="text-[24px] font-semibold text-sky-300"> {t.time.replace(/ [A-Z]{3,4}$/, '')}</span>}
+                {t.eta && <span className="text-[24px] font-semibold text-sky-300"> ~{t.eta.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined })}</span>}
+              </span>
+            ))}
+            {path.more > 0 && <span className="text-[22px] font-semibold text-slate-300">+{path.more} more</span>}
+          </div>
+          <div className="flex max-w-[260px] items-end px-4 pb-2 text-right text-[16px] leading-tight text-slate-400">
+            {pathNote}
+            {path.kind === 'nws-times' && path.items[0]?.time ? ` (${path.items[0].time.match(/[A-Z]{3,4}$/)?.[0]})` : ''}
+          </div>
+        </div>
+      )}
+
       {/* Narration: quoted from the NWS warning */}
       {(shown.length > 0 || detection) && (
-        <div key={warning.id} className="absolute bottom-[56px] left-6 right-6 z-[700] bg-[#0c1638]/90 px-5 py-3" style={{ borderLeft: `8px solid ${color}`, ...shadow }}>
+        <div key={warning.id} className="bg-[#0c1638]/90 px-5 py-3" style={{ borderLeft: `8px solid ${color}`, ...shadow }}>
           <div className="mb-1 text-[18px] font-bold uppercase tracking-wide text-sky-300">From the National Weather Service warning</div>
           {shown.map((l, i) => (
             <div key={l.label} className="ws-bc-line mb-1 text-[25px] leading-snug text-white" style={{ animationDelay: `${0.4 + i * 1.2}s` }}>
@@ -240,6 +307,7 @@ export default function EventView({ warning, list, index, replay, width, height 
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
