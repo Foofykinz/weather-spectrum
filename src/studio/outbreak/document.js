@@ -187,7 +187,8 @@ export function replayComposition(preset, [W, H], info) {
 }
 
 // Raw: the map alone, the whole frame, held on the event (radar and tornado warnings; no reports,
-// no words, no shades). The playback has no opening or closing (replayDocument).
+// no words, no shades). The playback has no opening or closing (replayDocument). Made tall, the
+// camera follows the warnings (a narrow frame can't hold the whole event); otherwise it holds.
 function rawComposition([W, H], info) {
   const tall = H / W > 1.5;
   const map = newElement('map', {
@@ -196,7 +197,7 @@ function rawComposition([W, H], info) {
     map: {
       view: viewFor(tall && info.core ? info.core : info.box, [W, H], tall ? 0.04 : 0.1),
       basemap: 'plain', look: null, layers: [], link: null, labels: true, stateLabels: true, roads: false,
-      replay: { layers: {}, camera: { mode: 'fixed' } },
+      replay: { layers: {}, camera: { mode: tall ? 'follow' : 'fixed' } },
       cityScale: 0.72, cityThin: 2.4,
     },
     style: { radius: 0, stroke: null, strokeW: 0 },

@@ -381,6 +381,7 @@ test('Raw: the radar and the tornado warnings only, the whole frame, in every sh
     const [w, h] = SIZES[f];
     assert.deepEqual(els[0].box, { x: 0, y: 0, w, h });
     assert.equal(doc.replay.layers.reports, false);
+    assert.equal(els[0].map.replay.camera.mode, f === '9x16' ? 'follow' : 'fixed', f);
     assert.equal(doc.replay.playback.open, 0);
     assert.equal(doc.replay.playback.close, 0);
   }
