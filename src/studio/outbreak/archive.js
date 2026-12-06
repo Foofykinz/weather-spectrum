@@ -199,7 +199,9 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
     found = findEvent(seed);
   }
   const evStart = start ?? (found ? found.start : from);
-  const evEnd = end ?? (found ? found.end : to);
+  // (Never past the time the warnings were loaded through: a warning issued after it isn't known,
+  // so a replay running on would show that time without it.)
+  const evEnd = end ?? Math.min(found ? found.end : to, to, now);
   const keys = new Set((found?.lives || []).map((l) => l.key));
   // Other hazards' warnings are kept if they fall in the event's time and box.
   const box = found?.box;

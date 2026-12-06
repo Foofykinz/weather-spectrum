@@ -983,6 +983,15 @@ atest("a bigger, separate outbreak the next day doesn't take over the one being 
   assert.equal(ev.event.keys.length, wholeEvent(shift).lives.length);
   assert.ok(ev.event.keys.every((k) => !k.includes('XXX')));
 });
+atest('a replay never runs past the time its warnings were loaded through', async () => {
+  // The next day can't be loaded: warnings issued after 12Z aren't known, so the replay stops at 12Z
+  // even though some loaded warnings were still in effect then.
+  const shift = -12 * 3600e3;
+  const ev = await loadWith('2026-12-04', archiveStandIn(shift, { fail: ['2026-12-05T12:00Z'] }));
+  const edge = Z('2026-12-05T12:00:00Z');
+  assert.equal(ev.event.end, edge);
+  assert.ok(ev.lives.some((l) => ev.event.keys.includes(l.key) && l.ends > edge));
+});
 atest('a day inside the outbreak picked with its own start and end is never extended', async () => {
   const st = archiveStandIn(0);
   await loadEvent({ date: '2026-12-05', start: Z('2026-12-05T18:00:00Z'), end: Z('2026-12-06T12:00:00Z') }, { get: st.get, loadReports: async () => [], now: Z('2026-12-20T00:00:00Z') });
