@@ -8,7 +8,7 @@
 // from the Iowa Environmental Mesonet archive of the same NWS products (it
 // keeps every polygon update with the minutes it was valid); watch areas are
 // rebuilt from the NWS API's message history.
-import { archiveFetch } from '../savedData';
+import { archiveFetch } from '../savedData.js';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 const NWS = 'https://api.weather.gov/alerts';
@@ -301,28 +301,96 @@ export async function loadHistory(times, signal) {
 }
 
 // ---------- live store
+//
+// Warnings, watches and the county outlines are separate streams (production hardening, December
+// 2026): one failing never holds back or throws away another's update. Each stream says when it
+// last succeeded (lastSuccess), the newest NWS message time in it (dataTime), whether its last try
+// failed (status 'error', error, failures in a row). A stream that fails keeps its last list, minus
+// anything whose end time has passed: an expired warning is never shown as in effect, whatever the
+// feed is doing. Kept for existing readers: `updated` (the warnings' last success) and `error` (the
+// first stream error).
+//
+// state: { warnings, watches, shapes, updated, error, streams: { warnings, watches, shapes } }
 
-let state = { warnings: [], watches: [], shapes: null, updated: null, error: null };
+export const STALE_MS = 5 * 60e3; // a stream not refreshed this long is not current
+const stream = () => ({ status: 'idle', lastSuccess: null, lastAttempt: null, dataTime: null, error: null, failures: 0 });
+export const emptyLiveState = () => ({ warnings: [], watches: [], shapes: null, updated: null, error: null, streams: { warnings: stream(), watches: stream(), shapes: stream() } });
+
+const endOf = (x) => Date.parse(x.ends);
+const notEnded = (now) => (x) => !(endOf(x) <= now); // (an end time that can't be read is kept)
+
+// Anything whose end time has passed, taken out (when the feed can't be read, nothing else does it).
+export function pruneExpired(s, now = Date.now()) {
+  const warnings = s.warnings.filter(notEnded(now));
+  const watches = s.watches.filter(notEnded(now));
+  return warnings.length === s.warnings.length && watches.length === s.watches.length ? s : { ...s, warnings, watches };
+}
+
+// The next state from one poll's outcomes ({ status: 'fulfilled', value } | { status: 'rejected',
+// reason } per stream, as Promise.allSettled gives them; shapes may be undefined: not asked).
+export function nextLiveState(prev, { warnings, watches, shapes }, now = Date.now()) {
+  const at = new Date(now);
+  const next = { ...prev, streams: { ...prev.streams } };
+  const settle = (name, r, apply) => {
+    if (!r) return;
+    const was = prev.streams[name];
+    if (r.status === 'fulfilled') {
+      apply(r.value);
+      const sent = Array.isArray(r.value) ? r.value.map((x) => Date.parse(x.sent)).filter(Number.isFinite) : [];
+      next.streams[name] = { status: 'ok', lastSuccess: at, lastAttempt: at, dataTime: sent.length ? new Date(Math.max(...sent)) : was.dataTime, error: null, failures: 0 };
+    } else next.streams[name] = { ...was, status: 'error', lastAttempt: at, error: r.reason, failures: was.failures + 1 };
+  };
+  settle('warnings', warnings, (v) => (next.warnings = v));
+  settle('watches', watches, (v) => (next.watches = v));
+  settle('shapes', shapes, (v) => (next.shapes = v));
+  next.updated = next.streams.warnings.lastSuccess;
+  next.error = next.streams.warnings.error || next.streams.watches.error || next.streams.shapes.error || null;
+  return pruneExpired(next, now);
+}
+
+// Whether the warnings shown are current: read successfully within STALE_MS. (Not current: never
+// say "none in effect"; the list may be out of date.) States without streams (loop frames) are
+// what they are.
+export const warningsCurrent = (s, now = Date.now()) => (s?.streams ? s.streams.warnings.status === 'ok' && now - s.streams.warnings.lastSuccess.getTime() < STALE_MS : !!s && !s.error);
+
+let state = emptyLiveState();
 const listeners = new Set();
 let timer = null;
+let pruneTimer = null;
 let controller = null;
+
+const publish = () => {
+  listeners.forEach((fn) => fn(state));
+  schedulePrune();
+};
+// When the next warning or watch ends, it's taken off (and everyone told), even between polls.
+function schedulePrune() {
+  clearTimeout(pruneTimer);
+  if (!listeners.size) return;
+  const now = Date.now();
+  const ends = [...state.warnings, ...state.watches].map(endOf).filter((t) => t > now);
+  if (!ends.length) return;
+  pruneTimer = setTimeout(() => {
+    const was = state;
+    state = pruneExpired(state, Date.now());
+    if (state !== was) publish();
+    else schedulePrune();
+  }, Math.min(2 ** 31 - 1, Math.max(1000, Math.min(...ends) - now + 500)));
+}
 
 async function poll() {
   clearTimeout(timer);
   controller?.abort();
   controller = new AbortController();
   const { signal } = controller;
-  try {
-    const [warnings, watches] = await Promise.all([fetchLiveWarnings(signal), fetchLiveWatches(signal)]);
-    let { shapes } = state;
-    let error = null;
-    if (watches.length && !shapes) shapes = await loadShapes().catch((e) => ((error = e), null));
-    state = { warnings, watches, shapes, updated: new Date(), error };
-  } catch (err) {
-    if (err.name === 'AbortError') return;
-    state = { ...state, error: err };
-  }
-  listeners.forEach((fn) => fn(state));
+  const [warnings, watches] = await Promise.allSettled([fetchLiveWarnings(signal), fetchLiveWatches(signal)]);
+  if (signal.aborted) return;
+  let shapes;
+  // The county outlines (a file on this site) are needed only to draw watches.
+  if (watches.status === 'fulfilled' && watches.value.length && !state.shapes) [shapes] = await Promise.allSettled([loadShapes()]);
+  if (signal.aborted) return;
+  state = nextLiveState(state, { warnings, watches, shapes });
+  publish();
   if (listeners.size && !document.hidden) timer = setTimeout(poll, POLL_MS);
 }
 
@@ -341,6 +409,7 @@ export function subscribeWarnings(fn) {
     listeners.delete(fn);
     if (!listeners.size) {
       clearTimeout(timer);
+      clearTimeout(pruneTimer);
       controller?.abort();
       document.removeEventListener('visibilitychange', onVisibility);
     }

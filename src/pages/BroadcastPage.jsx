@@ -4,7 +4,7 @@ import RadarMap from '../components/radar/RadarMap';
 import { getProduct } from '../radar/products';
 import N0Q_PALETTE from '../radar/data/iem-n0q-palette.json';
 import { useRadarFrame } from '../radar/useRadarFrame';
-import { subscribeWarnings, loadHistory } from '../radar/providers/warnings';
+import { subscribeWarnings, loadHistory, warningsCurrent } from '../radar/providers/warnings';
 import EventView from '../components/broadcast/EventView';
 import { isEventWorthy, sortEvents, boundsOf } from '../broadcast/event';
 import { nearestStation } from '../radar/stations';
@@ -296,7 +296,8 @@ function Crawl({ text }) {
 
 function crawlText(state, groups = []) {
   if (!state) return 'Loading warnings from the National Weather Service...';
-  if (state.error && !state.warnings?.length) return 'Warning data is temporarily unavailable. Official warnings: weather.gov';
+  // (Only a current warnings feed can say none are in effect; a failed watch feed doesn't stop it.)
+  if (!warningsCurrent(state) && !state.warnings?.length) return state.updated || state.error || state.streams?.warnings.status === 'error' ? 'Warning data is temporarily unavailable. Official warnings: weather.gov' : 'Loading warnings from the National Weather Service...';
   const ws = state.warnings || [];
   const counts = new Map();
   for (const w of ws) counts.set(w.type.event, (counts.get(w.type.event) || 0) + 1);

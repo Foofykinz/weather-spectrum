@@ -29,6 +29,7 @@ const UNIT = [
   ['test-entitlements', ['scripts/test-entitlements.mjs']],
   ['test-outbreak', ['scripts/test-outbreak.mjs']],
   ['test-tornado', ['scripts/test-tornado.mjs']],
+  ['test-live', ['scripts/test-live.mjs']],
   ['worker', ['cloudflare-worker/test/admin.test.mjs']],
 ];
 // [name, needs the internet]

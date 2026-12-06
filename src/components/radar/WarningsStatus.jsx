@@ -1,5 +1,5 @@
 import React from 'react';
-import { WARNING_TYPES, WATCH_TYPES } from '../../radar/providers/warnings';
+import { WARNING_TYPES, WATCH_TYPES, warningsCurrent } from '../../radar/providers/warnings';
 
 const hhmmz = (d) => d.toISOString().slice(11, 16).replace(':', '') + 'Z';
 
@@ -18,6 +18,11 @@ export default function WarningsStatus({ status, now, compact = false }) {
   const looping = !!s?.at;
   const ageMin = !looping && s?.updated ? Math.floor((now - s.updated.getTime()) / 60000) : null;
   const ready = looping ? !s.loading : !!s?.updated;
+  // Live: each stream on its own. "None in effect" only when the warnings feed is current; a stream
+  // that failed is named (production hardening, December 2026).
+  const current = looping ? true : warningsCurrent(s, now);
+  const warnDown = !looping && s?.streams?.warnings.status === 'error';
+  const watchDown = !looping && s?.streams?.watches.status === 'error';
 
   return (
     <div
@@ -37,10 +42,20 @@ export default function WarningsStatus({ status, now, compact = false }) {
                 {counts.get(t.event)} {t.short}
               </span>
             ))
-          ) : (
+          ) : current ? (
             <span className="text-slate-300">none in effect</span>
+          ) : (
+            <span className="text-amber-300">none shown (not current)</span>
           ))}
-        {s?.error && <span className="text-red-300">{ready ? 'some data unavailable' : 'unavailable'}</span>}
+        {s?.streams && !looping ? (
+          <>
+            {warnDown && <span className="text-red-300">{ready ? 'warnings not updating' : 'warnings unavailable'}</span>}
+            {watchDown && <span className="text-red-300">watches unavailable</span>}
+            {!warnDown && !watchDown && s.error && <span className="text-red-300">county outlines unavailable</span>}
+          </>
+        ) : (
+          s?.error && <span className="text-red-300">{ready ? 'some data unavailable' : 'unavailable'}</span>
+        )}
         {ageMin != null && ageMin >= 3 && <span className="text-amber-300">checked {ageMin} min ago</span>}
       </div>
     </div>
