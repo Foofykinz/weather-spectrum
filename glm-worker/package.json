@@ -1,10 +1,12 @@
 {
   "name": "weather-spectrum-glm",
   "private": true,
+  "type": "module",
   "version": "1.0.0",
   "description": "Extracts GOES GLM lightning flashes from NOAA's public AWS data and serves compact JSON.",
   "scripts": {
     "dev": "wrangler dev --test-scheduled",
+    "test": "node test/run.test.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
