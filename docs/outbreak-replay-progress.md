@@ -24,13 +24,13 @@ Resume here. The plan is docs/outbreak-replay-plan.md. Nothing is pushed until t
 - Frames checked by eye (16:9 cinematic, 9:16 vertical): opening, mid-event, closing with the footprint. City names were too many and too large over the data: replay maps use smaller, sparser names and no state abbreviations (except Broadcast and Detailed).
 
 ### R4 (2026-12-06)
-- Cameras (): fixed (or keyframes), follow the warnings, drift toward new warnings, overview then highlights. Each is sampled every 0.2 s of video and smoothed over time, so the same moment always gets the same view (preview equals export). Tour visits group PDS and emergency warnings (or, if there are none, the first observed ones) that are within an hour and about 4 degrees of each other. A visit that would overlap the one before is left out, never delayed, so the camera never arrives after its warnings have ended.
+- Cameras (`src/studio/outbreak/camera.js`): fixed (or keyframes), follow the warnings, drift toward new warnings, overview then highlights. Each is sampled every 0.2 s of video and smoothed over time, so the same moment always gets the same view (preview equals export). Tour visits group PDS and emergency warnings (or, if there are none, the first observed ones) that are within an hour and about 4 degrees of each other. A visit that would overlap the one before is left out, never delayed, so the camera never arrives after its warnings have ended.
 - Playback: Pause at key moments (1.5 s holds), Slow the busiest hour (plus or minus 45 min at half speed), Hold here; the opening and closing can each be turned on or off.
 - Callouts: the newest significant statement, in the NWS's own wording, placed where that statement put the storm. A callout shows for 3 s of video, and for no more than 45 event-minutes after its statement.
 
 ### R5 (2026-12-06)
 - Kept event: the event as loaded is stored with the project (gzipped JSON in the media store, counted as a project reference). A reopened project shows exactly what was saved, not the live archive. If the kept copy is gone, it says so and offers Load the archive again, and never substitutes today's data.
-- Browser test  (internet): 32 checks.
+- Browser test `scripts/e2e/outbreak-replay.mjs` (internet): 32 checks.
   - The event found from the archive; the bound clock, counts, closing, credit and callout.
   - Five presets, four shapes.
   - Length with undo, camera, key moments.
