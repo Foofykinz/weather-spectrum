@@ -1008,7 +1008,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       }
     }
     put(ctx, lines.c, M.x, M.y);
-    const v = ctx.createRadialGradient(M.x + M.w / 2, M.y + M.h / 2, M.h * 0.45, M.x + M.w / 2, M.y + M.h / 2, M.w * 0.72);
+    // Edges darkened softly: clear out to the short side's reach, dark at the long side's (a tall
+    // frame used to get these the wrong way round: a dark ring in the middle).
+    const v = ctx.createRadialGradient(M.x + M.w / 2, M.y + M.h / 2, Math.min(M.w, M.h) * 0.45, M.x + M.w / 2, M.y + M.h / 2, Math.max(M.w, M.h) * 0.72);
     v.addColorStop(0, 'rgba(0,0,0,0)');
     v.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = v;
