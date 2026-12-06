@@ -1,16 +1,22 @@
 // Weather Spectrum notifications worker.
-//   POST /admin/session      sign in: the server checks the admin password, returns a session
-//   GET  /admin/session      is a session still good?
-//   POST /send-notification  push a notification to every subscriber (admin session required)
-//   POST /census-lookup      ZIP code and population near a point (not used by this site's pages)
+//   POST   /admin/session      sign in: the server checks the admin password, returns a session
+//   GET    /admin/session      is a session still good?
+//   DELETE /admin/session      sign out (the session stops working at once)
+//   POST   /send-notification  push a notification to every subscriber (admin session required;
+//                              the same notification again within 15 minutes needs resend: true)
+//   POST   /census-lookup      ZIP code and population near a point (not used by this site's pages;
+//                              limited per address)
+// Bodies over 16 KB are refused. No scheduled handler: the 5-minute cron was removed from
+// wrangler.toml (it ran nothing).
 // Admin rules, secrets and sessions: src/admin.js. Tests: node test/admin.test.mjs.
 
-import { adminOf, audit, checkNotification, corsHeaders, handleSessionCheck, handleSignIn, json } from './admin.js';
+import { adminOf, audit, checkNotification, corsHeaders, handleSessionCheck, handleSignIn, handleSignOut, json, notificationKey, lastSent, markSent, clearSent, overLimit, tooLarge } from './admin.js';
 
 const ADMIN_PATHS = new Set(['/admin/session', '/send-notification']);
 
 async function sendNotification(request, env) {
   const who = await adminOf(request, env);
+  if (who.limited) return json({ error: 'Too many attempts. Wait 10 minutes and try again.' }, 429, request, env, { 'Retry-After': '600' });
   if (!who.admin) {
     audit('notify_denied');
     return json({ error: 'Unauthorized' }, 401, request, env);
@@ -24,6 +30,14 @@ async function sendNotification(request, env) {
   const n = checkNotification(body);
   if (n.error) return json({ error: n.error }, 400, request, env);
   if (!env.ONESIGNAL_REST_API_KEY || !env.ONESIGNAL_APP_ID) return json({ error: 'Notifications are not set up on the server.' }, 503, request, env);
+  // The same notification again (a double click, a retry): refused unless asked for on purpose.
+  const key = await notificationKey(n);
+  const before = await lastSent(env, key);
+  if (before && body.resend !== true) {
+    audit('notify_duplicate', { via: who.via, sending: before === 'sending' });
+    return json({ error: before === 'sending' ? 'This notification is being sent right now.' : `This exact notification was already sent at ${before.slice(11, 16)} UTC. Send it again only if you mean to.`, duplicate: true, sentAt: before === 'sending' ? null : before }, 409, request, env);
+  }
+  await markSent(env, key, 'sending');
   try {
     const res = await fetch('https://onesignal.com/api/v1/notifications', {
       method: 'POST',
@@ -38,9 +52,13 @@ async function sendNotification(request, env) {
       signal: AbortSignal.timeout(15000),
     });
     const result = await res.json().catch(() => ({}));
-    audit(res.ok ? 'notify_sent' : 'notify_failed', { via: who.via, status: res.status, recipients: result.recipients ?? null, titleLength: n.title.length });
+    if (res.ok) await markSent(env, key, new Date().toISOString());
+    else await clearSent(env, key);
+    audit(res.ok ? 'notify_sent' : 'notify_failed', { via: who.via, status: res.status, recipients: result.recipients ?? null, titleLength: n.title.length, resend: body.resend === true });
     return json(res.ok ? result : { error: 'The notification service refused the message.', status: res.status }, res.ok ? 200 : 502, request, env);
   } catch (error) {
+    // (Not known whether it went out: kept as sent, so a retry needs resend: true rather than risking a double send.)
+    await markSent(env, key, new Date().toISOString());
     audit('notify_failed', { via: who.via, error: error.name });
     return json({ error: 'The notification service could not be reached.' }, 502, request, env);
   }
@@ -50,6 +68,9 @@ async function sendNotification(request, env) {
 // otherwise it's null (never an invented number).
 async function censusLookup(request, env) {
   const cors = { 'Access-Control-Allow-Origin': 'https://theweatherspectrum.com', 'Content-Type': 'application/json' };
+  // Each lookup calls Nominatim (one request a second at most, by its usage policy) and the Census:
+  // 20 per address per 10 minutes.
+  if (await overLimit(env, request, 'census', 20, 600)) return new Response(JSON.stringify({ error: 'Too many lookups. Try again in a few minutes.' }), { status: 429, headers: { ...cors, 'Retry-After': '600' } });
   let lat;
   let lon;
   try {
@@ -89,15 +110,17 @@ export default {
       return new Response(null, {
         headers: {
           ...(admin ? corsHeaders(request, env) : { 'Access-Control-Allow-Origin': 'https://theweatherspectrum.com' }),
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Methods': admin ? 'GET, POST, DELETE, OPTIONS' : 'POST, OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type, Authorization',
           'Access-Control-Max-Age': '600',
         },
       });
     }
+    if (tooLarge(request)) return new Response('Request too large', { status: 413 });
     if (url.pathname === '/admin/session') {
       if (request.method === 'POST') return handleSignIn(request, env);
       if (request.method === 'GET') return handleSessionCheck(request, env);
+      if (request.method === 'DELETE') return handleSignOut(request, env);
       return new Response('Method not allowed', { status: 405 });
     }
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });

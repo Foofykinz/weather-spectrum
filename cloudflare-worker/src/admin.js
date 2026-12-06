@@ -12,9 +12,16 @@
 //                           /send-notification (do this once the new admin page is live)
 //   ADMIN_KV (or SENT_ALERTS)    KV namespace for counting failed sign-ins
 //
+//   ADMIN_SESSIONS_NOT_BEFORE    seconds since 1970: sessions issued before it are refused
+//                           (ends every session without rotating the secret)
+//
 // Sessions: "v1.<payload>.<signature>" (base64url), payload { sub: 'admin', iat, exp, jti }.
-// They can't be revoked one by one: they expire (4 hours), and rotating
-// ADMIN_SESSION_SECRET ends all of them.
+// They expire (4 hours); signing out (DELETE /admin/session) revokes one (its jti kept in KV until
+// it would have expired); ADMIN_SESSIONS_NOT_BEFORE or rotating ADMIN_SESSION_SECRET ends all.
+//
+// The legacy bare password (until ALLOW_LEGACY_ADMIN_PASSWORD is 'false') goes through the same
+// failed-attempt limit and audit as sign-in: it is not a way around them (production hardening,
+// December 2026).
 
 const enc = new TextEncoder();
 export const SESSION_HOURS = 4;
@@ -66,18 +73,42 @@ export async function verifySession(token, env, now = Date.now()) {
   }
   const ok = await crypto.subtle.verify('HMAC', await hmacKey(env.ADMIN_SESSION_SECRET), sig, enc.encode(`v1.${parts[1]}`));
   if (!ok || payload?.sub !== 'admin' || !(payload.exp * 1000 > now)) return null;
+  const notBefore = Number(env.ADMIN_SESSIONS_NOT_BEFORE || 0);
+  if (notBefore && !(payload.iat >= notBefore)) return null;
+  const kv = kvOf(env);
+  if (kv && payload.jti && (await kv.get(`revoked:${payload.jti}`))) return null;
   return payload;
+}
+
+// Signing out: the session's id is kept as revoked until the session would have expired.
+export async function revokeSession(payload, env, now = Date.now()) {
+  const kv = kvOf(env);
+  if (!kv || !payload?.jti) return false;
+  await kv.put(`revoked:${payload.jti}`, '1', { expirationTtl: Math.max(60, Math.ceil(payload.exp - now / 1000) + 60) });
+  return true;
 }
 
 const bearer = (request) => (request.headers.get('Authorization') || '').match(/^Bearer (.+)$/)?.[1] || null;
 
-// Who is asking: { admin: true, via: 'session' | 'password' } or { admin: false }.
+// Who is asking: { admin: true, via: 'session' | 'password' } or { admin: false, limited? }.
 export async function adminOf(request, env) {
   const token = bearer(request);
   if (!token) return { admin: false };
   if (token.startsWith('v1.')) return (await verifySession(token, env)) ? { admin: true, via: 'session' } : { admin: false };
-  // The bare password, as the admin page sent it before sessions (until ALLOW_LEGACY_ADMIN_PASSWORD is 'false').
-  if (env.ALLOW_LEGACY_ADMIN_PASSWORD !== 'false' && (await passwordMatches(token, env))) return { admin: true, via: 'password' };
+  // The bare password, as the admin page sent it before sessions (until ALLOW_LEGACY_ADMIN_PASSWORD
+  // is 'false'): limited, counted and logged exactly like a sign-in.
+  if (env.ALLOW_LEGACY_ADMIN_PASSWORD === 'false') return { admin: false };
+  const who = await clientKey(request);
+  if (await tooManyFailures(env, who)) {
+    audit('legacy_rate_limited', { who });
+    return { admin: false, limited: true };
+  }
+  if (await passwordMatches(token, env)) {
+    audit('legacy_password_used', { who });
+    return { admin: true, via: 'password' };
+  }
+  await countFailure(env, who);
+  audit('legacy_password_failed', { who });
   return { admin: false };
 }
 
@@ -174,3 +205,53 @@ export async function handleSessionCheck(request, env) {
   const p = token?.startsWith('v1.') ? await verifySession(token, env) : null;
   return p ? json({ expires: p.exp * 1000 }, 200, request, env) : json({ error: 'Signed out.' }, 401, request, env);
 }
+
+// DELETE /admin/session (Bearer session) -> 204: sign out (the session stops working at once).
+export async function handleSignOut(request, env) {
+  const token = bearer(request);
+  const p = token?.startsWith('v1.') ? await verifySession(token, env) : null;
+  if (p) {
+    const done = await revokeSession(p, env);
+    audit('signout', { revoked: done });
+  }
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store', ...corsHeaders(request, env) } });
+}
+
+// ---- the same notification twice (a double click, a retry after a slow answer): refused for
+// DUPLICATE_SECONDS unless the admin says to send it again (resend: true). Held as "sending" while
+// it goes out, so a second click during the send is refused too. (KV is eventually consistent
+// between Cloudflare locations; one admin at one place is the case this covers.)
+export const DUPLICATE_SECONDS = 15 * 60;
+export async function notificationKey(n) {
+  return `notify:${b64url((await sha256(`${n.title}
+${n.message}
+${n.url}`)).slice(0, 16))}`;
+}
+export async function lastSent(env, key) {
+  const kv = kvOf(env);
+  return kv ? kv.get(key) : null;
+}
+export async function markSent(env, key, value) {
+  const kv = kvOf(env);
+  if (kv) await kv.put(key, value, { expirationTtl: DUPLICATE_SECONDS });
+}
+export async function clearSent(env, key) {
+  const kv = kvOf(env);
+  if (kv?.delete) await kv.delete(key);
+}
+
+// ---- a small fixed-window counter per address (public endpoints), in KV
+export async function overLimit(env, request, name, max, seconds) {
+  const kv = kvOf(env);
+  if (!kv) return false;
+  const who = await clientKey(request);
+  const k = `rl:${name}:${who}:${Math.floor(Date.now() / 1000 / seconds)}`;
+  const n = Number((await kv.get(k)) || 0);
+  if (n >= max) return true;
+  await kv.put(k, String(n + 1), { expirationTtl: Math.max(60, seconds * 2) });
+  return false;
+}
+
+// Request bodies larger than this are refused before they're read (every endpoint takes a few hundred bytes).
+export const MAX_BODY = 16 * 1024;
+export const tooLarge = (request) => Number(request.headers.get('Content-Length') || 0) > MAX_BODY;

@@ -5,9 +5,10 @@ compatibility_date = "2024-01-01"
 [vars]
 ONESIGNAL_APP_ID = "be86b5ac-f86f-469f-ba7a-a072736bd728"
 
-# Run every 5 minutes
+# No cron: the Worker has no scheduled handler, so the 5-minute trigger that was here ran nothing
+# (removed December 6, 2026; takes effect at the next deploy). Add one back only with a handler.
 [triggers]
-crons = ["*/5 * * * *"]
+crons = []
 
 # KV namespace for tracking sent alerts (prevents duplicates)
 [[kv_namespaces]]

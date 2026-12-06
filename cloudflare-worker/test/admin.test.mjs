@@ -2,7 +2,7 @@
 // fetch is replaced by a recorder: nothing reaches OneSignal, Nominatim or the Census.
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
-import { issueSession, verifySession, MAX_FAILURES } from '../src/admin.js';
+import { issueSession, verifySession, MAX_FAILURES, MAX_BODY } from '../src/admin.js';
 
 const sent = [];
 globalThis.fetch = async (url, init) => {
@@ -15,7 +15,7 @@ const logs = [];
 console.log = (line) => logs.push(line);
 
 const kvStore = new Map();
-const kv = { get: async (k) => kvStore.get(k) ?? null, put: async (k, v) => void kvStore.set(k, v) };
+const kv = { get: async (k) => kvStore.get(k) ?? null, put: async (k, v) => void kvStore.set(k, v), delete: async (k) => void kvStore.delete(k) };
 const env = { ADMIN_PASSWORD: 'correct horse', ADMIN_SESSION_SECRET: 'x'.repeat(48), ONESIGNAL_APP_ID: 'app', ONESIGNAL_REST_API_KEY: 'key', SENT_ALERTS: kv };
 const SITE = 'https://theweatherspectrum.com';
 const call = (path, { method = 'POST', body, token, origin = SITE, ip = '203.0.113.9', e = env } = {}) =>
@@ -98,6 +98,73 @@ test('failed sign-ins are limited per address', async () => {
   assert.equal(r.status, 429, 'even the right password waits once the limit is reached');
   assert.equal((await call('/admin/session', { body: { password: 'correct horse' }, ip: '192.0.2.78' })).status, 200, 'other addresses are not affected');
   assert.ok(![...kvStore.keys()].some((k) => k.includes('192.0.2')), 'addresses are not stored');
+});
+
+// ---- production hardening, December 6, 2026
+test('the bare password is limited like sign-in: guesses are counted, and the limit holds for the right one too', async () => {
+  sent.length = 0;
+  const ip = '192.0.2.200';
+  for (let i = 0; i < MAX_FAILURES; i++) assert.equal((await call('/send-notification', { token: `guess${i}`, ip, body: { title: 'a', message: 'b' } })).status, 401);
+  const r = await call('/send-notification', { token: 'correct horse', ip, body: { title: 'a', message: 'b' } });
+  assert.equal(r.status, 429);
+  assert.equal(sent.length, 0, 'nothing sent');
+  assert.ok(logs.some((l) => l.includes('legacy_password_failed')) && logs.some((l) => l.includes('legacy_rate_limited')));
+  // and the sign-in limit counts them too (one budget per address)
+  assert.equal((await call('/admin/session', { body: { password: 'correct horse' }, ip })).status, 429);
+});
+
+test('the same notification twice is refused unless sent again on purpose; a different one goes', async () => {
+  sent.length = 0;
+  const { token } = await issueSession(env);
+  const body = { title: 'Tornado watch', message: 'Until 9 PM.', url: 'https://theweatherspectrum.com/radar' };
+  assert.equal((await call('/send-notification', { token, body })).status, 200);
+  const again = await call('/send-notification', { token, body });
+  assert.equal(again.status, 409);
+  const j = await again.json();
+  assert.equal(j.duplicate, true);
+  assert.match(j.error, /already sent at \d\d:\d\d UTC/);
+  assert.equal((await call('/send-notification', { token, body: { ...body, resend: true } })).status, 200);
+  assert.equal((await call('/send-notification', { token, body: { ...body, message: 'Until 10 PM.' } })).status, 200);
+  assert.equal(sent.length, 3);
+});
+
+test('a notification the service refused can be sent again at once (it did not go out)', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { status: 500 });
+  const { token } = await issueSession(env);
+  const body = { title: 'Refused once', message: 'm' };
+  assert.equal((await call('/send-notification', { token, body })).status, 502);
+  globalThis.fetch = real;
+  assert.equal((await call('/send-notification', { token, body })).status, 200);
+});
+
+test('signing out ends that session at once; others keep working', async () => {
+  const a = (await issueSession(env)).token;
+  const b = (await issueSession(env)).token;
+  assert.equal((await call('/admin/session', { method: 'DELETE', token: a })).status, 204);
+  assert.equal((await call('/admin/session', { method: 'GET', token: a })).status, 401);
+  assert.equal((await call('/send-notification', { token: a, body: { title: 'x1', message: 'y' } })).status, 401);
+  assert.equal((await call('/admin/session', { method: 'GET', token: b })).status, 200);
+});
+
+test('ADMIN_SESSIONS_NOT_BEFORE ends every session issued before it', async () => {
+  const { token } = await issueSession(env, Date.now() - 60e3);
+  const e = { ...env, ADMIN_SESSIONS_NOT_BEFORE: String(Math.floor(Date.now() / 1000)) };
+  assert.equal(await verifySession(token, e), null);
+  assert.ok(await verifySession((await issueSession(e)).token, e));
+});
+
+test('bodies over 16 KB are refused before they are read', async () => {
+  const r = await worker.fetch(new Request('https://w.example/admin/session', { method: 'POST', headers: { 'Content-Length': String(MAX_BODY + 1), Origin: SITE }, body: 'x'.repeat(MAX_BODY + 1) }), env);
+  assert.equal(r.status, 413);
+});
+
+test('census lookup is limited per address (it calls a service that allows one request a second)', async () => {
+  const ip = '198.51.100.250';
+  let last;
+  for (let i = 0; i < 21; i++) last = await call('/census-lookup', { ip, body: { lat: 35, lon: -97 } });
+  assert.equal(last.status, 429);
+  assert.equal((await call('/census-lookup', { ip: '198.51.100.251', body: { lat: 35, lon: -97 } })).status, 200);
 });
 
 test('missing secrets fail closed', async () => {
