@@ -179,3 +179,24 @@ export async function loadEvent({ date, phenomena = ['TO'], start, end, margin =
     missing,
   };
 }
+
+// ---------- Keeping a loaded event with a project (so it reopens exactly as it was, even while the
+// archive is still filling in for a recent day). A gzipped JSON blob in the media store.
+export const KEPT_TYPE = 'application/vnd.ws.replay+json';
+export const KEPT_VERSION = 1;
+export async function packEvent(ev) {
+  const json = JSON.stringify({ format: 'outbreak-replay', version: KEPT_VERSION, ev: { ...ev, keptId: undefined } });
+  const raw = new Blob([json], { type: 'application/json' });
+  if (typeof CompressionStream === 'undefined') return new Blob([json], { type: KEPT_TYPE });
+  const gz = await new Response(raw.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  return new Blob([gz], { type: `${KEPT_TYPE};gzip` });
+}
+export async function unpackEvent(blob) {
+  const gz = /gzip/.test(blob.type || '');
+  const text = gz ? await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await blob.text();
+  const d = JSON.parse(text);
+  if (d?.format !== 'outbreak-replay' || !d.ev?.lives) throw new Error("This project's kept event couldn't be read.");
+  // Report times come back as Dates (as loadStormReports gives them).
+  for (const r of d.ev.reports || []) r.time = new Date(r.time);
+  return d.ev;
+}

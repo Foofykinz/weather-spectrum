@@ -62,6 +62,22 @@ export function readTags(seg) {
   return { tornado: t ? t[1] : null, damage: d ? d[1] : null };
 }
 
+// Where the warning says the storm was, in its own words: "* At 706 PM CST, radar indicates a likely
+// tornado near Ada, moving..." -> "near Ada"; "...was located 8 miles west of Satartia, or 18 miles
+// southeast of Rolling Fork, moving..." -> "8 miles west of Satartia". Only quoted, never made up:
+// null when the text doesn't say it this way.
+export function readPlace(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const m = /\bAt \d{3,4} [AP]M [A-Z]{3}, (.*?)(?:, moving|, stationary| is stationary|\. )/.exec(t);
+  if (!m) return null;
+  const s = m[1];
+  const loc = / located (.+)$/.exec(s);
+  const raw = loc ? loc[1] : (/\b((?:near|over) .+)$/.exec(s) || [])[1];
+  if (!raw) return null;
+  const first = raw.split(/, or /)[0].trim();
+  return first.length > 2 && first.length < 60 ? first : null;
+}
+
 // One product -> its segments that carry a VTEC line.
 export function readProduct(text) {
   const out = [];
@@ -81,6 +97,7 @@ export function readProduct(text) {
       ends: vtecTime(e),
       polygon: readPolygon(seg),
       motion: readMotion(seg),
+      place: readPlace(seg),
       ...readTags(seg),
       ugc: ugc ? ugc[1] : null,
     });
@@ -139,7 +156,10 @@ export function lifeOf(record, key) {
     else if (ending.length) kind = 'cancelled-part';
     else if (/^EX[TAB]$/.test(s.action)) kind = 'extended';
     else kind = 'continued';
-    if (kind === 'issued' && life.issued == null) life.issued = s.begins ?? at;
+    if (kind === 'issued' && life.issued == null) {
+      life.issued = s.begins ?? at;
+      life.place = readPlace(p.text);
+    }
     if (life.issued == null) {
       // The issuance text is missing: the life starts at the first statement we have.
       life.issued = at;
@@ -155,6 +175,7 @@ export function lifeOf(record, key) {
       tornado: going.length ? s.tornado ?? null : prev.tornado ?? null,
       damage: going.length ? s.damage ?? null : prev.damage ?? null,
       motion: s.motion || null,
+      place: going.length ? s.place || null : null,
       ugc: (going[0] || s).ugc || prev.ugc || null,
       ends: going.length ? ends : prev.ends ?? null,
       product: p.product_id,

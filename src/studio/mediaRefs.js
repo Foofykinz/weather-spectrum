@@ -17,6 +17,7 @@ export function mediaRefsOf(st) {
   for (const e of st.composition?.elements || []) add(e?.asset); // elements' pictures and clips
   for (const a of st.composition?.assets || []) add(a?.id); // the composition's asset list
   add(st.words?.thumb?.photoId); // thumbnail photo
+  add(st.composition?.replay?.kept); // an Outbreak Replay's event, as loaded (kept so it reopens the same)
   for (const it of st.words?.edits?.scenes || []) add(it?.mediaId); // clip scenes
   return ids;
 }

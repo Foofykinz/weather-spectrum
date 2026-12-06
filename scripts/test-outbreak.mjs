@@ -13,6 +13,7 @@ import { scanFor, zoomFor, tilesFor, tileUrl, tileWorld, createRadar } from '../
 import { warningFrame, footprintPolys, kindOf, WARNING_LOOK } from '../src/studio/outbreak/draw.js';
 import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime } from '../src/studio/outbreak/document.js';
 import { SIZES } from '../src/studio/composition/document.js';
+import { createCamera, highlights } from '../src/studio/outbreak/camera.js';
 
 let passed = 0;
 const failures = [];
@@ -383,6 +384,77 @@ test('the replay is a video composition that keeps its settings and the layout i
   assert.equal(doc.replay.date, '2026-12-05');
   assert.equal(doc.replayTemplate.ids.length, doc.elements.length - 1);
   assert.ok(doc.elements.some((e) => e.type === 'credit' && e.source?.replay));
+});
+
+// ---------- Cameras
+const EV = eventOf(ALL);
+const RPB = { open: 3, replay: 36, close: 6, start: EV.start, end: EV.end };
+const RP = { lives: EV.lives, length: () => lengthOf(RPB), moment: (v) => at(RPB, v), vOf: (ms) => videoAt(RPB, ms) };
+const OV = { w: -103, s: 29.5, e: -88.5, n: 38 };
+const inView = (vw, [lon, lat]) => lon >= vw.w && lon <= vw.e && lat >= vw.s && lat <= vw.n;
+test('the fixed camera is no camera (the map keeps its own view and keyframes)', () => assert.equal(createCamera(RP, { mode: 'fixed', overview: OV }), null));
+for (const mode of ['follow', 'focus', 'tour'])
+  test(`${mode}: the same moment always gives the same view, and it never jumps (each frame moves less than 2% of the width, zooms less than 3%)`, () => {
+    const a = createCamera(RP, { mode, overview: OV, aspect: 16 / 9 });
+    const b = createCamera(RP, { mode, overview: OV, aspect: 16 / 9 });
+    let prev = null;
+    for (let v = 0; v < lengthOf(RPB); v += 1 / 30) {
+      const x = a(v);
+      assert.deepEqual(x, b(v));
+      if (prev) {
+        const w = prev.e - prev.w;
+        assert.ok(Math.abs((x.w + x.e) / 2 - (prev.w + prev.e) / 2) < w * 0.02, `${mode} at ${v.toFixed(2)}`);
+        assert.ok(Math.abs(Math.log((x.e - x.w) / w)) < 0.03, `${mode} zoom at ${v.toFixed(2)}`);
+      }
+      prev = x;
+    }
+  });
+test('the opening and the closing are on the overview', () => {
+  const c = createCamera(RP, { mode: 'tour', overview: OV, aspect: 16 / 9 });
+  for (const v of [0.2, lengthOf(RPB) - 0.2]) {
+    const x = c(v);
+    // (The map's own view, fitted to the shape: all of it shown, centered the same.)
+    assert.ok(x.w <= OV.w + 0.01 && x.e >= OV.e - 0.01 && x.s <= OV.s + 0.01 && x.n >= OV.n - 0.01, JSON.stringify(x));
+    assert.ok(Math.abs((x.w + x.e) / 2 - (OV.w + OV.e) / 2) < 0.05, JSON.stringify(x));
+  }
+});
+test('the tour: highlights within an hour are one visit (Sulphur, Marlow and Ada together), framed while their warnings are in effect', () => {
+  assert.deepEqual(highlights(EV.lives).map((h) => h.life.key), ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109', 'KSHV.TO.W.0080']);
+  const c = createCamera(RP, { mode: 'tour', overview: OV, aspect: 16 / 9 });
+  const visit = c.highlights[0];
+  assert.deepEqual(visit.lives.map((l) => l.key), ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109']);
+  const mid = visit.v + 0.5;
+  const x = c(mid);
+  assert.ok(x.e - x.w < (OV.e - OV.w) / 1.8, 'closer than the overview');
+  for (const l of visit.lives) {
+    const p = l.steps[0].polygon;
+    assert.ok(p.every((q) => inView(x, q)), l.key);
+  }
+  // Still in effect while it's framed: never a close look at warnings already over.
+  assert.ok(visit.lives.some((l) => stepAt(l, RP.moment(mid).t)));
+});
+test('follow keeps the warnings in effect in view (their middles, nearly always)', () => {
+  const c = createCamera(RP, { mode: 'follow', overview: OV, aspect: 9 / 16 });
+  let n = 0;
+  let inside = 0;
+  for (let v = 3; v < 39; v += 0.5) {
+    const t = RP.moment(v).t;
+    const x = c(v);
+    for (const l of EV.lives) {
+      const st = stepAt(l, t);
+      if (!st?.polygon) continue;
+      const xs = st.polygon.map((q) => q[0]);
+      const ys = st.polygon.map((q) => q[1]);
+      n++;
+      if (inView(x, [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2])) inside++;
+    }
+  }
+  assert.ok(inside / n > 0.85, `${inside} of ${n}`);
+});
+test("places in the warnings' own words, per statement: OUN 109 near Ada, then near northwestern Ada when observed", () => {
+  const l = lifeFor('OUN-109');
+  assert.deepEqual(l.steps.map((x) => x.place), ['near Ada', 'near northwestern Ada', 'near Sasakwa', null]);
+  assert.equal(Object.keys(FIX.records).map(lifeFor).filter((x) => !x.place).length, 0);
 });
 
 for (const [name, fn] of asyncTests) {

@@ -38,6 +38,7 @@ const E2E = [
   ['hires-export', true],
   ['group-layers', true],
   ['video-large', true],
+  ['outbreak-replay', true],
   ['admin-auth', false], ['radar-smoke', true],
 ];
 

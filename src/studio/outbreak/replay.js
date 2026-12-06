@@ -15,6 +15,7 @@ import { at as clockAt, plan, videoAt, lengthOf, DEFAULT_PLAYBACK } from './cloc
 import { statsAt } from './lifecycle.js';
 import { warningFrame, paintWarnings, paintReports, KIND_LABEL, WARNING_LOOK } from './draw.js';
 import { createRadar } from './radar.js';
+import { createCamera } from './camera.js';
 import { zoneForStates } from '../live';
 import { STATES } from '../../warnings/history';
 
@@ -45,11 +46,13 @@ export function createReplay(data, settings = {}) {
   let S = {};
   let pb = null;
   let P = null;
+  const cameras = new Map(); // mode|aspect|overview -> viewAt (made again when the timing changes)
   const set = (next = {}) => {
     S = { ...next, playback: { ...DEFAULT_PLAYBACK, ...(next.playback || {}) }, layers: { ...DEFAULT_LAYERS, ...(next.layers || {}) }, look: next.look || {} };
     const range = S.range || { start: ev.start, end: ev.end };
     pb = { ...S.playback, start: range.start, end: range.end };
     P = plan(pb);
+    cameras.clear();
   };
   set(settings);
   const vOf = (ms) => videoAt(pb, ms, P);
@@ -60,6 +63,40 @@ export function createReplay(data, settings = {}) {
   let lastScan = null; // the scan the last drawn map showed (the clock's radar stamp)
   let waiting = null; // while an export frame is drawn: the scans it still needs
 
+  // Callouts: one line per significant moment, in the NWS's own terms.
+  const significant = () => {
+    const out = [];
+    for (const l of tornado) {
+      let seen = null;
+      for (const st of l.steps) {
+        const k = st.damage === 'CATASTROPHIC' ? 'emergency' : st.damage === 'CONSIDERABLE' ? 'pds' : st.tornado === 'OBSERVED' ? 'observed' : null;
+        const rank = { observed: 1, pds: 2, emergency: 3 };
+        if (k && (!seen || rank[k] > rank[seen])) {
+          seen = k;
+          out.push({ at: st.at, life: l, kind: k, place: st.place || (st.kind === 'issued' ? l.place : null), state: st.ugc?.slice(0, 2) || null });
+        }
+      }
+    }
+    return out.sort((a, b) => a.at - b.at);
+  };
+  let sigList = null;
+  const calloutAt = (v) => {
+    sigList ||= significant();
+    const t = moment(v).t;
+    // Shown up to 3 seconds of video, and never more than 45 minutes of the event after it. When
+    // several are recent, the most serious leads (an emergency, then PDS, then observed), then the newest.
+    const RANK = { observed: 1, pds: 2, emergency: 3 };
+    let best = null;
+    for (const x of sigList) {
+      if (x.at > t) break;
+      if (v - vOf(x.at) <= (S.look.calloutLen ?? 3) && t - x.at <= 45 * 60e3 && (!best || RANK[x.kind] >= RANK[best.kind])) best = x;
+    }
+    if (!best) return null;
+    const what = { emergency: 'Tornado emergency', pds: 'PDS tornado warning', observed: 'Tornado observed' }[best.kind];
+    // (The place the statement itself gave at that moment; none rather than an older one.)
+    const where = best.place ? ` ${best.place}${best.state ? `, ${best.state}` : ''}` : '';
+    return `${what}${where} · ${clockWords(best.at, zone)}`;
+  };
   const words = (kind, v, opts = {}) => {
     const m = moment(v);
     const t = m.t;
@@ -89,6 +126,12 @@ export function createReplay(data, settings = {}) {
         return String(reports.filter((r) => +r.time <= t).length);
       case 'range':
         return `${clockWords(pb.start, zone)}${crosses ? ` ${dateWords(pb.start, zone, 'short')}` : ''} to ${clockWords(pb.end, zone)}${crosses ? ` ${dateWords(pb.end, zone, 'short')}` : ''}`;
+      case 'callout': {
+        // The newest significant warning (PDS, emergency, or tornado observed), for 3.5 seconds of
+        // video after it: what the NWS called it, where its text placed the storm, when.
+        const hit = calloutAt(v);
+        return hit || '';
+      }
       case 'total':
         return String(statsAt(tornado, pb.end).issued);
       case 'totalWords':
@@ -106,7 +149,7 @@ export function createReplay(data, settings = {}) {
     }
   };
 
-  return {
+  const self = {
     lives,
     tornado,
     reports,
@@ -124,12 +167,21 @@ export function createReplay(data, settings = {}) {
     words,
     stats: (v) => statsAt(tornado, moment(v).t),
     // A map panel's data at video time v. s: size scale; pr: pixel ratio (finer radar tiles).
-    mapData(el, v, { s = 1, pr = 1 } = {}) {
+    mapData(el, v, { s = 1, pr = 1, box = null } = {}) {
       const cfg = el.map.replay || {};
       const L = { ...S.layers, ...(cfg.layers || {}) };
       const m = moment(v);
       const t = m.t;
       const out = { layers: [], radar: null };
+      // An automatic camera: the view at this moment, from the map's own view as its overview.
+      const mode = cfg.camera?.mode || 'fixed';
+      if (mode !== 'fixed' && box?.w > 0 && box?.h > 0) {
+        const aspect = box.w / box.h;
+        const key = `${mode}|${aspect.toFixed(3)}|${JSON.stringify(el.map.view)}`;
+        if (!cameras.has(key)) cameras.set(key, createCamera(self, { mode, overview: el.map.view, aspect }));
+        const cam = cameras.get(key);
+        if (cam) out.view = cam(v);
+      }
       if (L.radar) {
         out.dim = cfg.dim ?? 0.25;
         out.radar = {
@@ -233,6 +285,7 @@ export function createReplay(data, settings = {}) {
     },
     dispose: () => radar.dispose(),
   };
+  return self;
 }
 
 // The event's own words for titles: "Tornado warnings, December 5, 2026" etc.

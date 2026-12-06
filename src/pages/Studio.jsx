@@ -109,10 +109,11 @@ import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
-import { loadEvent } from '../studio/outbreak/archive';
+import { loadEvent, packEvent, unpackEvent } from '../studio/outbreak/archive';
 import { createReplay } from '../studio/outbreak/replay';
 import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
 import { paintTimeline, paintLegend } from '../studio/outbreak/draw';
+import { CAMERA_MODES as REPLAY_CAMERAS, highlights } from '../studio/outbreak/camera';
 import { LEGENDS } from '../radar/legends';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
@@ -421,6 +422,9 @@ function StudioEditor({ initial = null }) {
   const [replayDate, setReplayDate] = useState('2026-12-05');
   const [replayPreset, setReplayPreset] = useState('cinematic');
   const [replayLoad, setReplayLoad] = useState(null); // loading progress: { done, total, what }
+  // The event kept with the project (a media id): a reopened replay shows exactly what was saved.
+  const [replayKept, setReplayKept] = useState(null);
+  const lastReplayData = useRef(null);
   // Your words for a template: title, second line and facts (one per line); empty = the template's own.
   const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', facts: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
   const briefRef = useRef(brief);
@@ -551,7 +555,7 @@ function StudioEditor({ initial = null }) {
                 : uses === 'tracks'
                 ? ['t', trackDay, trackDays]
                 : uses === 'replay'
-                ? ['rp', replayDate]
+                ? ['rp', replayDate, replayKept]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
@@ -613,8 +617,18 @@ function StudioEditor({ initial = null }) {
         ? Promise.all([historyOn(histMo, histDy), loadCities(), loadShapes().catch(() => null)]).then(([histItems, , shapes]) => ({ histItems, shapes }))
         : uses === 'replay'
         ? Promise.all([
-            loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) }).then((ev) => {
+            (replayKept
+              ? // The event kept with this project: as it was loaded, never quietly replaced by today's archive.
+                lastReplayData.current?.keptId === replayKept
+                ? Promise.resolve(lastReplayData.current)
+                : getMedia(replayKept).then((m) => {
+                    if (!m?.blob) throw Object.assign(new Error("The event kept with this project is no longer in this browser, so it can't be shown as saved. Load the archive again to replay the day as the archive has it now."), { code: 'KEPT_GONE' });
+                    return unpackEvent(m.blob).then((ev) => Object.assign(ev, { keptId: replayKept }));
+                  })
+              : loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
+            ).then((ev) => {
               if (!ev.event) throw new Error(`No tornado warnings are on record for ${new Date(`${replayDate}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })} (from midnight UTC that day to noon UTC the next). Try another date.`);
+              lastReplayData.current = ev;
               return ev;
             }),
             loadCities(),
@@ -885,6 +899,26 @@ function StudioEditor({ initial = null }) {
     if (!fresh && compRef.current.replay?.date === replayDate) next.replay = { ...compRef.current.replay, preset };
     setComp(next);
   };
+  // The loaded event is kept with the piece as soon as it's laid out (one small file), so saving
+  // and reopening shows exactly this. The doc names it (doc.replay.kept).
+  const keepReplay = async (ev) => {
+    const blob = await packEvent(ev);
+    const id = await putMedia(blob, `Outbreak Replay data, ${replayDate}`);
+    ev.keptId = id;
+    lastReplayData.current = ev;
+    const cur = compRef.current;
+    if (!cur.replay || cur.replay.date !== ev.date) return;
+    setComp({ ...cur, replay: { ...cur.replay, kept: id, keptAt: ev.loaded } });
+    setReplayKept(id);
+  };
+  useEffect(() => {
+    const ev = data.replayEvent;
+    if (template !== 'outbreakReplay' || !ev || !cdoc.replay || cdoc.replay.kept || cdoc.replay.date !== ev.date) return;
+    keepReplay(ev).catch(() => {}); // (not kept: the piece still works; it reloads from the archive when reopened)
+  }, [data.replayEvent, cdoc.replay?.kept, cdoc.replay?.date, template]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (template === 'outbreakReplay' && cdoc.replay?.kept && cdoc.replay.kept !== replayKept) setReplayKept(cdoc.replay.kept);
+  }, [cdoc.replay?.kept, template]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (template !== 'outbreakReplay' || !replay) return;
     const rt = compRef.current.replayTemplate;
@@ -1683,10 +1717,10 @@ function StudioEditor({ initial = null }) {
     return items;
   };
   // What a panel draws: areas, radar, and a satellite picture as its background.
-  const panelData = (el, rc) => {
+  const panelData = (el, rc, box) => {
     // An Outbreak Replay's map: radar, warnings and reports at this frame's moment.
     const rp = videoNow.current?.parts?.replay;
-    if (rp && el.map.replay) return rp.mapData(el, rc?.time ?? clock.current ?? 0, { s: rc?.k || 1, pr: pixelRatio() });
+    if (rp && el.map.replay) return rp.mapData(el, rc?.time ?? clock.current ?? 0, { s: rc?.k || 1, pr: pixelRatio(), box });
     const out = { layers: [], radar: null, backdrop: null };
     // A customized post's map: the template's own data (its current build), and its marks over the map.
     const tp = videoNow.current?.parts;
@@ -2221,7 +2255,7 @@ function StudioEditor({ initial = null }) {
       return;
     }
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
-    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el, rc) => panelData(el, rc) });
+    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el, rc, box) => panelData(el, rc, box) });
     const rc = createRenderContext({
       ctx,
       mode,
@@ -2991,7 +3025,7 @@ function StudioEditor({ initial = null }) {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset, replayKept },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -3017,7 +3051,7 @@ function StudioEditor({ initial = null }) {
   const snapVer = snapRef.current.ver;
   // A template's data settings (a project's, or a starting point's): only the ones given change.
   const applyDataSettings = (d) => {
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset, replayKept: setReplayKept };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
   };
   const applySnapshot = (st, notify = false) => {
@@ -3737,6 +3771,32 @@ function StudioEditor({ initial = null }) {
     setComp(doc);
   };
   const rpS = cdoc.replay || null;
+  // A fresh load of the day from the archive (the kept event is let go; the new one is kept).
+  const reloadReplay = () => {
+    const cur = compRef.current;
+    if (cur.replay) {
+      markUser();
+      const { kept, keptAt, ...rest } = cur.replay; // eslint-disable-line no-unused-vars
+      setComp({ ...cur, replay: rest });
+    }
+    lastReplayData.current = null;
+    setReplayKept(null);
+  };
+  // The replay maps' camera (every replay map in the piece), one undo step.
+  const setReplayCamera = (mode) => {
+    const cur = compRef.current;
+    const patches = {};
+    for (const e of cur.elements) if (e.type === 'map' && e.map.replay) patches[e.id] = { map: { ...e.map, replay: { ...e.map.replay, camera: { ...(e.map.replay.camera || {}), mode } } } };
+    if (!Object.keys(patches).length) return;
+    markUser();
+    setComp(applyCommand(cur, { type: 'updateMany', patches }));
+  };
+  // Key moments: the significant warnings (as the tour camera visits them); the busiest hour.
+  const keyMoments = () => (replay ? highlights(replay.tornado).map((h) => h.at) : []);
+  const busiestSlow = () => {
+    const p = replay?.stats(1e9)?.peakAt;
+    return p ? [{ from: p - 45 * 60e3, to: p + 45 * 60e3, rate: 0.5 }] : [];
+  };
   const rpZone = replay?.zone;
   const rpWhen = (ms) => (rpZone ? new Date(ms).toLocaleString('en-US', { timeZone: rpZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : '');
   const replayControls = (
@@ -3747,7 +3807,11 @@ function StudioEditor({ initial = null }) {
           value={replayDate}
           min="2008-01-01"
           max={new Date().toISOString().slice(0, 10)}
-          onChange={(e) => e.target.value && setReplayDate(e.target.value)}
+          onChange={(e) => {
+            if (!e.target.value) return;
+            setReplayKept(null);
+            setReplayDate(e.target.value);
+          }}
           className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
           aria-label="Event date"
         />
@@ -3759,6 +3823,19 @@ function StudioEditor({ initial = null }) {
           {(data.replayEvent?.event?.left || []).length > 0 && ` Left out as separate storms: ${data.replayEvent.event.left.map((g) => `${g.count} warning${g.count === 1 ? '' : 's'} from ${g.offices.join(', ')} (${rpWhen(g.start)})`).join('; ')}.`}
           {data.replayEvent?.ongoing && ' This day is recent: the archive may still be filling in.'}
         </p>
+      )}
+      {replay && data.replayEvent?.keptId && (
+        <p className="text-[11px] leading-snug text-slate-400" data-replay-kept>
+          Kept with this piece as loaded {rpWhen(data.replayEvent.loaded)}, so it reopens exactly like this.{' '}
+          <button type="button" className="text-slate-200 underline" onClick={reloadReplay}>
+            Load the archive again
+          </button>
+        </p>
+      )}
+      {uses === 'replay' && data.status === 'error' && replayKept && (
+        <button type="button" className={chip(false)} onClick={reloadReplay}>
+          Load the archive again
+        </button>
       )}
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Replay preset">
         {REPLAY_PRESETS.map((p) => (
@@ -3786,6 +3863,41 @@ function StudioEditor({ initial = null }) {
               Footprint all along
             </button>
           </div>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            Camera
+            <select value={cdoc.elements.find((e) => e.type === 'map' && e.map.replay)?.map.replay.camera?.mode || 'fixed'} onChange={(e) => setReplayCamera(e.target.value)} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100" aria-label="Camera">
+              {REPLAY_CAMERAS.map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" title="Holds the clock for a moment at each PDS or emergency warning (or the first ones with a tornado observed)" className={chip(!!rpS.playback.keyHolds)} onClick={() => setReplaySettings({ playback: { keyHolds: !rpS.playback.keyHolds, holds: !rpS.playback.keyHolds ? keyMoments().map((at) => ({ at, len: 1.5 })) : (rpS.playback.holds || []).filter((h) => h.mine) } })}>
+              Pause at key moments
+            </button>
+            <button type="button" title="Half speed for 45 minutes either side of the most warnings in effect at once" className={chip((rpS.playback.slow || []).length > 0)} onClick={() => setReplaySettings({ playback: { slow: (rpS.playback.slow || []).length ? [] : busiestSlow() } })}>
+              Slow the busiest hour
+            </button>
+            <button type="button" className={chip(false)} disabled={!replay} onClick={() => setReplaySettings({ playback: { holds: [...(rpS.playback.holds || []), { at: replay.moment(clock.current ?? 0).t, len: 2, mine: true }] } })}>
+              Hold here
+            </button>
+          </div>
+          {(rpS.playback.holds || []).some((h) => h.mine) && (
+            <ul className="space-y-1 text-[11px] text-slate-400" aria-label="Your holds">
+              {rpS.playback.holds.map((h, i) =>
+                h.mine ? (
+                  <li key={i} className="flex items-center gap-2">
+                    Holds 2 s at {rpWhen(h.at)}
+                    <button type="button" className="text-slate-300 underline" onClick={() => setReplaySettings({ playback: { holds: rpS.playback.holds.filter((_, j) => j !== i) } })}>
+                      Remove
+                    </button>
+                  </li>
+                ) : null
+              )}
+            </ul>
+          )}
           <label className="flex items-center gap-2 text-xs text-slate-300">
             New warnings
             <select value={rpS.look?.warnings?.pulse || 'ring'} onChange={(e) => setReplaySettings({ look: { ...rpS.look, warnings: { ...(rpS.look?.warnings || {}), pulse: e.target.value } } })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100" aria-label="New warnings">

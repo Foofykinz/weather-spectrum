@@ -672,7 +672,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
   return {
     ready: () => loadCities(),
     draw(ctx, el, box, rc) {
-      const d = data(el, rc) || {};
+      const d = data(el, rc, box) || {};
       const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain');
       const cam = camForBox(d.view || el.map.view, box, 1); // (a replay's automatic camera gives its own view)
       ctx.save();

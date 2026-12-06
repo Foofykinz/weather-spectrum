@@ -73,7 +73,10 @@ export function replayComposition(preset, [W, H], info) {
     // (A tall shape frames where most warnings were: the whole event's width would leave it mostly empty sky and sea.)
     map: {
       view: viewFor(tall && info.core ? info.core : info.box, [mapBox.w, mapBox.h], tall ? 0.04 : 0.1),
-      basemap, look: null, layers: [], link: null, labels: true, stateLabels: preset === 'detailed' || preset === 'broadcast', roads: false, replay: { layers: {} },
+      basemap, look: null, layers: [], link: null, labels: true, stateLabels: preset === 'detailed' || preset === 'broadcast', roads: false,
+      // The camera: Cinematic tours the highlights, Vertical follows the warnings (a narrow frame
+      // can't hold the whole event), the others hold the regional view.
+      replay: { layers: {}, camera: { mode: preset === 'cinematic' ? 'tour' : preset === 'vertical' ? 'follow' : 'fixed' } },
       // City names small and few: the radar and the warnings lead.
       cityScale: preset === 'broadcast' || preset === 'detailed' ? 0.8 : 0.72,
       cityThin: preset === 'detailed' ? 1.4 : preset === 'broadcast' ? 1.8 : 2.4,
@@ -135,6 +138,14 @@ export function replayComposition(preset, [W, H], info) {
     bound(`Count: ${LABEL[m]}`, m, { x, y, w: w0 - 16 * u, h: numSize * 1.1 }, { size: numSize, weight: 800, color: m === 'active' ? '#ff6b6b' : WHITE }, during);
     text(`Label: ${LABEL[m]}`, { x, y: y + numSize * 1.1, w: w0 - 16 * u, h: 34 * u }, LABEL[m], { size: 22 * u, weight: 700, color: SOFT, case: 'upper', letterSpacing: 1.5 * u, shadow: false }, during);
   });
+
+  // ---------- A callout for each significant warning (PDS, emergency, tornado observed), in the
+  // NWS's own terms and places, for a few seconds after it.
+  if (preset !== 'minimal') {
+    const top0 = metrics.length ? cBottom - rows * (numSize * 1.1 + 44 * u) - (rows - 1) * 18 * u : cBottom;
+    const cbox = tall ? { x: pad, y: clockBox.y + clockBox.h + 44 * u, w: W - pad * 2, h: 48 * u } : { x: pad, y: top0 - 64 * u, w: landscape ? W * 0.6 : W - pad * 2, h: 46 * u };
+    bound('Callout', 'callout', cbox, { size: (tall ? 34 : 30) * u, weight: 800, color: '#ffe4e4' });
+  }
 
   // ---------- Timeline and legend (drawn by the replay).
   if (preset !== 'minimal') {

@@ -7,8 +7,8 @@ Resume here. The plan is docs/outbreak-replay-plan.md. Nothing is pushed until t
 | R1 Data | Done (src/studio/outbreak: vtec, lifecycle, clock, archive; scripts/test-outbreak.mjs, 31 tests) |
 | R2 Radar and map drawing | Done (radar.js archived composite tiles; draw.js; canvas.js radar `paint`, city label size and density) |
 | R3 Template, composition, presets, shapes | Core done (registry, Studio panel, document.js 5 presets x 4 shapes, `replay` element, bound text); inspector settings for the replay element pending |
-| R4 Camera, holds, opening and closing | |
-| R5 Export, persistence, performance | |
+| R4 Camera, holds, opening and closing | done |
+| R5 Export, persistence, performance | done, except export speed (below) |
 | R6 Other events, review, report | |
 
 ## Log
@@ -22,3 +22,18 @@ Resume here. The plan is docs/outbreak-replay-plan.md. Nothing is pushed until t
 - A count of warnings with the OBSERVED tag was first labeled "Tornado observed", which reads as a number of tornadoes (one tornado can have several warnings). It is "Tornado-observed warnings"; the closing says "20 with a tornado observed" after "77 tornado warnings".
 - Studio: template "Outbreak Replay" (Video > History). The composition is the piece (like statistics templates): `doc.replay` holds the date, preset, playback, look and layers; `doc.replayTemplate` the layout's ids. Text elements bound with `source.replay` (clock, date, scan, issued, active, peak, observed, pds, emergencies, reports, range, total, totalWords, summary, note); the credit (`source.replay`) names exactly the sources drawn, the missing scans and the "as of" time. New element type `replay` (timeline, legend). Maps take `map.replay`; `panelData(el, rc)` now gets the frame's context. Map panels accept a view from their data (automatic cameras, R4) and two label settings (`cityScale`, `cityThin`).
 - Frames checked by eye (16:9 cinematic, 9:16 vertical): opening, mid-event, closing with the footprint. City names were too many and too large over the data: replay maps use smaller, sparser names and no state abbreviations (except Broadcast and Detailed).
+
+### R4 (2026-12-06)
+- Cameras (): fixed (or keyframes), follow the warnings, drift toward new warnings, overview then highlights. Each is sampled every 0.2 s of video and smoothed over time, so the same moment always gets the same view (preview equals export). Tour visits group PDS and emergency warnings (or, if there are none, the first observed ones) that are within an hour and about 4 degrees of each other. A visit that would overlap the one before is left out, never delayed, so the camera never arrives after its warnings have ended.
+- Playback: Pause at key moments (1.5 s holds), Slow the busiest hour (plus or minus 45 min at half speed), Hold here; the opening and closing can each be turned on or off.
+- Callouts: the newest significant statement, in the NWS's own wording, placed where that statement put the storm. A callout shows for 3 s of video, and for no more than 45 event-minutes after its statement.
+
+### R5 (2026-12-06)
+- Kept event: the event as loaded is stored with the project (gzipped JSON in the media store, counted as a project reference). A reopened project shows exactly what was saved, not the live archive. If the kept copy is gone, it says so and offers Load the archive again, and never substitutes today's data.
+- Browser test  (internet): 32 checks.
+  - The event found from the archive; the bound clock, counts, closing, credit and callout.
+  - Five presets, four shapes.
+  - Length with undo, camera, key moments.
+  - Save and reopen identical.
+  - A 10 s MP4: 301 frames; a frame against the preview at 6.5 s differs by 2.07% on average (H.264 compression and scaling).
+- Open: export speed. A 10 s 1080p video takes about 6 minutes, because each frame waits for its own radar scan. To do: prefetch the next frames' tiles during export.
