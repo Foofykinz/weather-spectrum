@@ -8,6 +8,7 @@
 // warned, never a tornado's path.
 
 import { stepAt } from './lifecycle.js';
+import { ugcStates } from './vtec.js';
 import { lonLatToWorld } from '../projection.js';
 
 // The default look. Colors: the NWS's tornado warning red; observed keeps the red, filled stronger
@@ -284,7 +285,7 @@ export function paintTimeline(ctx, b, r, v, st = {}, k = 1) {
 
 // The legend: each kind of warning this event had, preliminary reports if shown, and the radar's
 // reflectivity colors (the IEM composite's own table) when asked. stops: [[dBZ, color]].
-export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {} } = {}) {
+export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}, max = null, ticks = [0, 20, 40, 60], units = '' } = {}) {
   const rows = r.legendRows();
   const L = { ...WARNING_LOOK.colors, ...(look.colors || {}) };
   const size = (st.size || 20) * k;
@@ -342,7 +343,7 @@ export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}
     const bw = Math.min(b.w, 520 * k);
     const bh = size * 0.6;
     const lo = stops[0][0];
-    const hi = stops[stops.length - 1][0] + 2.5;
+    const hi = max ?? stops[stops.length - 1][0] + 2.5;
     const X = (dbz) => b.x + ((dbz - lo) / (hi - lo)) * bw;
     stops.forEach(([v0, c], i) => {
       const v1 = stops[i + 1]?.[0] ?? hi;
@@ -352,12 +353,15 @@ export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}
     ctx.font = `600 ${Math.round(size * 0.75)}px Inter, system-ui, sans-serif`;
     ctx.fillStyle = color;
     ctx.textBaseline = 'top';
-    for (const v0 of [0, 20, 40, 60]) if (v0 >= lo && v0 <= hi) {
+    for (const v0 of ticks) if (v0 >= lo && v0 <= hi) {
       ctx.textAlign = 'center';
       ctx.fillText(String(v0), X(v0), y + bh + 4 * k);
     }
+    // What the bar measures: beside it when there's room, else under the values (never on them).
+    const what = units || 'dBZ, reflectivity';
     ctx.textAlign = 'left';
-    ctx.fillText('dBZ, reflectivity', X(hi) + 10 * k > b.x + b.w - 120 * k ? b.x : X(hi) + 10 * k, y + bh + 4 * k);
+    if (X(hi) + 10 * k + ctx.measureText(what).width <= b.x + b.w) ctx.fillText(what, X(hi) + 10 * k, y - size * 0.1);
+    else ctx.fillText(what, b.x, y + bh + 6 * k + size * 0.85);
   }
   ctx.restore();
 }
@@ -522,7 +526,7 @@ export function paintBars(ctx, b, r, st = {}, k = 1, { look = {} } = {}) {
 // two states counts in each, so the rows can add up to more than the total.)
 export function statesOf(r) {
   const n = new Map();
-  for (const l of r.tornado) for (const s of new Set(l.steps.map((x) => x.ugc?.slice(0, 2)).filter(Boolean))) n.set(s, (n.get(s) || 0) + 1);
+  for (const l of r.tornado) for (const s of new Set(l.steps.flatMap((x) => ugcStates(x.ugc)))) n.set(s, (n.get(s) || 0) + 1);
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 export function paintStates(ctx, b, r, st = {}, k = 1, { names = {} } = {}) {

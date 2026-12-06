@@ -127,6 +127,13 @@ export default function EventPage() {
                 ))}
               </ul>
             </div>
+            <div className="mt-6 rounded-2xl border border-white/10 bg-slate-900/60 p-5">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-sky-300">Make it a video</h2>
+              <p className="mt-2 text-sm text-slate-300">This replay in Studio: the same radar scans, the warnings and the NWS&apos;s words as they came, and these facts at the end. Edit anything, then save it as a video.</p>
+              <Link to={`/studio?template=tornadoReplay&event=${e.slug}`} className="mt-3 inline-block rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400">
+                Make a video
+              </Link>
+            </div>
             {others.length > 0 && (
               <div className="mt-6 rounded-2xl border border-white/10 bg-slate-900/60 p-5">
                 <h2 className="text-sm font-semibold uppercase tracking-wide text-sky-300">More radar replays</h2>

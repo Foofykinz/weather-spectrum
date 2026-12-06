@@ -199,3 +199,7 @@ export function lifeOf(record, key) {
   if (life.ends == null) notes.push('no end time could be read');
   return { ...life, steps, notes };
 }
+
+// The states of a statement's counties: "ARC007-OKC041-060715-" -> ['AR', 'OK'] (a code without
+// its state, as in "ARC007-015-", is the previous one's).
+export const ugcStates = (ugc) => [...new Set([...String(ugc || '').matchAll(/(?:^|-)([A-Z]{2})[CZ]/g)].map((m) => m[1]))];

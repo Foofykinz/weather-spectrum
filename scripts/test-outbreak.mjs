@@ -5,11 +5,11 @@
 // Run: node scripts/test-outbreak.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf } from '../src/studio/outbreak/vtec.js';
-import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions } from '../src/studio/outbreak/lifecycle.js';
+import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf, ugcStates } from '../src/studio/outbreak/vtec.js';
+import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions, stormChain, overlaps } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
-import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame } from '../src/studio/outbreak/archive.js';
-import { createReplay } from '../src/studio/outbreak/replay.js';
+import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm } from '../src/studio/outbreak/archive.js';
+import { createReplay, stormPlace, stateOfUgc } from '../src/studio/outbreak/replay.js';
 import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
 import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
 import { zoneForStates } from '../src/studio/zones.js';
@@ -637,6 +637,52 @@ test("a replay's new date keeps your piece and timing, but not the old event's h
   assert.deepEqual(r.replay.playback.holds, []);
   assert.deepEqual(r.replay.playback.slow, []);
   assert.equal(r.elements.find((e) => e.name === 'Title').text, 'April 26, 2024');
+});
+
+// ---------- One storm (the Siloam Springs, AR tornado warning, TSA 72, 12:28 AM CST December 6)
+test('county codes to states: both states of a two-state statement; a place gets a state only when there is one', () => {
+  assert.deepEqual(ugcStates('ARC007-OKC041-060715-'), ['AR', 'OK']);
+  assert.deepEqual(ugcStates('ARC007-015-087-060745-'), ['AR']);
+  assert.equal(stateOfUgc('ARC007-OKC041-060715-'), null);
+  assert.equal(stateOfUgc('ARC007-060715-'), 'AR');
+});
+test('polygons overlap: crossing, one inside the other, apart', () => {
+  const sq = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
+  assert.ok(overlaps(sq(0, 0, 2), sq(1, 1, 2)));
+  assert.ok(overlaps(sq(0, 0, 4), sq(1, 1, 1)));
+  assert.ok(!overlaps(sq(0, 0, 1), sq(2, 2, 1)));
+});
+test('TSA 72 is its own storm: TSA 73 (southwest of Hobbs State Park while 72 was near Pea Ridge) does not overlap it', () => {
+  const k = ALL.find((l) => l.office.endsWith('TSA') && l.etn === 72).key;
+  assert.deepEqual(stormChain(ALL, k).map((l) => l.etn), [72]);
+  assert.equal(stormChain(ALL, 'nope'), null);
+});
+test('a chain: a warning issued over part of the one in effect continues it, both ways', () => {
+  const sq = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
+  const L = (etn, issued, ends, poly) => ({ key: 'K' + etn, phen: 'TO', etn, issued, ends, steps: [{ at: issued, kind: 'issued', polygon: poly }] });
+  const a = L(1, 0, 100, sq(0, 0, 1));
+  const b = L(2, 90, 200, sq(0.8, 0.8, 1));
+  const c = L(3, 190, 300, sq(1.6, 1.6, 1));
+  const far = L(4, 95, 200, sq(5, 5, 1));
+  assert.deepEqual(stormChain([a, b, c, far], 'K3').map((l) => l.etn), [1, 2, 3]);
+});
+test('focusing the storm: counts its warning only, draws the neighbor, keeps its report, starts 20 minutes early', () => {
+  const k = ALL.find((l) => l.office.endsWith('TSA') && l.etn === 72).key;
+  const report = { time: new Date(Z('2026-12-06T06:26:00Z')), kind: { id: 'tornado' }, city: 'Siloam Springs', st: 'AR', lon: -94.54, lat: 36.19 };
+  const elsewhere = { time: new Date(Z('2026-12-06T06:40:00Z')), kind: { id: 'tornado' }, city: 'Far', st: 'MS', lon: -89, lat: 33 };
+  const ev = { date: '2026-12-05', lives: ALL, reports: [report, elsewhere], scans: [Z('2026-12-05T20:00:00Z'), Z('2026-12-06T06:30:00Z')], missing: [{ what: 'radar scan', at: Z('2026-12-05T21:00:00Z') }], range: { start: 0, end: 0 } };
+  const f = focusStorm(ev, k);
+  assert.equal(f.event.start, Z('2026-12-06T06:08:00Z'));
+  assert.deepEqual(f.counted, [k]);
+  assert.ok(f.inEvent.some((x) => x.endsWith('0073')));
+  assert.deepEqual(f.reports, [report]);
+  assert.deepEqual(f.scans, [Z('2026-12-06T06:30:00Z')]);
+  assert.deepEqual(f.missing, []);
+  const rp = createReplay(f, {});
+  assert.equal(rp.stats(1e9).issued, 1);
+  assert.equal(rp.stats(1e9).observed, 1);
+  assert.equal(stormPlace(rp), 'Siloam Springs, AR');
+  assert.match(rp.words('note', 1e9), /other warnings nearby are shown, not counted/);
 });
 
 for (const [name, fn] of asyncTests) {

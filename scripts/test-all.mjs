@@ -28,6 +28,7 @@ const UNIT = [
   ['test-radar', ['scripts/test-radar.mjs']],
   ['test-entitlements', ['scripts/test-entitlements.mjs']],
   ['test-outbreak', ['scripts/test-outbreak.mjs']],
+  ['test-tornado', ['scripts/test-tornado.mjs']],
   ['worker', ['cloudflare-worker/test/admin.test.mjs']],
 ];
 // [name, needs the internet]
@@ -38,7 +39,7 @@ const E2E = [
   ['hires-export', true],
   ['group-layers', true],
   ['video-large', true],
-  ['outbreak-replay', true], ['warnings-frame', true],
+  ['outbreak-replay', true], ['warnings-frame', true], ['tornado-replay', true],
   ['admin-auth', false], ['radar-smoke', true],
 ];
 

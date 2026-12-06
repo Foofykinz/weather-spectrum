@@ -34,6 +34,7 @@ export function rebind(cur, next) {
   const made = rt?.made;
   if (!made?.names || !nt || rt.preset !== nt.preset) return null;
   if (!!cur.replay?.frame !== !!next.replay?.frame) return null;
+  if (!!cur.replay?.tornado !== !!next.replay?.tornado) return null;
   const nextByName = new Map(next.elements.map((e) => [e.name, e]));
   const pair = new Map(Object.entries(made.names).map(([id, name]) => [id, nextByName.get(name)]).filter(([, n]) => n));
   for (const e of cur.elements) {
@@ -72,8 +73,10 @@ export function rebind(cur, next) {
     variants[f] = { ...v, views };
   }
   // The settings stay yours; the data's key is the new one (and the old data's kept copy goes).
-  const { kept, keptAt, ...mine } = cur.replay || {}; // eslint-disable-line no-unused-vars
-  const replay = { ...mine, date: next.replay.date };
+  const { kept, keptAt, storm, ...mine } = cur.replay || {}; // eslint-disable-line no-unused-vars
+  const replay = { ...mine, date: next.replay.date, ...(next.replay.storm ? { storm: next.replay.storm } : {}) };
+  // (The same data, another storm of it: the kept copy is still this data's.)
+  if (next.replay.date === cur.replay?.date && kept) Object.assign(replay, { kept, keptAt });
   // A replay's holds and slow-downs were moments of the old event: they don't carry over.
   if (replay.playback) replay.playback = { ...replay.playback, holds: [], slow: [] };
   return {
@@ -82,6 +85,6 @@ export function rebind(cur, next) {
     elements,
     variants,
     replay,
-    replayTemplate: { ...rt, date: nt.date, name: next.name, made: nowMade },
+    replayTemplate: { ...(({ storm, ...r }) => r)(rt), date: nt.date, ...(nt.storm ? { storm: nt.storm } : {}), name: next.name, made: nowMade }, // eslint-disable-line no-unused-vars
   };
 }

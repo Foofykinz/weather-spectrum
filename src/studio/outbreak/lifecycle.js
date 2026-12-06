@@ -199,3 +199,55 @@ export function eventOf(lives, { km = 400, gap = 3 * 3600e3 } = {}) {
   ev.lives.sort((a, b) => a.issued - b.issued);
   return { ...ev, left };
 }
+
+// ---------- One storm: a tornado warning and the warnings that took over from it (or it from them).
+// Found from the warnings alone: B continues A when B was issued while A was in effect (or within
+// `after` of its end) and B's issued area overlaps the area A had then. Followed both ways, so
+// the storm's whole run of warnings comes out, across offices. -> lives in time order, or null.
+const segX = (p, q, r, s) => {
+  const d = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const d1 = d(p, q, r);
+  const d2 = d(p, q, s);
+  const d3 = d(r, s, p);
+  const d4 = d(r, s, q);
+  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+};
+const inside = ([x, y], poly) => {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+export function overlaps(a, b) {
+  if (!a?.length || !b?.length) return false;
+  const ba = boxOf([a]);
+  const bb = boxOf([b]);
+  if (ba[0] > bb[2] || bb[0] > ba[2] || ba[1] > bb[3] || bb[1] > ba[3]) return false;
+  if (inside(a[0], b) || inside(b[0], a)) return true;
+  for (let i = 0; i < a.length - 1; i++) for (let j = 0; j < b.length - 1; j++) if (segX(a[i], a[i + 1], b[j], b[j + 1])) return true;
+  return false;
+}
+export function stormChain(lives, key, { after = 10 * 60e3 } = {}) {
+  const tor = lives.filter((l) => l.phen === 'TO');
+  const first = tor.find((l) => l.key === key);
+  if (!first) return null;
+  const areaAt = (l, t) => (stepAt(l, Math.min(t, (l.ends ?? t) - 1)) || l.steps[l.steps.length - 1])?.polygon;
+  const continues = (a, b) => b.issued >= a.issued && b.issued <= (a.ends ?? a.issued) + after && overlaps(areaAt(a, b.issued), b.steps[0]?.polygon);
+  const chain = new Set([first]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const l of tor) {
+      if (chain.has(l)) continue;
+      for (const c of chain)
+        if (continues(c, l) || continues(l, c)) {
+          chain.add(l);
+          grew = true;
+          break;
+        }
+    }
+  }
+  return [...chain].sort((a, b) => a.issued - b.issued);
+}

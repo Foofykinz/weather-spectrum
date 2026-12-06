@@ -14,6 +14,7 @@ export const TEMPLATES = [
   { id: 'onthisday', label: 'This day in weather history', blurb: 'A notable tornado, storm or hurricane on this date', uses: 'history', group: 'content' },
   { id: 'tracksReel', label: 'Tornado tracks', blurb: 'Surveyed paths drawing on, strongest up close', uses: 'tracks', group: 'content' },
   { id: 'outbreakReplay', label: 'Outbreak Replay', blurb: 'A severe weather event replayed: radar, tornado warnings and reports as they happened', uses: 'replay', group: 'content' },
+  { id: 'tornadoReplay', label: 'Tornado replay', blurb: 'A tornado radar replay as a video: its radar scan by scan, the warnings as they came, the facts', uses: 'replay', group: 'content' },
   { id: 'warnFrame', label: 'Tornado warnings in a time frame', blurb: 'Every tornado warning of a day or a time frame: mapped, counted, by hour and by state', uses: 'replay', group: 'posts' },
   { id: 'top3', label: 'Top 3 tornado-warned states', blurb: 'Most tornado warnings in a year or month', uses: 'period', group: 'content' },
   { id: 'busiest', label: 'Busiest tornado warning day', blurb: 'The day with the most tornado warnings', uses: 'period', group: 'content' },
@@ -38,7 +39,7 @@ export const TEMPLATES = [
 export const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '1280 x 720, from any video' };
 export const CATEGORIES = {
   video: [
-    { id: 'history', label: 'History and engagement', ids: ['outbreakReplay', 'onthisday', 'tracksReel', 'top3', 'busiest', 'month', 'sweep', 'yoy'] },
+    { id: 'history', label: 'History and engagement', ids: ['outbreakReplay', 'tornadoReplay', 'onthisday', 'tracksReel', 'top3', 'busiest', 'month', 'sweep', 'yoy'] },
     { id: 'now', label: 'Current and breaking', ids: ['radarLoop', 'live', 'liveOne', 'reports'] },
     { id: 'forecast', label: 'Forecasts and briefings', ids: ['outlook'] },
   ],

@@ -6,8 +6,8 @@
 // Anything that can't be loaded is kept in `missing`, never filled in (plan section 3, rule 6).
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
-import { lifeOf, keyOf } from './vtec.js';
-import { uniqueLives, eventOf, boxOf } from './lifecycle.js';
+import { lifeOf, keyOf, ugcStates } from './vtec.js';
+import { uniqueLives, eventOf, boxOf, stormChain } from './lifecycle.js';
 
 const IEM = 'https://mesonet.agron.iastate.edu';
 const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
@@ -223,7 +223,7 @@ export function frameRange(spec, zone) {
   return { start, end };
 }
 export const frameKey = (spec) => JSON.stringify([spec.mode, spec.mode === 'range' ? [spec.from, spec.to] : spec.day, spec.zone || 'auto', spec.state || '']);
-const statesOfLife = (l) => [...new Set(l.steps.map((s) => s.ugc?.slice(0, 2)).filter(Boolean))];
+const statesOfLife = (l) => [...new Set(l.steps.flatMap((s) => ugcStates(s.ugc)))];
 
 // Every tornado warning issued in the frame (each counted once, with its whole life), as data for
 // createReplay (no radar, no reports). zoneOf(states) -> zone, for 'auto'.
@@ -295,4 +295,35 @@ export async function unpackEvent(blob) {
   // Report times come back as Dates (as loadStormReports gives them).
   for (const r of d.ev.reports || []) r.time = new Date(r.time);
   return d.ev;
+}
+
+// ---------- One storm of a loaded event (Outbreak Replay's "Storm" choice). From the same loaded
+// data, nothing fetched: the storm's warnings (stormChain) are the ones counted and called out;
+// other warnings in effect nearby are drawn (so the map never looks unwarned where it wasn't) but
+// not counted; the reports, radar scans and gaps are those of the storm's time (with `margin`) and
+// area (with `pad` degrees). -> the event, focused, or null when the warning isn't in it.
+export function focusStorm(ev, key, { margin = 30 * 60e3, pad = 0.75, lead = 20 * 60e3 } = {}) {
+  const chain = stormChain(ev.lives, key);
+  if (!chain) return null;
+  const keys = chain.map((l) => l.key);
+  const box = boxOf(chain.flatMap((l) => l.steps.map((s) => s.polygon)));
+  const start = Math.min(...chain.map((l) => l.issued));
+  const end = Math.max(...chain.map((l) => l.ends ?? l.issued));
+  const range = { start: start - margin, end: end + margin };
+  const area = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
+  const inArea = ([x, y]) => x >= area[0] && x <= area[2] && y >= area[1] && y <= area[3];
+  const near = (l) => l.issued < range.end && (l.ends ?? l.issued) > range.start && l.steps.some((s) => (s.polygon || []).some(inArea));
+  const shown = ev.lives.filter((l) => keys.includes(l.key) || near(l)).map((l) => l.key);
+  return {
+    ...ev,
+    storm: { key, keys },
+    // (The replay starts `lead` before the first warning: the storm and any report before it.)
+    event: { keys, box, start: start - lead, end, left: [] },
+    inEvent: shown,
+    counted: keys,
+    reports: (ev.reports || []).filter((r) => +r.time >= range.start && +r.time <= range.end && inArea([r.lon, r.lat])),
+    scans: (ev.scans || []).filter((t) => t >= range.start - 10 * 60e3 && t <= range.end + 10 * 60e3),
+    range,
+    missing: (ev.missing || []).filter((m) => (m.what === 'radar scan' ? m.at >= range.start && m.at <= range.end : m.key ? shown.includes(m.key) : true)),
+  };
 }

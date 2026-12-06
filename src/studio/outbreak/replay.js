@@ -13,6 +13,7 @@
 
 import { at as clockAt, plan, videoAt, lengthOf, DEFAULT_PLAYBACK } from './clock.js';
 import { statsAt } from './lifecycle.js';
+import { ugcStates } from './vtec.js';
 import { warningFrame, paintWarnings, paintReports, paintAll, binsOf, statesOf as statesCounted, KIND_LABEL, WARNING_LOOK } from './draw.js';
 import { createRadar } from './radar.js';
 import { createCamera } from './camera.js';
@@ -23,7 +24,13 @@ export { DEFAULT_PLAYBACK };
 export const DEFAULT_LAYERS = { radar: true, warnings: true, reports: true };
 
 // The states of a warning's counties ("OKC063-123-..." -> OK).
-const statesOf = (l) => [...new Set(l.steps.map((s) => s.ugc?.slice(0, 2)).filter(Boolean))];
+const statesOf = (l) => [...new Set(l.steps.flatMap((s) => ugcStates(s.ugc)))];
+// A statement's state for its place: only when all its counties are in one state (a warning over
+// two states doesn't say which one its town is in).
+export const stateOfUgc = (ugc) => {
+  const s = ugcStates(ugc);
+  return s.length === 1 ? s[0] : null;
+};
 
 // Local clock and date words for an event time in a zone.
 export const clockWords = (ms, zone) => new Date(ms).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -38,12 +45,22 @@ const hm = (ms) => {
 export function createReplay(data, settings = {}) {
   const keys = new Set(data.inEvent || data.event?.keys || []);
   const lives = data.lives.filter((l) => keys.has(l.key));
-  const tornado = lives.filter((l) => l.phen === 'TO');
+  // Drawn: every tornado warning shown. Counted (and called out): the event's, or one storm's
+  // (data.counted: its neighbors are drawn but not counted).
+  const drawn = lives.filter((l) => l.phen === 'TO');
+  const counted = data.counted ? new Set(data.counted) : null;
+  const tornado = counted ? drawn.filter((l) => counted.has(l.key)) : drawn;
   const ev = data.event || { start: data.range.start, end: data.range.end, box: null };
   // (A time frame names its own zone: its day is that zone's midnight to midnight.)
   const zone = data.zone || zoneForStates(tornado.flatMap(statesOf));
   const still = !!data.frame;
-  const radar = createRadar({ scans: data.scans });
+  // One radar's scans (Tornado replay: data.siteRadar, tornado/siteRadar.js, made where the event
+  // loads), or the national composite's tiles (Outbreak Replay).
+  const site = data.siteRadar || null;
+  const radar = site || createRadar({ scans: data.scans });
+  // A map's product at a moment: its own (ref by default), or the one it switches to.
+  const productAt = (cfg, t) => (cfg.switch?.to && t >= cfg.switch.at ? cfg.switch.to : cfg.product || 'ref');
+  const PRODUCT_NAME = { ref: 'reflectivity', vel: 'velocity', cc: 'correlation coefficient' };
   const reports = (data.reports || []).filter((r) => r.kind?.id === 'tornado');
   let S = {};
   let pb = null;
@@ -65,6 +82,7 @@ export function createReplay(data, settings = {}) {
   const moment = (v) => (still ? { part: 'close', t: pb.end, into: 0, progress: 1, hold: false, rate: 1 } : clockAt(pb, Math.max(0, v ?? 0), P));
   let lastScan = null; // the scan the last drawn map showed (the clock's radar stamp)
   let waiting = null; // while an export frame is drawn: the scans it still needs
+  let drawnScans = []; // (one radar) the scans the frame being exported drew: 'product:time'
 
   // Callouts: one line per significant moment, in the NWS's own terms.
   const significant = () => {
@@ -72,11 +90,12 @@ export function createReplay(data, settings = {}) {
     for (const l of tornado) {
       let seen = null;
       for (const st of l.steps) {
-        const k = st.damage === 'CATASTROPHIC' ? 'emergency' : st.damage === 'CONSIDERABLE' ? 'pds' : st.tornado === 'OBSERVED' ? 'observed' : null;
-        const rank = { observed: 1, pds: 2, emergency: 3 };
+        // (A tornado replay also says when each warning was issued.)
+        const k = st.damage === 'CATASTROPHIC' ? 'emergency' : st.damage === 'CONSIDERABLE' ? 'pds' : st.tornado === 'OBSERVED' ? 'observed' : site && st.kind === 'issued' ? 'issued' : null;
+        const rank = { issued: 0, observed: 1, pds: 2, emergency: 3 };
         if (k && (!seen || rank[k] > rank[seen])) {
           seen = k;
-          out.push({ at: st.at, life: l, kind: k, place: st.place || (st.kind === 'issued' ? l.place : null), state: st.ugc?.slice(0, 2) || null });
+          out.push({ at: st.at, life: l, kind: k, place: st.place || (st.kind === 'issued' ? l.place : null), state: stateOfUgc(st.ugc) });
         }
       }
     }
@@ -88,14 +107,14 @@ export function createReplay(data, settings = {}) {
     const t = moment(v).t;
     // Shown up to 3 seconds of video, and never more than 45 minutes of the event after it. When
     // several are recent, the most serious leads (an emergency, then PDS, then observed), then the newest.
-    const RANK = { observed: 1, pds: 2, emergency: 3 };
+    const RANK = { issued: 0, observed: 1, pds: 2, emergency: 3 };
     let best = null;
     for (const x of sigList) {
       if (x.at > t) break;
       if (v - vOf(x.at) <= (S.look.calloutLen ?? 3) && t - x.at <= 45 * 60e3 && (!best || RANK[x.kind] >= RANK[best.kind])) best = x;
     }
     if (!best) return null;
-    const what = { emergency: 'Tornado emergency', pds: 'PDS tornado warning', observed: 'Tornado observed' }[best.kind];
+    const what = { emergency: 'Tornado emergency', pds: 'PDS tornado warning', observed: 'Tornado observed', issued: 'Tornado warning issued' }[best.kind];
     // (The place the statement itself gave at that moment; none rather than an older one.)
     const where = best.place ? ` ${best.place}${best.state ? `, ${best.state}` : ''}` : '';
     return `${what}${where} · ${clockWords(best.at, zone)}`;
@@ -112,6 +131,7 @@ export function createReplay(data, settings = {}) {
       case 'elapsed':
         return `${hm(t - pb.start)} elapsed`;
       case 'scan':
+        if (site) return lastScan?.scan ? `${site.site.icao} ${PRODUCT_NAME[lastScan.product]} ${clockWords(lastScan.scan, zone)}` : lastScan?.before ? `${site.site.icao}: no scan yet` : `${site.site.icao} loading`;
         return lastScan ? `Radar ${clockWords(lastScan.shown ?? lastScan.scan, zone)}${lastScan.loading ? ' (loading)' : ''}` : 'Radar loading';
       case 'issued':
         return String(s.issued);
@@ -185,9 +205,16 @@ export function createReplay(data, settings = {}) {
         const n = new Set(tornado.map((l) => l.office)).size;
         return `${n} NWS ${n === 1 ? 'office' : 'offices'}`;
       }
+      // A tornado replay's event (the event page's own words).
+      case 'place':
+        return data.tornadoEvent?.place || '';
+      case 'eventDate':
+        return data.tornadoEvent?.dateText || '';
+      case 'rating':
+        return data.tornadoEvent?.rating || '';
       case 'note':
         if (still) return `Shaded: the areas warned, as each warning was issued (not the paths of tornadoes). Each warning is counted once, whatever its updates.${data.frame?.state ? ` Warnings that covered part of ${STATES[data.frame.state] || data.frame.state}.` : ''}`;
-        return `The shaded areas are where warnings were in effect, not the paths of tornadoes.${reports.length ? ' Storm reports are preliminary; NWS damage surveys may differ.' : ''}`;
+        return `The shaded areas are where warnings were in effect, not the paths of tornadoes.${drawn.length > tornado.length ? ` Counted: this storm's ${tornado.length === 1 ? 'warning' : `${tornado.length} warnings`}; other warnings nearby are shown, not counted.` : ''}${reports.length ? ' Storm reports are preliminary; NWS damage surveys may differ.' : ''}`;
       default:
         return '';
     }
@@ -196,6 +223,16 @@ export function createReplay(data, settings = {}) {
   const self = {
     lives,
     tornado,
+    storm: data.storm || null,
+    site,
+    tornadoEvent: data.tornadoEvent || null,
+    // When the NWS first said a tornado was observed (or a PDS / emergency), else null: where a
+    // "debris signature" map switches to correlation coefficient.
+    firstObserved() {
+      let at = null;
+      for (const l of tornado) for (const st of l.steps) if ((st.tornado === 'OBSERVED' || st.damage === 'CONSIDERABLE' || st.damage === 'CATASTROPHIC') && (at == null || st.at < at)) at = st.at;
+      return at;
+    },
     reports,
     zone,
     radar,
@@ -228,7 +265,16 @@ export function createReplay(data, settings = {}) {
         const cam = cameras.get(key);
         if (cam) out.view = cam(v);
       }
-      if (L.radar) {
+      if (L.radar && site) {
+        out.dim = cfg.dim ?? 0.25;
+        const p = productAt(cfg, t);
+        const f = site.pick(p, t);
+        // An export frame: the product's scans must be here before it's drawn.
+        if (waiting && site.status(p) === 'loading') waiting.push(site.ensure(p).catch(() => {}));
+        lastScan = f ? { scan: f.t, product: p } : { product: p, before: site.status(p) === 'ok' };
+        if (waiting && f) drawnScans.push(`${p}:${f.t}`);
+        if (f) out.radar = { details: f.details, alpha: S.look.radar?.alpha ?? 0.92 };
+      } else if (L.radar) {
         out.dim = cfg.dim ?? 0.25;
         out.radar = {
           // (An export calls ready() first, so the exact scan is here and is the one drawn.)
@@ -254,11 +300,11 @@ export function createReplay(data, settings = {}) {
         // The closing shows every area warned (the footprint), unless turned off.
         const wl = { ...(S.look.warnings || {}) };
         if (m.part === 'close' && S.look.closeFootprint !== false) wl.footprint = true;
-        const frame = warningFrame(tornado, t, v, vOf, { ...WARNING_LOOK, ...wl });
+        const frame = warningFrame(drawn, t, v, vOf, { ...WARNING_LOOK, ...wl });
         out.layers.push({
           id: 'replay-warnings',
           key: `${t}|${v}|${JSON.stringify(wl)}`,
-          paint: (c, px) => paintWarnings(c, px, frame, { lives: tornado, t, look: wl, s }),
+          paint: (c, px) => paintWarnings(c, px, frame, { lives: drawn, t, look: wl, s }),
         });
       }
       if (L.reports && reports.length)
@@ -269,7 +315,13 @@ export function createReplay(data, settings = {}) {
     // scan that wasn't here yet (now it is: draw the frame again). The file never shows a stand-in.
     exact() {
       waiting = [];
+      drawnScans = [];
     },
+    // (One radar) which scans the last exported frame drew: a new one has its sharp view drawn
+    // for the map before the frame is kept (Studio waits for it).
+    drawnKey: () => drawnScans.join(','),
+    // A map's product at video time v (a legend follows its map's switch).
+    productAt: (cfg, v) => productAt(cfg || {}, moment(v).t),
     async settle() {
       const w = waiting;
       waiting = null;
@@ -280,7 +332,7 @@ export function createReplay(data, settings = {}) {
     // The legend's rows for what's on screen (warning kinds that occur in this event, reports).
     legendRows() {
       const kinds = new Set(['warning']);
-      for (const l of tornado)
+      for (const l of drawn)
         for (const st of l.steps) {
           if (st.tornado === 'OBSERVED') kinds.add('observed');
           if (st.damage === 'CONSIDERABLE') kinds.add('pds');
@@ -293,16 +345,19 @@ export function createReplay(data, settings = {}) {
     // Exactly what's drawn, for the credit.
     credit() {
       const parts = [];
-      if (S.layers.radar && !still) parts.push('Radar: NEXRAD base reflectivity national composite, every 5 minutes (Iowa Environmental Mesonet archive)');
+      if (S.layers.radar && site) parts.push(`Radar: NOAA NEXRAD ${site.level3 ? 'Level III' : 'Level II'}, ${site.site.icao}${site.site.name ? ` (${site.site.name})` : ''}, archived scans, each frame one scan at its own time`);
+      else if (S.layers.radar && !still) parts.push('Radar: NEXRAD base reflectivity national composite, every 5 minutes (Iowa Environmental Mesonet archive)');
       if (still) parts.push('Warnings: NWS tornado warnings issued in this time frame, with every statement (IEM VTEC archive); areas as issued, not tornado paths');
       else if (S.layers.warnings) parts.push('Warnings: NWS tornado warnings and their statements, at their issued times (IEM VTEC archive); warned areas, not tornado paths');
       if (S.layers.reports && reports.length) parts.push('Reports: NWS local storm reports, preliminary');
-      const missing = (data.missing || []).filter((x) => x.what === 'radar scan');
+      const missing = [...(data.missing || []), ...(site ? site.missing() : [])].filter((x) => x.what === 'radar scan');
       const partial = lives.filter((l) => l.partial).length;
       const notes = [];
       if (missing.length) notes.push(`${missing.length} radar scan${missing.length === 1 ? '' : 's'} missing from the archive (the previous scan stays, with its time)`);
       if (partial) notes.push(`${partial} warning${partial === 1 ? '' : 's'} shown from the issuance only (statements unavailable)`);
       if (data.ongoing) notes.push(`archive as of ${clockWords(data.loaded, zone)}`);
+      const te = data.tornadoEvent;
+      if (te?.sources?.length) parts.push(`Facts: ${te.sources.map((x) => x.label).join('; ')}`);
       return `${parts.join('. ')}.${notes.length ? ` ${notes.join('; ')}.` : ''}`;
     },
     // Where most of the warnings were: the middle 80% of their centers each way, as [w, s, e, n]
@@ -342,6 +397,19 @@ export function createReplay(data, settings = {}) {
     dispose: () => radar.dispose(),
   };
   return self;
+}
+
+// One storm's place, as its first warning gave it: "Siloam Springs, AR" when the statement put the
+// storm over or near a place (its state from the statement's counties, or from a storm report at
+// that place; none rather than a guess), else null.
+export function stormPlace(rp) {
+  const l = rp.storm && rp.tornado.find((x) => x.key === rp.storm.key);
+  const s = l?.steps[0];
+  const m = /^(?:over|near) (.+)$/i.exec(s?.place || l?.place || '');
+  if (!m) return null;
+  const town = m[1].trim();
+  const st = stateOfUgc(s.ugc) || rp.reports.find((x) => String(x.city || '').toLowerCase() === town.toLowerCase())?.st || null;
+  return st ? `${town}, ${st}` : town;
 }
 
 // The event's own words for titles: "Tornado warnings, December 5, 2026" etc.

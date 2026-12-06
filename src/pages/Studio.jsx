@@ -109,11 +109,16 @@ import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
-import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent } from '../studio/outbreak/archive';
+import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent, focusStorm } from '../studio/outbreak/archive';
 import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
 import { madeOf, rebind } from '../studio/outbreak/relayout';
 import { zoneForStates } from '../studio/zones';
-import { createReplay } from '../studio/outbreak/replay';
+import { createReplay, stormPlace } from '../studio/outbreak/replay';
+import { loadTornadoEvent, TORNADO_EVENTS, eventBySlug } from '../studio/tornado/data';
+import { createSiteRadar } from '../studio/tornado/siteRadar';
+import { tornadoDocument, presetsFor as tornadoPresetsFor, TORNADO_PRESETS } from '../studio/tornado/document';
+import { PRODUCT_WORDS } from '../studio/tornado/select';
+import { getStation } from '../radar/stations';
 import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
 import { paintTimeline, paintLegend, paintBars, paintStates, paintTimeLegend, binsOf, statesOf as frameStates } from '../studio/outbreak/draw';
 import { CAMERA_MODES as REPLAY_CAMERAS, highlights } from '../studio/outbreak/camera';
@@ -137,11 +142,13 @@ const MISSING_WARNING = "The warning you picked (here, on the radar or in a save
 // Starting points (docs/studio-creative-experience-plan.md, "one way to start something").
 const isStillTemplate = (id) => ['posts', 'forecast'].includes(TEMPLATES.find((x) => x.id === id)?.group);
 const statsOver = (r) => Object.fromEntries(['theme', 'year', 'state', 'from', 'to'].filter((k) => r?.[k] != null && r[k] !== '').map((k) => [k, k === 'year' ? Number(r[k]) : r[k]]));
-// /studio?template=sMonths&theme=cinematic&format=1x1&year=2024, /studio?warning=<VTEC key>, /studio?intro=1.
+// /studio?template=sMonths&theme=cinematic&format=1x1&year=2024, /studio?warning=<VTEC key>, /studio?intro=1,
+// /studio?template=tornadoReplay&event=<slug> (a tornado radar replay page's video).
 function recipeFromUrl() {
   if (typeof window === 'undefined') return null;
   const q = new URLSearchParams(window.location.search);
   if (q.get('warning')) return { template: 'bRadar', warning: q.get('warning'), from: 'radar' };
+  if (q.get('event') && eventBySlug(q.get('event'))) return { template: 'tornadoReplay', ...(q.get('format') ? { format: q.get('format') } : {}), data: { tornadoSlug: q.get('event') } };
   const r = Object.fromEntries(['template', 'theme', 'format', 'year', 'state', 'from', 'to', 'intro'].filter((k) => q.get(k)).map((k) => [k, q.get(k)]));
   if (r.template && !TEMPLATES.some((x) => x.id === r.template)) delete r.template;
   if (r.theme && !THEME_IDS.includes(r.theme)) delete r.theme;
@@ -427,12 +434,19 @@ function StudioEditor({ initial = null }) {
   const [replayLoad, setReplayLoad] = useState(null); // loading progress: { done, total, what }
   // The event kept with the project (a media id): a reopened replay shows exactly what was saved.
   const [replayKept, setReplayKept] = useState(null);
+  // One storm of the event ('' = the whole event): a tornado warning's key; its storm is found from
+  // the loaded warnings (focusStorm), so choosing one loads nothing new.
+  const [replayStorm, setReplayStorm] = useState('');
   const lastReplayData = useRef(null);
   // Tornado warnings in a time frame (the still): a day (local midnight to midnight) or a custom
   // frame, its time zone ('auto': where most warnings were), a state or all; and the preset.
   const [frameSpec, setFrameSpec] = useState({ mode: 'day', day: '2026-12-05', from: '2026-12-05T12:00', to: '2026-12-06T06:00', zone: 'auto', state: '' });
   const [framePreset, setFramePreset] = useState('numbers');
   const isFrame = template === 'warnFrame';
+  // Tornado replay: the event (a tornado radar replay page's slug) and the preset.
+  const [tornadoSlug, setTornadoSlug] = useState(() => (eventBySlug(initial?.data?.tornadoSlug) ? initial.data.tornadoSlug : TORNADO_EVENTS[0]?.slug || ''));
+  const [tornadoPreset, setTornadoPreset] = useState('cinematic');
+  const isTornado = template === 'tornadoReplay';
   // Your words for a template: title, second line and facts (one per line); empty = the template's own.
   const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', facts: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
   const briefRef = useRef(brief);
@@ -565,7 +579,9 @@ function StudioEditor({ initial = null }) {
                 : uses === 'replay'
                 ? template === 'warnFrame'
                   ? ['wf', frameKey(frameSpec), replayKept]
-                  : ['rp', replayDate, replayKept]
+                  : template === 'tornadoReplay'
+                    ? ['tr', tornadoSlug]
+                    : ['rp', replayDate, replayKept]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
@@ -627,7 +643,7 @@ function StudioEditor({ initial = null }) {
         ? Promise.all([historyOn(histMo, histDy), loadCities(), loadShapes().catch(() => null)]).then(([histItems, , shapes]) => ({ histItems, shapes }))
         : uses === 'replay'
         ? Promise.all([
-            (replayKept
+            (replayKept && template !== 'tornadoReplay'
               ? // The event kept with this project: as it was loaded, never quietly replaced by today's archive.
                 lastReplayData.current?.keptId === replayKept
                 ? Promise.resolve(lastReplayData.current)
@@ -635,11 +651,22 @@ function StudioEditor({ initial = null }) {
                     if (!m?.blob) throw Object.assign(new Error("The event kept with this project is no longer in this browser, so it can't be shown as saved. Load the archive again to replay the day as the archive has it now."), { code: 'KEPT_GONE' });
                     return unpackEvent(m.blob).then((ev) => Object.assign(ev, { keptId: replayKept }));
                   })
+              : template === 'tornadoReplay'
+                ? loadTornadoEvent(tornadoSlug, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) }).then(async (ev) => {
+                    // The event's radar: reflectivity first (every preset shows it); the others when a map needs them.
+                    ev.siteRadar = createSiteRadar({ site: getStation(eventBySlug(tornadoSlug).radar), level3: ev.level3, win: ev.win });
+                    await ev.siteRadar.ensure('ref', (done, total) => alive && setReplayLoad({ done, total, what: `${ev.site.icao} reflectivity scans` }));
+                    return ev;
+                  })
               : template === 'warnFrame'
                 ? loadFrame(frameSpec, { zoneOf: zoneForStates, onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
                 : loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) })
             ).then((ev) => {
               if (ev.frame && !ev.lives.length) throw new Error(`No tornado warnings were issued ${ev.frame.mode === 'range' ? 'in this time frame' : 'on this day'}${ev.frame.state ? ` in ${STATES[ev.frame.state] || ev.frame.state}` : ''}, as the NWS archive has it. Try another ${ev.frame.mode === 'range' ? 'time frame' : 'day'}.`);
+              if (ev.siteRadar) {
+                lastReplayData.current = ev;
+                return ev;
+              }
               if (!ev.event) throw new Error(`No tornado warnings are on record for ${new Date(`${replayDate}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })} (from midnight UTC that day to noon UTC the next). Try another date.`);
               lastReplayData.current = ev;
               return ev;
@@ -706,13 +733,18 @@ function StudioEditor({ initial = null }) {
   const histList = data.histItems || NO_ITEMS;
   // Outbreak Replay: the loaded event, frame by frame (src/studio/outbreak/replay.js). Its settings
   // live in the composition (doc.replay) and are applied by the effect after the composition.
-  const replay = useMemo(() => (data.replayEvent ? createReplay(data.replayEvent, {}) : null), [data.replayEvent]);
+  const replay = useMemo(() => {
+    const ev = data.replayEvent;
+    if (!ev) return null;
+    return createReplay((!ev.frame && !ev.siteRadar && replayStorm && focusStorm(ev, replayStorm)) || ev, {});
+  }, [data.replayEvent, replayStorm]);
   useEffect(() => () => replay?.dispose(), [replay]);
   // Radar tiles arriving: the still preview draws again (once a frame at most).
   useEffect(() => {
     if (!replay) return undefined;
     let raf = 0;
     const off = replay.radar.onChange(() => {
+      if (replay.site) setSiteTick((n) => n + 1);
       if (raf || drawMode.current === 'export') return;
       raf = requestAnimationFrame(() => {
         raf = 0;
@@ -725,7 +757,9 @@ function StudioEditor({ initial = null }) {
     };
   }, [replay]); // eslint-disable-line react-hooks/exhaustive-deps
   const [replayTick, setReplayTick] = useState(0); // the replay's settings changed (its length too)
+  const [, setSiteTick] = useState(0); // a tornado replay's radar product loaded (its status shows)
   const replayT = useRef(0); // the video time being drawn (the replay's words follow it)
+  const lastSiteScans = useRef(""); // (export) the scans the previous tornado replay frame drew
   // Builds the piece from the data (the template's own graphic or video).
   // Also called for another shape when customizing a layout (its camera there).
   const buildPiece = () => {
@@ -786,8 +820,8 @@ function StudioEditor({ initial = null }) {
         if (!replay || replay.still) return null;
         return {
           duration: replay.length(),
-          fileBase: `outbreak-replay-${replayDate}`,
-          title: 'Outbreak Replay',
+          fileBase: replay.site ? `tornado-replay-${data.replayEvent.date}` : `outbreak-replay-${replayDate}${replay?.storm ? `-${replay.storm.key.split('.').filter((x, i) => i === 0 || i === 3).join('-').toLowerCase()}` : ''}`,
+          title: replay.site ? 'Tornado replay' : 'Outbreak Replay',
           parts: { kind: 'replay', replay },
           draw: (ctx) => {
             ctx.save();
@@ -908,14 +942,23 @@ function StudioEditor({ initial = null }) {
   }, [replay, replayCfg]); // eslint-disable-line react-hooks/exhaustive-deps
   // ...and its layout: made when an event loads for the template, or another preset is chosen
   // (not when a saved project of it opens: its own layout stays).
+  // A storm's kicker: "TORNADO WARNING · SILOAM SPRINGS, AR" (its place as its first warning gave it).
+  const stormKicker = (rp) => {
+    const p = stormPlace(rp);
+    return `${rp.tornado.length === 1 ? 'TORNADO WARNING' : 'TORNADO WARNINGS'}${p ? ` · ${p.toUpperCase()}` : ''}`;
+  };
   const replayInfo = (rp) => {
     const a = rp.stats(1e9);
     return {
       date: replayDate,
+      storm: rp.storm?.key,
+      kicker: rp.storm ? stormKicker(rp) : undefined,
       title: rp.dates(),
       sub: rp.region(),
-      box: rp.event.box || [-104, 29, -88, 38],
-      core: rp.core(),
+      // (One storm is framed with the country around it: where it came from before its warning, and
+      // the radar around it, not only the warned area.)
+      box: rp.storm ? [rp.event.box[0] - 0.6, rp.event.box[1] - 0.45, rp.event.box[2] + 0.6, rp.event.box[3] + 0.45] : rp.event.box || [-104, 29, -88, 38],
+      core: rp.storm ? null : rp.core(),
       counts: { pds: a.pds, observed: a.observed, emergencies: a.emergencies, reports: rp.reports.length },
       playback: cdoc.replay?.playback,
     };
@@ -939,7 +982,23 @@ function StudioEditor({ initial = null }) {
       colorBy: compRef.current.replay?.frame && compRef.current.replayTemplate?.date === key ? compRef.current.replay.look?.warnings?.colorBy : undefined,
     };
   };
-  const startReplay = (preset = isFrame ? framePreset : replayPreset, { fresh = false } = {}) => {
+  // A tornado replay's layout: the event page's place, date, rating and facts; the path framed.
+  const tornadoInfo = (rp) => {
+    const te = rp.tornadoEvent;
+    const ev = data.replayEvent;
+    return {
+      date: ev.date,
+      place: te.place,
+      dateText: te.dateText,
+      rating: te.rating,
+      box: ev.event.box,
+      facts: te.facts,
+      switchAt: rp.firstObserved(),
+      dualPol: te.dualPol,
+      playback: compRef.current.replay?.tornado ? compRef.current.replay.playback : undefined,
+    };
+  };
+  const startReplay = (preset = isFrame ? framePreset : isTornado ? tornadoPreset : replayPreset, { fresh = false } = {}) => {
     if (!replay) return;
     const any = compRef.current.elements.some((e) => e.type !== 'template');
     if (any) markUser();
@@ -961,11 +1020,24 @@ function StudioEditor({ initial = null }) {
       setComp(next);
       return;
     }
+    if (replay.site) {
+      const info = tornadoInfo(replay);
+      // (A preset the event can't have, Debris signature without dual-pol, falls back to Cinematic.)
+      const id = tornadoPresetsFor(info).some((p) => p.id === preset) ? preset : 'cinematic';
+      const next = marked(tornadoDocument(id, vFormat, info));
+      const mine = kept(next);
+      if (mine) return setComp(mine);
+      if (!fresh && compRef.current.replay?.tornado && compRef.current.replay.date === info.date) next.replay = { ...compRef.current.replay, preset: id };
+      setComp(next);
+      return;
+    }
     const next = marked(replayDocument(preset, vFormat, replayInfo(replay)));
     const mine = kept(next);
     if (mine) return setComp(mine);
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
-    if (!fresh && compRef.current.replay?.date === replayDate) next.replay = { ...compRef.current.replay, preset };
+    if (!fresh && compRef.current.replay?.date === replayDate && (compRef.current.replay.storm || '') === replayStorm) next.replay = { ...compRef.current.replay, preset };
+    // (Another storm of the same data: the data's kept copy stays.)
+    else if (compRef.current.replay?.date === replayDate && compRef.current.replay.kept && !compRef.current.replay.frame) Object.assign(next.replay, { kept: compRef.current.replay.kept, keptAt: compRef.current.replay.keptAt });
     setComp(next);
   };
   // Set when you change the data of a piece you've made (not when a template is picked or a
@@ -985,7 +1057,8 @@ function StudioEditor({ initial = null }) {
   };
   useEffect(() => {
     const ev = data.replayEvent;
-    if (uses !== 'replay' || !ev || !cdoc.replay || cdoc.replay.kept || cdoc.replay.date !== ev.date) return;
+    // (A tornado replay's archive doesn't change: it's loaded again, not kept.)
+    if (uses !== 'replay' || !ev || ev.siteRadar || !cdoc.replay || cdoc.replay.kept || cdoc.replay.date !== ev.date) return;
     keepReplay(ev).catch(() => {}); // (not kept: the piece still works; it reloads from the archive when reopened)
   }, [data.replayEvent, cdoc.replay?.kept, cdoc.replay?.date, template]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -994,6 +1067,12 @@ function StudioEditor({ initial = null }) {
   useEffect(() => {
     if (uses !== 'replay' || !replay) return;
     const rt = compRef.current.replayTemplate;
+    if (replay.site) {
+      const same = rt?.date === data.replayEvent?.date && !!compRef.current.replay?.tornado;
+      if (same && rt?.preset === tornadoPreset) return;
+      startReplay(tornadoPreset, { fresh: !same });
+      return;
+    }
     if (replay.still) {
       // (A replay's layout or another frame's: laid out again for this one.)
       const key = data.replayEvent?.date || frameKey(replay.frame);
@@ -1001,9 +1080,10 @@ function StudioEditor({ initial = null }) {
       startReplay(framePreset, { fresh: rt?.date !== key || !compRef.current.replay?.frame });
       return;
     }
-    if (rt?.date === replayDate && rt?.preset === replayPreset && !compRef.current.replay?.frame) return;
-    startReplay(replayPreset, { fresh: rt?.date !== replayDate || !!compRef.current.replay?.frame });
-  }, [replay, replayPreset, framePreset, template]); // eslint-disable-line react-hooks/exhaustive-deps
+    const same = rt?.date === replayDate && (rt?.storm || '') === (replay.storm?.key || '');
+    if (same && rt?.preset === replayPreset && !compRef.current.replay?.frame) return;
+    startReplay(replayPreset, { fresh: !same || !!compRef.current.replay?.frame });
+  }, [replay, replayPreset, framePreset, tornadoPreset, template]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, setCompTick] = useState(0); // the selection changed
   const compRaf = useRef(0);
   const setComp = (next, { live = false } = {}) => {
@@ -2407,7 +2487,13 @@ function StudioEditor({ initial = null }) {
           if (!rp) return false;
           const wl = compRef.current.replay?.look?.warnings || {};
           if (el.replay?.kind === 'legend' && rp.still && wl.colorBy === 'time') paintTimeLegend(c, b, rp, el.style || {}, rc?.k || 1, { look: wl });
-          else if (el.replay?.kind === 'legend') paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { stops: el.replay.radar ? LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5) : null, look: wl });
+          else if (el.replay?.kind === 'legend' && rp.site && el.replay.map) {
+            // A tornado replay: the color bar of what its map shows at this moment.
+            const m = compRef.current.elements.find((x) => x.id === el.replay.map);
+            const p = rp.productAt(m?.map?.replay, rc?.time ?? 0);
+            const bar = p === 'vel' ? { stops: LEGENDS['nws-vel'].stops, max: 100, ticks: [-50, 0, 50], units: 'kt' } : p === 'cc' ? { stops: LEGENDS['nws-cc'].stops, max: 1.05, ticks: [0.4, 0.8, 1], units: 'CC' } : { stops: LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5), ticks: [20, 40, 60], units: 'dBZ' };
+            paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { ...bar, look: wl });
+          } else if (el.replay?.kind === 'legend') paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { stops: el.replay.radar ? LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5) : null, look: wl });
           else if (el.replay?.kind === 'bars') paintBars(c, b, rp, { ...(el.style || {}), per: el.replay.per }, rc?.k || 1, { look: wl });
           else if (el.replay?.kind === 'states') paintStates(c, b, rp, el.style || {}, rc?.k || 1, { names: STATES });
           else paintTimeline(c, b, rp, rc?.time ?? 0, el.style || {}, rc?.k || 1);
@@ -3016,6 +3102,17 @@ function StudioEditor({ initial = null }) {
           rp.exact();
           paint();
         }
+        // A tornado replay: a frame showing a new scan waits for its sharp view of the map (drawn
+        // from the scan's own data), then is drawn again, so the file never keeps the softer backup.
+        if (rp?.site) {
+          const k = rp.drawnKey();
+          if (k && k !== lastSiteScans.current) {
+            await tilesSettled();
+            rp.exact();
+            paint();
+            lastSiteScans.current = rp.drawnKey();
+          }
+        }
         rp?.settle();
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
@@ -3155,7 +3252,7 @@ function StudioEditor({ initial = null }) {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset, replayKept, frameSpec, framePreset },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset, replayKept, replayStorm, frameSpec, framePreset, tornadoSlug, tornadoPreset },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -3181,7 +3278,7 @@ function StudioEditor({ initial = null }) {
   const snapVer = snapRef.current.ver;
   // A template's data settings (a project's, or a starting point's): only the ones given change.
   const applyDataSettings = (d) => {
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset, replayKept: setReplayKept, frameSpec: setFrameSpec, framePreset: setFramePreset };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset, replayKept: setReplayKept, replayStorm: setReplayStorm, tornadoSlug: setTornadoSlug, tornadoPreset: setTornadoPreset, frameSpec: setFrameSpec, framePreset: setFramePreset };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
   };
   const applySnapshot = (st, notify = false) => {
@@ -3931,50 +4028,134 @@ function StudioEditor({ initial = null }) {
   const rpWhen = (ms) => (rpZone ? new Date(ms).toLocaleString('en-US', { timeZone: rpZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : '');
   const replayControls = (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <input
-          type="date"
-          value={replayDate}
-          min="2008-01-01"
-          max={new Date().toISOString().slice(0, 10)}
-          onChange={(e) => {
-            if (!e.target.value) return;
-            keepLayout.current = !!compRef.current.replayTemplate?.made;
-            setReplayKept(null);
-            setReplayDate(e.target.value);
-          }}
-          className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-          aria-label="Event date"
-        />
-        <span className="text-xs text-slate-400">{data.status === 'loading' ? (replayLoad?.total > 1 ? `Reading ${replayLoad.what}: ${replayLoad.done} of ${replayLoad.total}` : 'Loading the archive...') : ''}</span>
-      </div>
-      {replay && (
-        <p className="text-[11px] leading-snug text-slate-400" data-replay-found>
-          Found from the archive: {replay.tornado.length} tornado warning{replay.tornado.length === 1 ? '' : 's'}, {rpWhen(replay.event.start)} to {rpWhen(replay.event.end)}, in {replay.region(8)}.
-          {(data.replayEvent?.event?.left || []).length > 0 && ` Left out as separate storms: ${data.replayEvent.event.left.map((g) => `${g.count} warning${g.count === 1 ? '' : 's'} from ${g.offices.join(', ')} (${rpWhen(g.start)})`).join('; ')}.`}
-          {data.replayEvent?.ongoing && ' This day is recent: the archive may still be filling in.'}
-        </p>
-      )}
-      {replay && data.replayEvent?.keptId && (
-        <p className="text-[11px] leading-snug text-slate-400" data-replay-kept>
-          Kept with this piece as loaded {rpWhen(data.replayEvent.loaded)}, so it reopens exactly like this.{' '}
-          <button type="button" className="text-slate-200 underline" onClick={reloadReplay}>
+      {isTornado ? (
+        <>
+          <label className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+            Event
+            <select
+              value={tornadoSlug}
+              onChange={(e) => {
+                keepLayout.current = !!compRef.current.replayTemplate?.made;
+                setTornadoSlug(e.target.value);
+              }}
+              className="max-w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+              aria-label="Tornado event"
+            >
+              {TORNADO_EVENTS.map((ev) => (
+                <option key={ev.slug} value={ev.slug}>
+                  {ev.short} · {ev.dateText}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-xs text-slate-400">{data.status === 'loading' ? (replayLoad?.total > 1 ? `Reading ${replayLoad.what}: ${replayLoad.done} of ${replayLoad.total}` : 'Loading the archive...') : ''}</span>
+          {replay?.site && (
+            <p className="text-[11px] leading-snug text-slate-400" data-replay-found>
+              From the archive: {replay.tornado.length} tornado warning{replay.tornado.length === 1 ? '' : 's'} over the path
+              {replay.reports.length ? `, ${replay.reports.length} preliminary tornado report${replay.reports.length === 1 ? '' : 's'}` : ''}, and the {replay.site.site.icao} radar ({replay.site.level3 ? 'Level III, every low-level scan' : 'Level II, one scan per volume'}), {rpWhen(replay.event.start)} to {rpWhen(replay.event.end)}.{' '}
+              {['ref', 'vel', 'cc']
+                .filter((p) => replay.site.status(p) !== 'idle')
+                .map((p) => `${PRODUCT_WORDS[p]}: ${replay.site.status(p) === 'ok' ? `${replay.site.scans(p).length} scans` : replay.site.status(p) === 'error' ? replay.site.error(p)?.message || 'not available' : 'loading...'}`)
+                .join(' · ')}
+            </p>
+          )}
+          {replay?.site && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tornado preset">
+              {tornadoPresetsFor({ dualPol: replay.tornadoEvent.dualPol, switchAt: replay.firstObserved() }).map((p) => (
+                <button key={p.id} type="button" title={p.blurb} className={chip(tornadoPreset === p.id)} onClick={() => (tornadoPreset === p.id ? startReplay(p.id) : setTornadoPreset(p.id))}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {replay?.site && (
+            <p className="text-[11px] leading-snug text-slate-500">
+              The facts are the event page&apos;s (<a className="underline" href={`/events/${tornadoSlug}`} target="_blank" rel="noreferrer">its sources</a>), written in as text you can edit. The radar is the event&apos;s own: each frame one scan, at its own time.
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            type="date"
+            value={replayDate}
+            min="2008-01-01"
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              keepLayout.current = !!compRef.current.replayTemplate?.made;
+              setReplayKept(null);
+              setReplayStorm('');
+              setReplayDate(e.target.value);
+            }}
+            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+            aria-label="Event date"
+          />
+          <span className="text-xs text-slate-400">{data.status === 'loading' ? (replayLoad?.total > 1 ? `Reading ${replayLoad.what}: ${replayLoad.done} of ${replayLoad.total}` : 'Loading the archive...') : ''}</span>
+        </div>
+        {replay && (
+          <p className="text-[11px] leading-snug text-slate-400" data-replay-found>
+            Found from the archive: {replay.tornado.length} tornado warning{replay.tornado.length === 1 ? '' : 's'}, {rpWhen(replay.event.start)} to {rpWhen(replay.event.end)}, in {replay.region(8)}.
+            {!replay.storm && (data.replayEvent?.event?.left || []).length > 0 && ` Left out as separate storms: ${data.replayEvent.event.left.map((g) => `${g.count} warning${g.count === 1 ? '' : 's'} from ${g.offices.join(', ')} (${rpWhen(g.start)})`).join('; ')}.`}
+            {data.replayEvent?.ongoing && ' This day is recent: the archive may still be filling in.'}
+          </p>
+        )}
+        {replay && !replay.still && (
+          <label className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+            Storm
+            <select
+              value={replay.storm?.key || ''}
+              onChange={(e) => {
+                keepLayout.current = !!compRef.current.replayTemplate?.made;
+                setReplayStorm(e.target.value);
+              }}
+              className="max-w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
+              aria-label="Storm"
+            >
+              <option value="">The whole event</option>
+              {data.replayEvent.lives
+                .filter((l) => l.phen === 'TO')
+                .sort((a, b) => a.issued - b.issued)
+                .map((l) => {
+                  const tag = l.steps.some((s) => s.damage === 'CATASTROPHIC') ? ' · tornado emergency' : l.steps.some((s) => s.damage === 'CONSIDERABLE') ? ' · PDS' : l.steps.some((s) => s.tornado === 'OBSERVED') ? ' · tornado observed' : '';
+                  const place = l.steps[0]?.place || l.place;
+                  return (
+                    <option key={l.key} value={l.key}>
+                      {rpWhen(l.issued)} · {l.office.replace(/^K/, '')} #{l.etn}{place ? ` · ${place}` : ''}{tag}
+                    </option>
+                  );
+                })}
+            </select>
+          </label>
+        )}
+        {replay?.storm && (
+          <p className="text-[11px] leading-snug text-slate-400" data-replay-storm>
+            This storm: {replay.tornado.length === 1 ? 'its tornado warning' : `${replay.tornado.length} tornado warnings, each issued while the one before was in effect and over part of its area`}, {replay.tornado.map((l) => `${l.office.replace(/^K/, '')} #${l.etn}`).join(', ')}. The replay starts 20 minutes before the first. Other warnings nearby are drawn, not counted.
+          </p>
+        )}
+        {replay && data.replayEvent?.keptId && (
+          <p className="text-[11px] leading-snug text-slate-400" data-replay-kept>
+            Kept with this piece as loaded {rpWhen(data.replayEvent.loaded)}, so it reopens exactly like this.{' '}
+            <button type="button" className="text-slate-200 underline" onClick={reloadReplay}>
+              Load the archive again
+            </button>
+          </p>
+        )}
+        {uses === 'replay' && data.status === 'error' && replayKept && (
+          <button type="button" className={chip(false)} onClick={reloadReplay}>
             Load the archive again
           </button>
-        </p>
+        )}
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Replay preset">
+          {REPLAY_PRESETS.map((p) => (
+            <button key={p.id} type="button" title={p.blurb} className={chip(replayPreset === p.id)} onClick={() => (replayPreset === p.id ? startReplay(p.id) : setReplayPreset(p.id))}>
+              {p.label.replace(/ (Outbreak|Weather|Radar|Storm|Social Media) /, ' ').replace(' Replay', '')}
+            </button>
+          ))}
+        </div>
+        </>
       )}
-      {uses === 'replay' && data.status === 'error' && replayKept && (
-        <button type="button" className={chip(false)} onClick={reloadReplay}>
-          Load the archive again
-        </button>
-      )}
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Replay preset">
-        {REPLAY_PRESETS.map((p) => (
-          <button key={p.id} type="button" title={p.blurb} className={chip(replayPreset === p.id)} onClick={() => (replayPreset === p.id ? startReplay(p.id) : setReplayPreset(p.id))}>
-            {p.label.replace(/ (Outbreak|Weather|Radar|Storm|Social Media) /, ' ').replace(' Replay', '')}
-          </button>
-        ))}
-      </div>
       {rpS?.playback && !rpS.frame && (
         <>
           <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -4008,7 +4189,7 @@ function StudioEditor({ initial = null }) {
             <button type="button" title="Holds the clock for a moment at each PDS or emergency warning (or the first ones with a tornado observed)" className={chip(!!rpS.playback.keyHolds)} onClick={() => setReplaySettings({ playback: { keyHolds: !rpS.playback.keyHolds, holds: !rpS.playback.keyHolds ? keyMoments().map((at) => ({ at, len: 1.5 })) : (rpS.playback.holds || []).filter((h) => h.mine) } })}>
               Pause at key moments
             </button>
-            <button type="button" title="Half speed for 45 minutes either side of the most warnings in effect at once" className={chip((rpS.playback.slow || []).length > 0)} onClick={() => setReplaySettings({ playback: { slow: (rpS.playback.slow || []).length ? [] : busiestSlow() } })}>
+            <button type="button" hidden={isTornado} title="Half speed for 45 minutes either side of the most warnings in effect at once" className={chip((rpS.playback.slow || []).length > 0)} onClick={() => setReplaySettings({ playback: { slow: (rpS.playback.slow || []).length ? [] : busiestSlow() } })}>
               Slow the busiest hour
             </button>
             <button type="button" className={chip(false)} disabled={!replay} onClick={() => setReplaySettings({ playback: { holds: [...(rpS.playback.holds || []), { at: replay.moment(clock.current ?? 0).t, len: 2, mine: true }] } })}>
@@ -4040,7 +4221,7 @@ function StudioEditor({ initial = null }) {
           </label>
         </>
       )}
-      <p className="text-[11px] leading-snug text-slate-500">
+      <p className="text-[11px] leading-snug text-slate-500" hidden={isTornado}>
         Radar is the national NEXRAD reflectivity composite, one real scan every 5 minutes. Warnings are the NWS&apos;s own polygons at their issued times, updated by each statement: areas warned, never tornado paths. Storm reports are preliminary.
       </p>
       {(data.replayEvent?.missing || []).length > 0 && (

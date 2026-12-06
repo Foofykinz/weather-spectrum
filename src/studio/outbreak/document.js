@@ -185,13 +185,15 @@ export function replayComposition(preset, [W, H], info) {
 }
 
 // The opening's and closing's times follow the playback: elements marked replayRole 'open' show
-// through the opening, 'close' from the closing on (each keeps its own delay). -> patches by id.
+// through the opening, 'close' from the closing on (each keeps its own delay), 'body' between the two
+// (the replay's own title, after the opening's). -> patches by id.
 export function retime(elements, before, after) {
   const out = {};
   const closeAt = (p) => (p.open || 0) + (p.replay || 0);
   for (const e of elements) {
     if (e.replayRole === 'open' && e.time) out[e.id] = { time: { ...e.time, to: after.open || 0 }, hidden: !(after.open > 0) };
     if (e.replayRole === 'replay' && e.time) out[e.id] = { time: { ...e.time, to: after.close > 0 ? closeAt(after) : null } };
+    if (e.replayRole === 'body' && e.time) out[e.id] = { time: { ...e.time, from: after.open > 0 ? Math.max(0, after.open - 0.4) : 0, to: after.close > 0 ? closeAt(after) : null } };
     if (e.replayRole === 'close' && e.time) out[e.id] = { time: { ...e.time, from: closeAt(after) + Math.max(0, (e.time.from ?? 0) - closeAt(before)) }, hidden: !(after.close > 0) };
   }
   return out;
@@ -223,8 +225,9 @@ export function replayDocument(preset, format, info) {
     name: info.title,
     canvas: { ...doc.canvas, background: main.background },
     variants,
-    replay: { date: info.date, preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}) }, look: {}, layers: {} },
-    replayTemplate: { preset, date: info.date, ids: main.elements.map((e) => e.id) },
+    // (storm: one storm of the event, a tornado warning's key; the data stays the whole day's.)
+    replay: { date: info.date, ...(info.storm ? { storm: info.storm } : {}), preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}) }, look: {}, layers: {} },
+    replayTemplate: { preset, date: info.date, ...(info.storm ? { storm: info.storm } : {}), ids: main.elements.map((e) => e.id) },
     elements: [tpl, ...main.elements],
   };
 }

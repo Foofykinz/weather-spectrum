@@ -162,6 +162,19 @@ try {
       ok(`the file's frame matches the preview at ${at} s (${d.toFixed(2)}% average difference)`, d < 3, String(d));
     }
   } else console.log('(ffmpeg not on this machine: the video file checks are skipped)');
+
+  // ---------- One storm: the Siloam Springs, AR warning (TSA 72, 12:28 AM CST December 6), from the same data.
+  const keptBefore = (await comp()).replay?.kept;
+  const picked = await b.eval(`(() => { const s = document.querySelector('[aria-label="Storm"]'); const o = s && [...s.options].find((x) => x.value.endsWith('TSA.TO.W.0072')); if (!o) return null; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, o.value); s.dispatchEvent(new Event('change', { bubbles: true })); return o.textContent; })()`);
+  ok(`a storm is chosen from the day's warnings: "${picked}"`, /12:28 AM CST · TSA #72 · over Siloam Springs/.test(picked || ''), String(picked));
+  await b.waitFor(`!!document.querySelector('[data-replay-storm]')`, 20000).catch(() => {});
+  await b.sleep(1500);
+  c = await comp();
+  ok('the storm is laid out with its place and kept data', c.replay?.storm?.endsWith('TSA.TO.W.0072') && c.elements.find((e) => e.name === 'Kicker')?.text === 'TORNADO WARNING · SILOAM SPRINGS, AR' && c.replay.kept === keptBefore, JSON.stringify({ storm: c.replay?.storm, kept: c.replay?.kept, keptBefore }));
+  const sLen = await b.eval(`__studio.video.duration`);
+  await drawn(sLen - 0.5);
+  ok(`the storm's closing counts its one warning (${await words('Closing count')})`, (await words('Closing count')) === '1');
+  ok('the storm replay starts 20 minutes before its warning', /12:08 AM CST/.test(await b.eval(`document.querySelector('[data-replay-found]').textContent`)));
   ok('no page errors', b.errors.filter((e) => !String(e).includes('OneSignal')).length === 0, b.errors.filter((e) => !String(e).includes('OneSignal')).slice(0, 2).join(' | '));
 } catch (e) {
   ok(`ran without crashing: ${e.message}`, false);
