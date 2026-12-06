@@ -18,6 +18,7 @@ export const REPLAY_PRESETS = [
   { id: 'minimal', label: 'Minimalist Radar Replay', blurb: 'Radar, warnings and the time. Nothing else' },
   { id: 'detailed', label: 'Detailed Storm Analysis', blurb: 'Every count, the legend and the timeline' },
   { id: 'vertical', label: 'Vertical Social Media Replay', blurb: 'Made for 9:16 first: big type in the safe zones' },
+  { id: 'raw', label: 'Raw, radar and warnings only', blurb: 'Only the radar and the tornado warnings: no words, no opening or closing, for your own graphics' },
 ];
 export const REPLAY_SHAPES = ['16x9', '9x16', '1x1', '4x5'];
 
@@ -43,6 +44,7 @@ export function viewFor([w, s, e, n], [W, H], pad = 0.12) {
 
 // One preset in one shape: { elements, background, open, close }.
 export function replayComposition(preset, [W, H], info) {
+  if (preset === 'raw') return rawComposition([W, H], info);
   const u = Math.min(W, H) / 1080;
   const landscape = W / H > 1.25;
   const tall = H / W > 1.5;
@@ -184,6 +186,24 @@ export function replayComposition(preset, [W, H], info) {
   return { elements: els, background: { type: 'solid', color: '#05080f' } };
 }
 
+// Raw: the map alone, the whole frame, held on the event (radar and tornado warnings; no reports,
+// no words, no shades). The playback has no opening or closing (replayDocument).
+function rawComposition([W, H], info) {
+  const tall = H / W > 1.5;
+  const map = newElement('map', {
+    name: 'Replay map',
+    box: { x: 0, y: 0, w: W, h: H },
+    map: {
+      view: viewFor(tall && info.core ? info.core : info.box, [W, H], tall ? 0.04 : 0.1),
+      basemap: 'plain', look: null, layers: [], link: null, labels: true, stateLabels: true, roads: false,
+      replay: { layers: {}, camera: { mode: 'fixed' } },
+      cityScale: 0.72, cityThin: 2.4,
+    },
+    style: { radius: 0, stroke: null, strokeW: 0 },
+  });
+  return { elements: [map], background: { type: 'solid', color: '#05080f' } };
+}
+
 // The opening's and closing's times follow the playback: elements marked replayRole 'open' show
 // through the opening, 'close' from the closing on (each keeps its own delay), 'body' between the two
 // (the replay's own title, after the opening's). -> patches by id.
@@ -226,7 +246,7 @@ export function replayDocument(preset, format, info) {
     canvas: { ...doc.canvas, background: main.background },
     variants,
     // (storm: one storm of the event, a tornado warning's key; the data stays the whole day's.)
-    replay: { date: info.date, ...(info.storm ? { storm: info.storm } : {}), preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}) }, look: {}, layers: {} },
+    replay: { date: info.date, ...(info.storm ? { storm: info.storm } : {}), preset, playback: { ...DEFAULT_PLAYBACK, ...(info.playback || {}), ...(preset === 'raw' ? { open: 0, close: 0 } : {}) }, look: {}, layers: preset === 'raw' ? { reports: false } : {} },
     replayTemplate: { preset, date: info.date, ...(info.storm ? { storm: info.storm } : {}), ids: main.elements.map((e) => e.id) },
     elements: [tpl, ...main.elements],
   };

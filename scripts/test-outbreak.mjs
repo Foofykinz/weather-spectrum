@@ -373,6 +373,18 @@ test('counts never shown for what the event never had (except in Detailed); word
   assert.ok(d.includes('pds') && d.includes('emergencies'));
   for (const p of REPLAY_PRESETS) for (const e of replayComposition(p.id, [1080, 1920], INFO).elements) if (/^Count/.test(e.name)) assert.ok(e.source?.replay && !e.text, e.name);
 });
+test('Raw: the radar and the tornado warnings only, the whole frame, in every shape; no words, reports, opening or closing', () => {
+  for (const f of REPLAY_SHAPES) {
+    const doc = replayDocument('raw', f, { ...INFO, playback: { open: 3, close: 6 } });
+    const els = doc.elements.filter((e) => e.type !== 'template');
+    assert.deepEqual(els.map((e) => e.type), ['map'], f);
+    const [w, h] = SIZES[f];
+    assert.deepEqual(els[0].box, { x: 0, y: 0, w, h });
+    assert.equal(doc.replay.layers.reports, false);
+    assert.equal(doc.replay.playback.open, 0);
+    assert.equal(doc.replay.playback.close, 0);
+  }
+});
 test('the opening and closing follow the timing: a longer replay moves the closing; no closing hides it', () => {
   const doc = replayDocument('cinematic', '16x9', INFO);
   const before = doc.replay.playback;

@@ -59,7 +59,7 @@ Library > Video > History > **Outbreak Replay**. The panel asks for the date, th
 
 ## 6. Presets (each laid out for 16:9, 9:16, 1:1 and 4:5)
 
-Cinematic Outbreak Replay (default), Broadcast Weather Coverage, Minimalist Radar Replay, Detailed Storm Analysis, Vertical Social Media Replay (9:16 first). Vertical layouts stack: map full-bleed with the clock and counts in the top and bottom safe zones, never a cropped landscape.
+Cinematic Outbreak Replay (default), Broadcast Weather Coverage, Minimalist Radar Replay, Detailed Storm Analysis, Vertical Social Media Replay (9:16 first), and Raw (added 2026-12-06 on request: only the radar and the tornado warnings, full frame, no words, reports, opening or closing, for someone to put their own graphics on). Vertical layouts stack: map full-bleed with the clock and counts in the top and bottom safe zones, never a cropped landscape.
 
 ## 7. Milestones
 

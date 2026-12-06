@@ -1036,6 +1036,8 @@ function StudioEditor({ initial = null }) {
     if (mine) return setComp(mine);
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
     if (!fresh && compRef.current.replay?.date === replayDate && (compRef.current.replay.storm || '') === replayStorm) next.replay = { ...compRef.current.replay, preset };
+    // (Raw has no opening or closing and no reports, whatever they were.)
+    if (preset === 'raw') Object.assign(next.replay, { playback: { ...next.replay.playback, open: 0, close: 0 }, layers: { ...next.replay.layers, reports: false } });
     // (Another storm of the same data: the data's kept copy stays.)
     else if (compRef.current.replay?.date === replayDate && compRef.current.replay.kept && !compRef.current.replay.frame) Object.assign(next.replay, { kept: compRef.current.replay.kept, keptAt: compRef.current.replay.keptAt });
     setComp(next);
