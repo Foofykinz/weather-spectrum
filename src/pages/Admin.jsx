@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, Eye, EyeOff } from 'lucide-react';
 import AdminNotificationPanel from '../components/AdminNotificationPanel';
-import { storedSession, signIn, checkSession, forgetSession } from '../utils/adminSession';
+import { storedSession, signIn, checkSession, forgetSession, signOut } from '../utils/adminSession';
 
 // The admin page. The server (the notification worker) checks the password and
 // every action; this page shows the panel only once the server has accepted the
@@ -156,7 +156,7 @@ export default function Admin() {
           </p>
         )}
         <button
-          onClick={() => handleLogout()}
+          onClick={() => (signOut(auth), handleLogout())}
           className="text-gray-600 hover:text-gray-900 font-medium text-sm flex items-center gap-2"
         >
           <Lock className="w-4 h-4" />

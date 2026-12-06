@@ -26,6 +26,19 @@ export function storedSession() {
 }
 export const forgetSession = () => sessionStorage.removeItem(KEY);
 
+// Signing out ends the session on the server too (DELETE /admin/session), so a copy of the token
+// can't be used afterwards. Forgotten here whatever the server answers; a worker without sign-out
+// (404) or no connection leaves the session to end at its expiry, as before.
+export async function signOut(auth) {
+  forgetSession();
+  if (!auth?.token) return;
+  try {
+    await fetch(`${NOTIFY_URL}/admin/session`, { method: 'DELETE', headers: { Authorization: `Bearer ${auth.token}` }, signal: timeout(10000) });
+  } catch {
+    // ends at its expiry
+  }
+}
+
 // -> { session } | { legacy: true } | { error }
 export async function signIn(password) {
   let res;

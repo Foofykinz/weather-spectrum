@@ -43,7 +43,9 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
     }
   ];
 
-  const handleSendNotification = async () => {
+  // resend: the server refuses the exact same notification within 15 minutes (a double tap, or two
+  // admins at once) unless it's sent again on purpose.
+  const handleSendNotification = async (resend = false) => {
     if (!title || !message) {
       setResult({ success: false, message: 'Title and message are required' });
       return;
@@ -72,6 +74,7 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
           title,
           message,
           url: url || 'https://theweatherspectrum.com',
+          ...(resend === true ? { resend: true } : {}),
         }),
       });
 
@@ -93,6 +96,9 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
         if (response.status === 401) {
           setResult({ success: false, message: auth.legacy ? 'Wrong password. Sign in again.' : 'Your session has ended. Sign in again.' });
           setTimeout(() => onSignedOut?.(), 2000);
+        } else if (response.status === 409 && data.duplicate) {
+          // Already sent (or being sent): say when, and offer to send it again only if it went out.
+          setResult({ success: false, message: data.error || 'This notification was already sent.', resendable: !!data.sentAt });
         } else {
           setResult({ success: false, message: data.error || 'Failed to send notification' });
         }
@@ -198,12 +204,22 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
                 <XCircle className="w-5 h-5 flex-shrink-0" />
               )}
               <p className="font-medium">{result.message}</p>
+              {result.resendable && (
+                <button
+                  type="button"
+                  onClick={() => handleSendNotification(true)}
+                  disabled={loading}
+                  className="ml-auto shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+                >
+                  Send again anyway
+                </button>
+              )}
             </div>
           )}
 
           {/* Send Button */}
           <button
-            onClick={handleSendNotification}
+            onClick={() => handleSendNotification()}
             disabled={loading || !title || !message}
             className="w-full bg-gradient-to-r from-orange-600 to-amber-600 text-white px-8 py-4 rounded-xl font-bold text-lg shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3"
           >

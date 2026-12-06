@@ -15,6 +15,7 @@ const ok = (name, cond, detail = '') => results.push(`${cond ? 'PASS' : 'FAIL'} 
 let mode = 'sessions'; // 'sessions' | 'old' (no /admin/session) | 'down'
 let sessionValid = true;
 const seen = [];
+const sentKeys = new Set();
 const TOKEN = 'v1.eyJzdWIiOiJhZG1pbiJ9.c2ln';
 await b.send('Fetch.enable', { patterns: [{ urlPattern: '*workers.dev*' }] });
 b.on(async (m) => {
@@ -25,7 +26,7 @@ b.on(async (m) => {
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: '*' },
     { name: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
-    { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' },
+    { name: 'Access-Control-Allow-Methods', value: 'GET, POST, DELETE, OPTIONS' },
     { name: 'Content-Type', value: 'application/json' },
   ];
   const reply = (status, body) => b.send('Fetch.fulfillRequest', { requestId, responseCode: status, responseHeaders: cors, body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {});
@@ -33,10 +34,22 @@ b.on(async (m) => {
   if (request.method === 'OPTIONS') return reply(204, {});
   if (path === '/admin/session') {
     if (mode === 'old') return reply(405, 'Method not allowed');
+    if (request.method === 'DELETE') {
+      sessionValid = false;
+      return reply(204, {});
+    }
     if (request.method === 'POST') return JSON.parse(request.postData || '{}').password === 'right' ? reply(200, { token: TOKEN, expires: Date.now() + 3600e3 }) : reply(401, { error: 'Wrong password.' });
     return sessionValid ? reply(200, { expires: Date.now() + 3600e3 }) : reply(401, { error: 'Signed out.' });
   }
-  if (path === '/send-notification') return sessionValid ? reply(200, { recipients: 0 }) : reply(401, { error: 'Unauthorized' });
+  if (path === '/send-notification') {
+    if (!sessionValid) return reply(401, { error: 'Unauthorized' });
+    // Like the worker: the same notification again needs resend: true.
+    const n = JSON.parse(request.postData || '{}');
+    const k = `${n.title}|${n.message}|${n.url}`;
+    if (sentKeys.has(k) && n.resend !== true) return reply(409, { error: 'This exact notification was already sent at 18:02 UTC. Send it again only if you mean to.', duplicate: true, sentAt: '2026-12-06T18:02:00.000Z' });
+    sentKeys.add(k);
+    return reply(200, { recipients: 0 });
+  }
   return reply(404, {});
 });
 
@@ -71,6 +84,27 @@ try {
   await b.sleep(900);
   const send = seen.find((s) => s.path === '/send-notification' && s.method === 'POST');
   ok('sending carries the session, not the password', !!send && send.auth === `Bearer ${TOKEN}`, send?.auth);
+
+  // The same notification again (a double tap): refused by the server, said, and sent only on purpose.
+  // (The form clears 3 s after a send; fill it in again.)
+  await b.sleep(3200);
+  await b.eval(`(() => { const set = (el, v) => { const p = Object.getPrototypeOf(el); Object.getOwnPropertyDescriptor(p, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; set(document.querySelector('input[type=text]'), 'Test'); set(document.querySelector('textarea'), 'Test message'); })()`);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.includes('Send to All Subscribers')).click()`);
+  await b.sleep(900);
+  ok('a duplicate is refused and said, with a choice to send it again', await b.eval(`document.body.innerText.includes('already sent at 18:02 UTC') && [...document.querySelectorAll('button')].some(x => x.textContent.includes('Send again anyway'))`));
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.includes('Send again anyway')).click()`);
+  await b.sleep(900);
+  const sends = seen.filter((s) => s.path === '/send-notification' && s.method === 'POST');
+  ok('"Send again anyway" sends it with resend', sends.length === 3 && JSON.parse(sends[2].body).resend === true && !JSON.parse(sends[1].body).resend, String(sends.length));
+  ok('and it is sent', await b.eval(`document.body.innerText.includes('Notification sent')`));
+
+  // Logout ends the session on the server too.
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Logout').click()`);
+  await b.sleep(800);
+  const del = seen.find((s) => s.path === '/admin/session' && s.method === 'DELETE');
+  ok('logout ends the session on the server (DELETE with the session)', !!del && del.auth === `Bearer ${TOKEN}` && !(await panelShown()) && !(await stored()).includes(TOKEN));
+  sessionValid = true;
+  await signIn('right');
 
   // A reload asks the server whether the session is still good.
   sessionValid = false;
