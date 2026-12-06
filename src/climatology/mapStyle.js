@@ -1,6 +1,7 @@
 import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { slateStyle, STYLE_URLS } from '../components/radar/VectorBasemap';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 
 // The tornado season map's look, shared by the page map (ClimatologyMap) and
 // its post images (climatology/post.js): the light map on a globe, with the
@@ -17,7 +18,7 @@ export const geo = (polys) => (polys?.length ? { type: 'Feature', properties: {}
 let base = null;
 // The map style with the two area layers added (empty until setAreas).
 export async function climStyle() {
-  base ||= fetch(STYLE_URLS.light).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Map style returned ${r.status}`))));
+  base ||= fetchBuffered(STYLE_URLS.light, { timeout: 20000 }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Map style returned ${r.status}`))));
   base.catch(() => {
     base = null; // try again next time
   });

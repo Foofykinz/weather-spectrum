@@ -6,6 +6,7 @@
 //   past:  /geojson/nexrad_attr.py?valid=<time> (the storms at that time)
 // These are automated radar detections, not warnings or observations.
 import { archiveFetch } from '../savedData';
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 const IEM = 'https://mesonet.agron.iastate.edu';
 const POLL_MS = 120000;
@@ -60,7 +61,7 @@ function dedupe(list) {
 }
 
 async function load(url, signal, get = fetch) {
-  const r = await get(url, { signal });
+  const r = await fetchBuffered(url, { signal, timeout: 30000 }, get); // (a deadline covering the body)
   if (!r.ok) throw new Error(`Storm data returned ${r.status}`);
   const j = await r.json();
   return (j.features || []).filter((f) => f.geometry?.coordinates).map(storm).filter(isNotable);
@@ -127,7 +128,9 @@ export function stormsAt(t) {
 
 // ---- one radar over a time span (loops and replays on a single radar): one
 // small CSV from IEM instead of a nationwide lookup per frame.
+// At most SPANS spans (each a few hundred KB of parsed detections), oldest let go first; failures never kept.
 const spanCache = new Map(); // `${radar}|${sts}|${ets}` -> Promise<[{ valid, storms }]>
+const SPANS = 8;
 const stamp = (d) => d.toISOString().slice(0, 16) + 'Z';
 export function radarStormHistory(radar, start, end) {
   const sts = stamp(new Date(start.getTime() - 15 * 60e3));
@@ -137,7 +140,7 @@ export function radarStormHistory(radar, start, end) {
     const url = `${IEM}/cgi-bin/request/gis/nexrad_storm_attrs.py?fmt=csv&radar=${radar}&sts=${sts}&ets=${ets}`;
     spanCache.set(
       id,
-      archiveFetch(url)
+      fetchBuffered(url, { timeout: 45000 }, archiveFetch)
         .then((r) => {
           if (!r.ok) throw new Error(`Storm data returned ${r.status}`);
           return r.text();
@@ -171,6 +174,7 @@ export function radarStormHistory(radar, start, end) {
           throw err;
         })
     );
+    while (spanCache.size > SPANS) spanCache.delete(spanCache.keys().next().value);
   }
   return spanCache.get(id);
 }
