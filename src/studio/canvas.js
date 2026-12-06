@@ -493,28 +493,32 @@ function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M:
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
+  // A panel's own label size (1 = as always) and how sparse its names are (thin 2: each city
+  // needs twice the zoom to be named, so fewer, bigger places first).
+  const sc = env.cityScale ?? 1;
+  const thin = env.cityThin ?? 1;
   for (const c of townsOn && towns && cam.k >= TOWN_K ? cities.concat(towns) : cities) {
-    if (cam.k < c.minK) continue;
-    ctx.font = c.town ? TOWN_FONT : CITY_FONT;
+    if (cam.k < c.minK * thin) continue;
+    ctx.font = sc === 1 ? (c.town ? TOWN_FONT : CITY_FONT) : `600 ${Math.round((c.town ? 26 : 30) * sc)}px ${FONT}`;
     const [mx, my] = px([c.x, c.y]);
-    if (mx < 8 || my < 22 || mx + c.w > M.w - 8 || my > M.h - 22) continue;
+    if (mx < 8 || my < 22 || mx + c.w * sc > M.w - 8 || my > M.h - 22) continue;
     if (env.captionY != null && Math.abs(M.y + my - env.captionY) < 62) continue;
     if (env.footInMap && my < 120 && mx < 560) continue; // under the brand badge
     const x = M.x + mx;
     const y = M.y + my;
     ctx.beginPath();
-    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.arc(x, y, 5 * sc, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.5 * sc;
     ctx.strokeStyle = 'rgba(0,0,0,0.8)';
     ctx.stroke();
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 6 * sc;
     ctx.strokeStyle = 'rgba(0,0,0,0.72)';
-    ctx.strokeText(c.name, x + 13, y);
+    ctx.strokeText(c.name, x + 13 * sc, y);
     ctx.fillStyle = color;
-    ctx.fillText(c.name, x + 13, y);
-    boxes.push({ x0: mx - 8, y0: my - 18, x1: mx + c.w, y1: my + 18 });
+    ctx.fillText(c.name, x + 13 * sc, y);
+    boxes.push({ x0: mx - 8 * sc, y0: my - 18 * sc, x1: mx + c.w * sc, y1: my + 18 * sc });
   }
   ctx.textBaseline = 'alphabetic';
   return boxes;
@@ -579,7 +583,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const isolated = !!panel;
   const env = () =>
     isolated
-      ? { M: panel.area(), labels: panel.labels !== false, captionY: null, footInMap: false, body: panel.font || FONT, textScale: panel.textScale ?? 1 }
+      ? { M: panel.area(), labels: panel.labels !== false, captionY: null, footInMap: false, body: panel.font || FONT, textScale: panel.textScale ?? 1, cityScale: panel.cityScale ?? 1, cityThin: panel.cityThin ?? 1 }
       : { M: MAP, labels: LABELS, captionY: S.captionY, footInMap: FOOT_IN_MAP, body: S.body, textScale: S.textScale };
   let E = env();
   let M = E.M;
@@ -913,6 +917,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
           ctx.drawImage(d.canvas, ax, ay, bx - ax, by - ay);
         }
       });
+    // Radar that paints itself (a replay's archived composite tiles): in the same place, under
+    // roads, lines, labels and warnings.
+    else if (radar?.paint) onMap(() => radar.paint(ctx, cam, px, M.w, M.h));
     // Roads: on the imagery (and radar), under the weather data (its colors are never covered).
     if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, M.w, M.h, roadKinds));
     for (const layer of layers) {
@@ -1067,7 +1074,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     if (!E.labels) tags = [];
     if (stateLabels && E.labels) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
-    const labelBoxes = cityLabels && E.labels ? drawCities(ctx, cam, px, townsOn(), labelColor, { M, captionY: E.captionY, footInMap: E.footInMap }) : [];
+    const labelBoxes = cityLabels && E.labels ? drawCities(ctx, cam, px, townsOn(), labelColor, { M, captionY: E.captionY, footInMap: E.footInMap, cityScale: E.cityScale, cityThin: E.cityThin }) : [];
     // Route shields, kept off the city labels.
     if (roadCells.length && E.labels) {
       // Also clear of the caption band, the brand badge and the credit strip (videos).

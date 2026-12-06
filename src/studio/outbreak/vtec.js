@@ -155,6 +155,7 @@ export function lifeOf(record, key) {
       tornado: going.length ? s.tornado ?? null : prev.tornado ?? null,
       damage: going.length ? s.damage ?? null : prev.damage ?? null,
       motion: s.motion || null,
+      ugc: (going[0] || s).ugc || prev.ugc || null,
       ends: going.length ? ends : prev.ends ?? null,
       product: p.product_id,
     };

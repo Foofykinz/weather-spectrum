@@ -2,7 +2,7 @@ import { hatchFor } from '../studio/hatch';
 import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Home } from 'lucide-react';
 import { FIRST_YEAR, loadTornadoWarnings } from '../warnings/history';
-import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending } from '../studio/canvas';
+import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending, pixelRatio } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -109,6 +109,11 @@ import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
+import { loadEvent } from '../studio/outbreak/archive';
+import { createReplay } from '../studio/outbreak/replay';
+import { replayDocument, REPLAY_PRESETS, retime } from '../studio/outbreak/document';
+import { paintTimeline, paintLegend } from '../studio/outbreak/draw';
+import { LEGENDS } from '../radar/legends';
 
 // Private video studio: data-driven vertical shorts (1080 x 1920) with a timed
 // voiceover script. Not linked anywhere and kept out of search engines
@@ -412,6 +417,10 @@ function StudioEditor({ initial = null }) {
   const [trackDay, setTrackDay] = useState(null); // YYYY-MM-DD; null = the newest surveyed day
   const [trackDays, setTrackDays] = useState(1);
   const [tracksBusiest, setTracksBusiest] = useState(false);
+  // Outbreak Replay: the day (UTC date the event starts on) and the preset its layout starts from.
+  const [replayDate, setReplayDate] = useState('2026-12-05');
+  const [replayPreset, setReplayPreset] = useState('cinematic');
+  const [replayLoad, setReplayLoad] = useState(null); // loading progress: { done, total, what }
   // Your words for a template: title, second line and facts (one per line); empty = the template's own.
   const [brief, setBrief] = useState(() => ({ title: '', subtitle: '', facts: '', headerStyle: remembered('ws.studio.headerStyle', 'bar') }));
   const briefRef = useRef(brief);
@@ -541,6 +550,8 @@ function StudioEditor({ initial = null }) {
                 ? ['h', histMo, histDy]
                 : uses === 'tracks'
                 ? ['t', trackDay, trackDays]
+                : uses === 'replay'
+                ? ['rp', replayDate]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
@@ -600,6 +611,14 @@ function StudioEditor({ initial = null }) {
           })()
         : uses === 'history'
         ? Promise.all([historyOn(histMo, histDy), loadCities(), loadShapes().catch(() => null)]).then(([histItems, , shapes]) => ({ histItems, shapes }))
+        : uses === 'replay'
+        ? Promise.all([
+            loadEvent({ date: replayDate }, { onProgress: (done, total, what) => alive && setReplayLoad({ done, total, what }) }).then((ev) => {
+              if (!ev.event) throw new Error(`No tornado warnings are on record for ${new Date(`${replayDate}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })} (from midnight UTC that day to noon UTC the next). Try another date.`);
+              return ev;
+            }),
+            loadCities(),
+          ]).then(([replayEvent]) => (alive && setReplayLoad(null), { replayEvent, asOf: new Date() }))
         : uses === 'tracks'
         ? trackDay
           ? Promise.all([loadTornadoDays(trackDay, trackDays), loadCities()]).then(([tracks]) => ({ tracks }))
@@ -658,6 +677,28 @@ function StudioEditor({ initial = null }) {
   );
   // Stable when there's no list: a new [] each render would rebuild the video every render (and run the browser out of memory).
   const histList = data.histItems || NO_ITEMS;
+  // Outbreak Replay: the loaded event, frame by frame (src/studio/outbreak/replay.js). Its settings
+  // live in the composition (doc.replay) and are applied by the effect after the composition.
+  const replay = useMemo(() => (data.replayEvent ? createReplay(data.replayEvent, {}) : null), [data.replayEvent]);
+  useEffect(() => () => replay?.dispose(), [replay]);
+  // Radar tiles arriving: the still preview draws again (once a frame at most).
+  useEffect(() => {
+    if (!replay) return undefined;
+    let raf = 0;
+    const off = replay.radar.onChange(() => {
+      if (raf || drawMode.current === 'export') return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (drawMode.current !== 'export') redrawNow.current?.();
+      });
+    });
+    return () => {
+      off();
+      cancelAnimationFrame(raf);
+    };
+  }, [replay]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [replayTick, setReplayTick] = useState(0); // the replay's settings changed (its length too)
+  const replayT = useRef(0); // the video time being drawn (the replay's words follow it)
   // Builds the piece from the data (the template's own graphic or video).
   // Also called for another shape when customizing a layout (its camera there).
   const buildPiece = () => {
@@ -695,6 +736,23 @@ function StudioEditor({ initial = null }) {
             ctx.restore();
           },
         };
+      // Outbreak Replay: the composition is the piece (laid out per preset and shape); this draws its background.
+      if (uses === 'replay') {
+        if (!replay) return null;
+        return {
+          duration: replay.length(),
+          fileBase: `outbreak-replay-${replayDate}`,
+          title: 'Outbreak Replay',
+          parts: { kind: 'replay', replay },
+          draw: (ctx) => {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = '#05080f';
+            ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+            ctx.restore();
+          },
+        };
+      }
       if (isPost) {
         const po = { ...o, states: data.states, brief: () => typingBrief() }; // (read at each draw: typing over a title draws it blank)
         if (template === 'bRadar') {
@@ -742,7 +800,7 @@ function StudioEditor({ initial = null }) {
       return { error: err.message };
     }
   };
-  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, threatFill, threatHatch, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
+  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, replay, replayTick, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, threatFill, threatHatch, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -796,6 +854,43 @@ function StudioEditor({ initial = null }) {
   const [cdoc, setCompState] = useState(() => blankComposition('9x16'));
   const compRef = useRef(cdoc);
   compRef.current = cdoc;
+  // Outbreak Replay: the composition's replay settings drive the replay (its length too).
+  const replayCfg = JSON.stringify(cdoc.replay || null);
+  useEffect(() => {
+    if (!replay || !cdoc.replay) return;
+    replay.set(cdoc.replay);
+    setReplayTick((n) => n + 1);
+  }, [replay, replayCfg]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ...and its layout: made when an event loads for the template, or another preset is chosen
+  // (not when a saved project of it opens: its own layout stays).
+  const replayInfo = (rp) => {
+    const a = rp.stats(1e9);
+    return {
+      date: replayDate,
+      title: rp.dates(),
+      sub: rp.region(),
+      box: rp.event.box || [-104, 29, -88, 38],
+      core: rp.core(),
+      counts: { pds: a.pds, observed: a.observed, emergencies: a.emergencies, reports: rp.reports.length },
+      playback: cdoc.replay?.playback,
+    };
+  };
+  const startReplay = (preset = replayPreset, { fresh = false } = {}) => {
+    if (!replay) return;
+    const any = compRef.current.elements.some((e) => e.type !== 'template');
+    if (any) markUser();
+    compEditor.state.sel = [];
+    const next = replayDocument(preset, vFormat, replayInfo(replay));
+    // Another preset keeps your timing, look and layers (a fresh start doesn't).
+    if (!fresh && compRef.current.replay?.date === replayDate) next.replay = { ...compRef.current.replay, preset };
+    setComp(next);
+  };
+  useEffect(() => {
+    if (template !== 'outbreakReplay' || !replay) return;
+    const rt = compRef.current.replayTemplate;
+    if (rt?.date === replayDate && rt?.preset === replayPreset) return;
+    startReplay(replayPreset, { fresh: rt?.date !== replayDate });
+  }, [replay, replayPreset, template]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, setCompTick] = useState(0); // the selection changed
   const compRaf = useRef(0);
   const setComp = (next, { live = false } = {}) => {
@@ -1019,6 +1114,13 @@ function StudioEditor({ initial = null }) {
     if (cur.layoutOn && cur.layoutOn !== template) {
       const { layoutOn, statsTemplate, ...rest } = cur;
       setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
+      return;
+    }
+    if (cur.replayTemplate && template !== 'outbreakReplay') {
+      // Leaving Outbreak Replay: its layout goes (it was that template's content); your own elements stay.
+      const { replayTemplate, replay: _rp, ...rest } = cur; // eslint-disable-line no-unused-vars
+      const layout = new Set(replayTemplate.ids || []);
+      setComp({ ...rest, canvas: { ...rest.canvas, background: { type: 'template' } }, elements: rest.elements.filter((e) => !layout.has(e.id)).map((e) => (e.type === 'template' ? { ...e, hidden: false } : e)) });
       return;
     }
     if (cur.statsTemplate) {
@@ -1581,7 +1683,10 @@ function StudioEditor({ initial = null }) {
     return items;
   };
   // What a panel draws: areas, radar, and a satellite picture as its background.
-  const panelData = (el) => {
+  const panelData = (el, rc) => {
+    // An Outbreak Replay's map: radar, warnings and reports at this frame's moment.
+    const rp = videoNow.current?.parts?.replay;
+    if (rp && el.map.replay) return rp.mapData(el, rc?.time ?? clock.current ?? 0, { s: rc?.k || 1, pr: pixelRatio() });
     const out = { layers: [], radar: null, backdrop: null };
     // A customized post's map: the template's own data (its current build), and its marks over the map.
     const tp = videoNow.current?.parts;
@@ -1910,6 +2015,17 @@ function StudioEditor({ initial = null }) {
   const videoNow = useRef(null);
   videoNow.current = video;
   const boundText = (el) => {
+    // An Outbreak Replay's words: its clock, counts and closing lines at the moment drawn; its credit.
+    if (el.source?.replay) {
+      const rp = videoNow.current?.parts?.replay;
+      if (!rp) return null;
+      if (el.type === 'credit') {
+        const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+        const imagery = panel ? BACKDROPS[panel.map.basemap]?.credit : null;
+        return `${rp.credit()}${imagery ? ` Imagery: ${imagery}.` : ''}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
+      }
+      return rp.words(el.source.replay, replayT.current);
+    }
     // A customized forecast's own words: its title and second line, its credit; your brand name.
     if (el.source?.brand === 'name') return T.footName || (T.branded ? null : 'theweatherspectrum.com');
     // A customized post's words: always the template's current ones (they follow the data).
@@ -2098,13 +2214,14 @@ function StudioEditor({ initial = null }) {
   const sceneReport = useRef(null);
   const drawElements = (ctx, t, mode, onlyScene = null) => {
     const doc = compRef.current;
+    replayT.current = t ?? 0;
     const main = ctx.canvas === canvas.current;
     if (!doc.elements.some((e) => e.type !== 'template')) {
       if (main && !onlyScene) compReport.current = sceneReport.current || { overflow: [], missing: [], clipped: [] };
       return;
     }
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
-    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el) => panelData(el) });
+    compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el, rc) => panelData(el, rc) });
     const rc = createRenderContext({
       ctx,
       mode,
@@ -2124,6 +2241,14 @@ function StudioEditor({ initial = null }) {
         stat: statState,
         statGeo,
         statDetails,
+        // An Outbreak Replay's timeline and legend.
+        replay: (c, el, b, rc) => {
+          const rp = videoNow.current?.parts?.replay;
+          if (!rp) return false;
+          if (el.replay?.kind === 'legend') paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { stops: el.replay.radar ? LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5) : null, look: compRef.current.replay?.look?.warnings || {} });
+          else paintTimeline(c, b, rp, rc?.time ?? 0, el.style || {}, rc?.k || 1);
+          return true;
+        },
         // A forecast's legend: its categories and fronts, laid out in the element's box.
         legend: (c, el, b, rc) => {
           if (el.source?.template) {
@@ -2702,19 +2827,32 @@ function StudioEditor({ initial = null }) {
       await openExportClips();
       setFrame('video');
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
+      const rp = video.parts?.replay || null;
       const drawFrame = async (t) => {
         if (cancelExport.current) throw new Error('Cancelled.');
         await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
-        clock.current = t;
-        drawMode.current = 'export';
-        sceneReport.current = null;
-        if (templateShown()) drawVideo(ctx, t);
-        else ctx.clearRect(0, 0, canvas.current.width, canvas.current.height);
-        toFrame(ctx); // (frame units, at the pixel ratio a large video is drawn at)
-        drawWatermark(ctx, watermarkImg, kit?.watermark);
-        drawElements(ctx, t, 'export');
-        if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
+        const paint = () => {
+          clock.current = t;
+          drawMode.current = 'export';
+          sceneReport.current = null;
+          if (templateShown()) drawVideo(ctx, t);
+          else ctx.clearRect(0, 0, canvas.current.width, canvas.current.height);
+          toFrame(ctx); // (frame units, at the pixel ratio a large video is drawn at)
+          drawWatermark(ctx, watermarkImg, kit?.watermark);
+          drawElements(ctx, t, 'export');
+          if (captions) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
+        };
+        // An Outbreak Replay: every frame shows its own radar scan. A scan not here yet is
+        // waited for and the frame drawn again (twice at most: the second wait covers a view
+        // the first draw didn't know it needed).
+        rp?.exact();
+        paint();
+        for (let i = 0; rp && i < 2 && (await rp.settle()); i++) {
+          rp.exact();
+          paint();
+        }
+        rp?.settle();
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       // (A large video needs every view's imagery a level finer: always gathered first.)
@@ -2853,7 +2991,7 @@ function StudioEditor({ initial = null }) {
     v: SNAPSHOT_VERSION, // 3: your elements in a composition document
     template,
     thumbMode,
-    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd },
+    data: { hazard, kind, year, month, liveKey, outlookDay, reportsBack, histMo, histDy, histKey, postDay, rainLayer, rainZoom, snowKind, tempWhich, tempOffset, alertEvent, alertColors, threatKind, threatDay, threatFill, threatHatch, satRegion, alertsWide, trackDay, trackDays, tracksBusiest, radarSrc, radarKey, radarDate, radarPanes, radarProd, replayDate, replayPreset },
     words: {
       hook,
       edits: { key: scriptKey, list: edits, caps: { edits: capEdits, extra: capExtra }, scenes: sceneItems },
@@ -2879,7 +3017,7 @@ function StudioEditor({ initial = null }) {
   const snapVer = snapRef.current.ver;
   // A template's data settings (a project's, or a starting point's): only the ones given change.
   const applyDataSettings = (d) => {
-    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd };
+    const setters = { hazard: setHazard, kind: setKind, year: setYear, month: setMonth, liveKey: setLiveKey, outlookDay: setOutlookDay, reportsBack: setReportsBack, histMo: setHistMo, histDy: setHistDy, histKey: setHistKey, postDay: setPostDay, rainLayer: setRainLayer, rainZoom: setRainZoom, snowKind: setSnowKind, tempWhich: setTempWhich, tempOffset: setTempOffset, alertEvent: setAlertEvent, alertColors: setAlertColors, threatKind: setThreatKind, threatDay: setThreatDay, threatFill: setThreatFill, threatHatch: setThreatHatch, satRegion: setSatRegion, alertsWide: setAlertsWide, trackDay: setTrackDay, trackDays: setTrackDays, tracksBusiest: setTracksBusiest, radarSrc: setRadarSrc, radarKey: setRadarKey, radarDate: setRadarDate, radarPanes: setRadarPanes, radarProd: setRadarProd, replayDate: setReplayDate, replayPreset: setReplayPreset };
     Object.entries(setters).forEach(([k, set]) => k in d && set(d[k]));
   };
   const applySnapshot = (st, notify = false) => {
@@ -3585,6 +3723,90 @@ function StudioEditor({ initial = null }) {
       ))}
     </div>
   );
+  // Outbreak Replay's settings (kept in the composition: undo, projects and every shape share them).
+  const setReplaySettings = (patch) => {
+    const cur = compRef.current;
+    if (!cur.replay) return;
+    markUser();
+    const next = { ...cur.replay, ...patch, playback: { ...cur.replay.playback, ...(patch.playback || {}) } };
+    let doc = { ...cur, replay: next };
+    if (patch.playback) {
+      const ps = retime(cur.elements, cur.replay.playback, next.playback);
+      if (Object.keys(ps).length) doc = applyCommand(doc, { type: 'updateMany', patches: ps });
+    }
+    setComp(doc);
+  };
+  const rpS = cdoc.replay || null;
+  const rpZone = replay?.zone;
+  const rpWhen = (ms) => (rpZone ? new Date(ms).toLocaleString('en-US', { timeZone: rpZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : '');
+  const replayControls = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          type="date"
+          value={replayDate}
+          min="2008-01-01"
+          max={new Date().toISOString().slice(0, 10)}
+          onChange={(e) => e.target.value && setReplayDate(e.target.value)}
+          className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100"
+          aria-label="Event date"
+        />
+        <span className="text-xs text-slate-400">{data.status === 'loading' ? (replayLoad?.total > 1 ? `Reading ${replayLoad.what}: ${replayLoad.done} of ${replayLoad.total}` : 'Loading the archive...') : ''}</span>
+      </div>
+      {replay && (
+        <p className="text-[11px] leading-snug text-slate-400" data-replay-found>
+          Found from the archive: {replay.tornado.length} tornado warning{replay.tornado.length === 1 ? '' : 's'}, {rpWhen(replay.event.start)} to {rpWhen(replay.event.end)}, in {replay.region(8)}.
+          {(data.replayEvent?.event?.left || []).length > 0 && ` Left out as separate storms: ${data.replayEvent.event.left.map((g) => `${g.count} warning${g.count === 1 ? '' : 's'} from ${g.offices.join(', ')} (${rpWhen(g.start)})`).join('; ')}.`}
+          {data.replayEvent?.ongoing && ' This day is recent: the archive may still be filling in.'}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Replay preset">
+        {REPLAY_PRESETS.map((p) => (
+          <button key={p.id} type="button" title={p.blurb} className={chip(replayPreset === p.id)} onClick={() => (replayPreset === p.id ? startReplay(p.id) : setReplayPreset(p.id))}>
+            {p.label.replace(/ (Outbreak|Weather|Radar|Storm|Social Media) /, ' ').replace(' Replay', '')}
+          </button>
+        ))}
+      </div>
+      {rpS && (
+        <>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            Replay length
+            <input type="range" min={10} max={120} step={1} value={rpS.playback.replay} onChange={(e) => setReplaySettings({ playback: { replay: Number(e.target.value) } })} aria-label="Replay length (seconds)" />
+            <span className="tabular-nums">{rpS.playback.replay} s{replay ? `, ${Math.round(((replay.playback.end - replay.playback.start) / 60e3 / Math.max(1, rpS.playback.replay)) * 10) / 10} minutes a second` : ''}</span>
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={chip(rpS.playback.open > 0)} onClick={() => setReplaySettings({ playback: { open: rpS.playback.open > 0 ? 0 : 3 } })}>Opening</button>
+            <button type="button" className={chip(rpS.playback.close > 0)} onClick={() => setReplaySettings({ playback: { close: rpS.playback.close > 0 ? 0 : 6 } })}>Closing</button>
+            {['radar', 'warnings', 'reports'].map((k) => (
+              <button key={k} type="button" className={chip(rpS.layers?.[k] !== false)} onClick={() => setReplaySettings({ layers: { ...rpS.layers, [k]: rpS.layers?.[k] === false } })}>
+                {k === 'radar' ? 'Radar' : k === 'warnings' ? 'Warnings' : 'Reports'}
+              </button>
+            ))}
+            <button type="button" className={chip(!!rpS.look?.warnings?.footprint)} onClick={() => setReplaySettings({ look: { ...rpS.look, warnings: { ...(rpS.look?.warnings || {}), footprint: !rpS.look?.warnings?.footprint } } })}>
+              Footprint all along
+            </button>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            New warnings
+            <select value={rpS.look?.warnings?.pulse || 'ring'} onChange={(e) => setReplaySettings({ look: { ...rpS.look, warnings: { ...(rpS.look?.warnings || {}), pulse: e.target.value } } })} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100" aria-label="New warnings">
+              <option value="ring">Ring</option>
+              <option value="glow">Glow</option>
+              <option value="flash">Flash</option>
+              <option value="none">No mark</option>
+            </select>
+          </label>
+        </>
+      )}
+      <p className="text-[11px] leading-snug text-slate-500">
+        Radar is the national NEXRAD reflectivity composite, one real scan every 5 minutes. Warnings are the NWS&apos;s own polygons at their issued times, updated by each statement: areas warned, never tornado paths. Storm reports are preliminary.
+      </p>
+      {(data.replayEvent?.missing || []).length > 0 && (
+        <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] leading-snug text-amber-200">
+          Missing from the archive: {data.replayEvent.missing.filter((m) => m.what === 'radar scan').length} radar scan(s){data.replayEvent.missing.some((m) => m.what === 'statements') ? `; statements for ${data.replayEvent.missing.filter((m) => m.what === 'statements').length} warning(s) (shown from their issuance)` : ''}{data.replayEvent.missing.some((m) => m.what === 'reports') ? '; storm reports' : ''}. The credit says so too.
+        </p>
+      )}
+    </div>
+  );
   const refreshRow = (text) => (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={chip(false)} onClick={() => setLiveTick((n) => n + 1)} disabled={data.status === 'loading'}>
@@ -3772,6 +3994,7 @@ function StudioEditor({ initial = null }) {
         </div>
       )}
       {(template === 'bTracks' || uses === 'tracks') && trackControls}
+      {uses === 'replay' && replayControls}
       {template === 'bSat' && (
         <div className="flex flex-wrap gap-1.5">
           {SAT_REGIONS.map((r) => (

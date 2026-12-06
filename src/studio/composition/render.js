@@ -282,6 +282,10 @@ function drawElement(rc, el, b, report, used) {
       drawTable(ctx, el, b, t, st, R.fontFamily, k, sk, rc.mode);
       return;
     }
+    case 'replay':
+      // An Outbreak Replay's timeline or legend (drawn by the replay; nothing without one).
+      if (!R.replay?.(ctx, el, b, rc)) report.missing.push({ id: el.id, what: 'replay' });
+      return;
     case 'chart':
     case 'statmap':
     case 'stat': {
@@ -637,7 +641,7 @@ function drawLegacyText(ctx, text, b, st, family, sk) {
 export function createMapPanels({ states, data = () => null, accent = '#38bdf8', budget = 160e6 }) {
   const panels = new Map(); // element id -> { key, draw, bytes }
   // backdrop: the panel's basemap, or what its data puts under it (a satellite picture).
-  const keyOf = (el, backdrop) => `${backdrop}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}`;
+  const keyOf = (el, backdrop) => `${backdrop}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}|${el.map.cityScale ?? 1}|${el.map.cityThin ?? 1}`;
   function rendererFor(el, box, backdrop) {
     const key = keyOf(el, backdrop);
     let p = panels.get(el.id);
@@ -652,6 +656,9 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
         labels: el.map.labels !== false,
         stateLabels: el.map.stateLabels !== false,
         roads: !!el.map.roads,
+        // City names: their size and how sparse (1 and 1: as always).
+        cityScale: el.map.cityScale ?? 1,
+        cityThin: el.map.cityThin ?? 1,
       });
       p = { key, draw, area };
       panels.set(el.id, p);
@@ -667,7 +674,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     draw(ctx, el, box, rc) {
       const d = data(el, rc) || {};
       const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain');
-      const cam = camForBox(el.map.view, box, 1);
+      const cam = camForBox(d.view || el.map.view, box, 1); // (a replay's automatic camera gives its own view)
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);

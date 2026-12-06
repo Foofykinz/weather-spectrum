@@ -43,7 +43,7 @@ export function validSize(w, h) {
   return null;
 }
 
-export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template', 'chart', 'statmap', 'stat'];
+export const ELEMENT_TYPES = ['text', 'callout', 'value', 'table', 'rect', 'ellipse', 'line', 'image', 'clip', 'map', 'legend', 'credit', 'validity', 'designation', 'group', 'template', 'chart', 'statmap', 'stat', 'replay'];
 
 // Protected elements: required information that can be moved and restyled
 // but not deleted, hidden, covered, shrunk or pushed off (integrity checks
@@ -85,6 +85,8 @@ export function newElement(type, props = {}) {
     chart: statDefaults('chart'),
     statmap: statDefaults('statmap'),
     stat: statDefaults('stat'),
+    // Drawn by an Outbreak Replay (src/studio/outbreak): its timeline or its legend.
+    replay: { box: { x: 60, y: 980, w: 960, h: 40 }, replay: { kind: 'timeline' }, style: { color: '#f8fafc', accent: '#ff3b3b', size: 20 } },
   }[type];
   const el = { ...BASE, ...d, ...props, id: props.id || newId(), type };
   el.style = { ...(d.style || {}), ...(props.style || {}) };

@@ -1,0 +1,243 @@
+// A loaded replay, frame by frame: the event (archive.js), its radar (radar.js), the clock
+// (clock.js) and the drawing (draw.js) together. Studio asks it, for a video time:
+// - what a map panel draws (mapData: radar, warnings, reports, and the camera's view if automatic),
+// - the words of the replay's text elements (words: clock, date, counts...),
+// - and, before an export frame, to have that exact radar scan ready (ready).
+//
+// settings (kept in the composition as doc.replay): {
+//   playback: { open, replay, close, holds, slow },
+//   range: { start, end } | null (the event's own, found from the data),
+//   look: { warnings: WARNING_LOOK fields, reports: REPORT_LOOK fields, radar: { alpha } },
+//   layers: { radar, warnings, reports },
+// }
+
+import { at as clockAt, plan, videoAt, lengthOf, DEFAULT_PLAYBACK } from './clock.js';
+import { statsAt } from './lifecycle.js';
+import { warningFrame, paintWarnings, paintReports, KIND_LABEL, WARNING_LOOK } from './draw.js';
+import { createRadar } from './radar.js';
+import { zoneForStates } from '../live';
+import { STATES } from '../../warnings/history';
+
+export { DEFAULT_PLAYBACK };
+export const DEFAULT_LAYERS = { radar: true, warnings: true, reports: true };
+
+// The states of a warning's counties ("OKC063-123-..." -> OK).
+const statesOf = (l) => [...new Set(l.steps.map((s) => s.ugc?.slice(0, 2)).filter(Boolean))];
+
+// Local clock and date words for an event time in a zone.
+export const clockWords = (ms, zone) => new Date(ms).toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+export const dateWords = (ms, zone, style = 'long') =>
+  new Date(ms).toLocaleDateString('en-US', style === 'short' ? { timeZone: zone, month: 'short', day: 'numeric' } : { timeZone: zone, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+const dayOf = (ms, zone) => new Date(ms).toLocaleDateString('en-CA', { timeZone: zone });
+const hm = (ms) => {
+  const m = Math.max(0, Math.round(ms / 60e3));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+};
+
+export function createReplay(data, settings = {}) {
+  const keys = new Set(data.inEvent || data.event?.keys || []);
+  const lives = data.lives.filter((l) => keys.has(l.key));
+  const tornado = lives.filter((l) => l.phen === 'TO');
+  const ev = data.event || { start: data.range.start, end: data.range.end, box: null };
+  const zone = zoneForStates(tornado.flatMap(statesOf));
+  const radar = createRadar({ scans: data.scans });
+  const reports = (data.reports || []).filter((r) => r.kind?.id === 'tornado');
+  let S = {};
+  let pb = null;
+  let P = null;
+  const set = (next = {}) => {
+    S = { ...next, playback: { ...DEFAULT_PLAYBACK, ...(next.playback || {}) }, layers: { ...DEFAULT_LAYERS, ...(next.layers || {}) }, look: next.look || {} };
+    const range = S.range || { start: ev.start, end: ev.end };
+    pb = { ...S.playback, start: range.start, end: range.end };
+    P = plan(pb);
+  };
+  set(settings);
+  const vOf = (ms) => videoAt(pb, ms, P);
+  const crosses = dayOf(pb.start, zone) !== dayOf(pb.end, zone);
+
+  // The moment: { part, t, hold, progress }.
+  const moment = (v) => clockAt(pb, Math.max(0, v ?? 0), P);
+  let lastScan = null; // the scan the last drawn map showed (the clock's radar stamp)
+  let waiting = null; // while an export frame is drawn: the scans it still needs
+
+  const words = (kind, v, opts = {}) => {
+    const m = moment(v);
+    const t = m.t;
+    const s = statsAt(tornado, t);
+    switch (kind) {
+      case 'clock':
+        return crosses && opts.withDate !== false ? `${dateWords(t, zone, 'short')} · ${clockWords(t, zone)}` : clockWords(t, zone);
+      case 'date':
+        return dateWords(t, zone);
+      case 'elapsed':
+        return `${hm(t - pb.start)} elapsed`;
+      case 'scan':
+        return lastScan ? `Radar ${clockWords(lastScan.shown ?? lastScan.scan, zone)}${lastScan.loading ? ' (loading)' : ''}` : 'Radar loading';
+      case 'issued':
+        return String(s.issued);
+      case 'active':
+        return String(s.active);
+      case 'peak':
+        return String(s.peak);
+      case 'pds':
+        return String(s.pds);
+      case 'emergencies':
+        return String(s.emergencies);
+      case 'observed':
+        return String(s.observed);
+      case 'reports':
+        return String(reports.filter((r) => +r.time <= t).length);
+      case 'range':
+        return `${clockWords(pb.start, zone)}${crosses ? ` ${dateWords(pb.start, zone, 'short')}` : ''} to ${clockWords(pb.end, zone)}${crosses ? ` ${dateWords(pb.end, zone, 'short')}` : ''}`;
+      case 'total':
+        return String(statsAt(tornado, pb.end).issued);
+      case 'totalWords':
+        return statsAt(tornado, pb.end).issued === 1 ? 'tornado warning' : 'tornado warnings';
+      case 'summary': {
+        // The whole event's counts (each warning once), plainly: warnings, not tornadoes.
+        const a = statsAt(tornado, pb.end);
+        const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+        return [a.observed ? `${a.observed} with a tornado observed` : '', a.pds ? n(a.pds, 'PDS warning', 'PDS warnings') : '', a.emergencies ? n(a.emergencies, 'tornado emergency', 'tornado emergencies') : '', `as many as ${a.peak} in effect at once`].filter(Boolean).join(' · ');
+      }
+      case 'note':
+        return `The shaded areas are where warnings were in effect, not the paths of tornadoes.${reports.length ? ' Storm reports are preliminary; NWS damage surveys may differ.' : ''}`;
+      default:
+        return '';
+    }
+  };
+
+  return {
+    lives,
+    tornado,
+    reports,
+    zone,
+    radar,
+    event: ev,
+    crosses,
+    get playback() {
+      return pb;
+    },
+    set,
+    length: () => lengthOf(pb),
+    moment,
+    vOf,
+    words,
+    stats: (v) => statsAt(tornado, moment(v).t),
+    // A map panel's data at video time v. s: size scale; pr: pixel ratio (finer radar tiles).
+    mapData(el, v, { s = 1, pr = 1 } = {}) {
+      const cfg = el.map.replay || {};
+      const L = { ...S.layers, ...(cfg.layers || {}) };
+      const m = moment(v);
+      const t = m.t;
+      const out = { layers: [], radar: null };
+      if (L.radar) {
+        out.dim = cfg.dim ?? 0.25;
+        out.radar = {
+          // (An export calls ready() first, so the exact scan is here and is the one drawn.)
+          paint: (ctx, cam, px, w, h) => {
+            const p = radar.pick(t, cam, w, h, pr);
+            // An export frame: if this isn't the exact scan yet, wait for it and draw again.
+            if (waiting && p.want != null && p.shown !== p.want) waiting.push(radar.ensure(t, cam, w, h, pr));
+            lastScan = p.want ? { scan: p.want, shown: p.shown, loading: p.loading } : null;
+            if (p.list.length) radar.paint(ctx, p.list, cam, px, { alpha: S.look.radar?.alpha ?? 0.9 });
+          },
+        };
+      }
+      if (L.warnings) {
+        // The closing shows every area warned (the footprint), unless turned off.
+        const wl = { ...(S.look.warnings || {}) };
+        if (m.part === 'close' && S.look.closeFootprint !== false) wl.footprint = true;
+        const frame = warningFrame(tornado, t, v, vOf, { ...WARNING_LOOK, ...wl });
+        out.layers.push({
+          id: 'replay-warnings',
+          key: `${t}|${v}|${JSON.stringify(wl)}`,
+          paint: (c, px) => paintWarnings(c, px, frame, { lives: tornado, t, look: wl, s }),
+        });
+      }
+      if (L.reports && reports.length)
+        out.layers.push({ id: 'replay-reports', key: `${t}|${v}`, paint: (c, px) => paintReports(c, px, reports, { t, v, vOf, look: S.look.reports || {}, s }) });
+      return out;
+    },
+    // An export frame: exact() before drawing it, then `await settle()`: true when a map needed a
+    // scan that wasn't here yet (now it is: draw the frame again). The file never shows a stand-in.
+    exact() {
+      waiting = [];
+    },
+    async settle() {
+      const w = waiting;
+      waiting = null;
+      if (!w?.length) return false;
+      await Promise.all(w);
+      return true;
+    },
+    // The legend's rows for what's on screen (warning kinds that occur in this event, reports).
+    legendRows() {
+      const kinds = new Set(['warning']);
+      for (const l of tornado)
+        for (const st of l.steps) {
+          if (st.tornado === 'OBSERVED') kinds.add('observed');
+          if (st.damage === 'CONSIDERABLE') kinds.add('pds');
+          if (st.damage === 'CATASTROPHIC') kinds.add('emergency');
+        }
+      const rows = ['warning', 'observed', 'pds', 'emergency'].filter((k) => kinds.has(k)).map((k) => ({ kind: k, label: KIND_LABEL[k] }));
+      if (reports.length) rows.push({ kind: 'report', label: 'Preliminary tornado report' });
+      return rows;
+    },
+    // Exactly what's drawn, for the credit.
+    credit() {
+      const parts = [];
+      if (S.layers.radar) parts.push('Radar: NEXRAD base reflectivity national composite, every 5 minutes (Iowa Environmental Mesonet archive)');
+      if (S.layers.warnings) parts.push('Warnings: NWS tornado warnings and their statements, at their issued times (IEM VTEC archive); warned areas, not tornado paths');
+      if (S.layers.reports && reports.length) parts.push('Reports: NWS local storm reports, preliminary');
+      const missing = (data.missing || []).filter((x) => x.what === 'radar scan');
+      const partial = lives.filter((l) => l.partial).length;
+      const notes = [];
+      if (missing.length) notes.push(`${missing.length} radar scan${missing.length === 1 ? '' : 's'} missing from the archive (the previous scan stays, with its time)`);
+      if (partial) notes.push(`${partial} warning${partial === 1 ? '' : 's'} shown from the issuance only (statements unavailable)`);
+      if (data.ongoing) notes.push(`archive as of ${clockWords(data.loaded, zone)}`);
+      return `${parts.join('. ')}.${notes.length ? ` ${notes.join('; ')}.` : ''}`;
+    },
+    // Where most of the warnings were: the middle 80% of their centers each way, as [w, s, e, n]
+    // (a tall shape frames this rather than the whole event's box).
+    core() {
+      const c = tornado.map((l) => {
+        const p = l.steps[0]?.polygon || [];
+        const xs = p.map((q) => q[0]);
+        const ys = p.map((q) => q[1]);
+        return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+      }).filter((q) => Number.isFinite(q[0]));
+      if (c.length < 3) return ev.box;
+      const q = (arr, f) => arr.slice().sort((a, b) => a - b)[Math.min(arr.length - 1, Math.max(0, Math.round(f * (arr.length - 1))))];
+      const xs = c.map((p) => p[0]);
+      const ys = c.map((p) => p[1]);
+      return [q(xs, 0.1) - 0.6, q(ys, 0.1) - 0.6, q(xs, 0.9) + 0.6, q(ys, 0.9) + 0.6];
+    },
+    // The states warned, most warnings first: "Oklahoma, Texas, Arkansas and Louisiana".
+    region(max = 5) {
+      const n = new Map();
+      for (const l of tornado) for (const st of statesOf(l)) n.set(st, (n.get(st) || 0) + 1);
+      const names = [...n.entries()].sort((a, b) => b[1] - a[1]).map(([st]) => STATES[st] || st);
+      const shown = names.slice(0, max);
+      const more = names.length - shown.length;
+      if (more > 0) return `${shown.join(', ')} and ${more} more`;
+      return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0] || '';
+    },
+    // The dates the event covers, in its zone: "December 5, 2026" or "December 5-6, 2026".
+    dates() {
+      const a = new Date(pb.start);
+      const b = new Date(pb.end);
+      const o = (d, x) => d.toLocaleDateString('en-US', { timeZone: zone, ...x });
+      if (!crosses) return o(a, { month: 'long', day: 'numeric', year: 'numeric' });
+      if (o(a, { month: 'long' }) === o(b, { month: 'long' })) return `${o(a, { month: 'long', day: 'numeric' })}\u2013${o(b, { day: 'numeric' })}, ${o(b, { year: 'numeric' })}`;
+      return `${o(a, { month: 'long', day: 'numeric' })} \u2013 ${o(b, { month: 'long', day: 'numeric', year: 'numeric' })}`;
+    },
+    dispose: () => radar.dispose(),
+  };
+}
+
+// The event's own words for titles: "Tornado warnings, December 5, 2026" etc.
+export function eventTitle(replay) {
+  const z = replay.zone;
+  const d = dateWords(replay.playback.start, z);
+  return { title: `Tornado warnings, ${d.replace(/^\w+, /, '')}`, date: d };
+}

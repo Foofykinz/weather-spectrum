@@ -9,6 +9,10 @@ import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf
 import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
 import { missingScans, issuanceLife, pool } from '../src/studio/outbreak/archive.js';
+import { scanFor, zoomFor, tilesFor, tileUrl, tileWorld, createRadar } from '../src/studio/outbreak/radar.js';
+import { warningFrame, footprintPolys, kindOf, WARNING_LOOK } from '../src/studio/outbreak/draw.js';
+import { replayDocument, replayComposition, REPLAY_PRESETS, REPLAY_SHAPES, viewFor, retime } from '../src/studio/outbreak/document.js';
+import { SIZES } from '../src/studio/composition/document.js';
 
 let passed = 0;
 const failures = [];
@@ -242,6 +246,144 @@ atest('loading runs a few at a time and keeps the order', async () => {
   assert.equal(most, 2);
 });
 test('keys are office.phenomenon.significance.number', () => assert.equal(keyOf({ office: 'KSHV', phen: 'TO', sig: 'W', etn: 80 }), 'KSHV.TO.W.0080'));
+
+// ---------- Radar
+const SCANS = [0, 300e3, 600e3, 1200e3]; // 15 minutes missing between 10 and 20
+test('the scan shown at a time is the newest at or before it (never a later one); none before the first', () => {
+  assert.equal(scanFor(SCANS, -1), null);
+  assert.equal(scanFor(SCANS, 299e3).scan, 0);
+  assert.equal(scanFor(SCANS, 300e3).scan, 300e3);
+  assert.deepEqual(scanFor(SCANS, 1100e3), { scan: 600e3, age: 500e3, index: 2 });
+});
+test('radar tiles: the IEM archive address for the scan time, levels capped at 9', () => {
+  assert.equal(tileUrl(Date.UTC(2026, 11, 6, 0, 15), { z: 7, x: 29, y: 51 }), 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-202612060015/7/29/51.png');
+  assert.equal(zoomFor(1e6), 9);
+  assert.equal(zoomFor(120), 8);
+  assert.equal(zoomFor(120, 2), 9);
+});
+test('the tiles cover the view exactly (their edges at or past each side)', () => {
+  const cam = { cx: -97, cy: 36, k: 120 };
+  const ts = tilesFor(cam, 1920, 1080, 8);
+  const w = ts.map(tileWorld);
+  const left = Math.min(...w.map((t) => t.wx));
+  const right = Math.max(...w.map((t) => t.wx + t.size));
+  assert.ok(left <= cam.cx - 960 / cam.k && right >= cam.cx + 960 / cam.k);
+  assert.ok(ts.length > 20 && ts.length < 120, String(ts.length));
+});
+atest('the preview shows a whole earlier scan until the wanted one is all here; an export waits for the exact one', async () => {
+  const gate = {};
+  const fetcher = (u) => new Promise((res) => (gate[u] = () => res({ ok: true, blob: async () => ({ size: 1000, u }) })));
+  const r = createRadar({ scans: SCANS, fetcher, decode: async (b) => ({ u: b.u, close() {} }), parallel: 64 });
+  const cam = { cx: -97, cy: 36, k: 40 };
+  const p0 = r.pick(0, cam, 400, 300);
+  assert.equal(p0.shown, null);
+  assert.equal(p0.loading, true);
+  await new Promise((res) => setTimeout(res));
+  for (const f of Object.values(gate)) f();
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal(r.pick(0, cam, 400, 300).shown, 0);
+  // At 5 minutes: scan 0 shown (complete) while 300e3 loads; never a mix of the two.
+  const p1 = r.pick(300e3, cam, 400, 300);
+  assert.deepEqual([p1.want, p1.shown, p1.loading], [300e3, 0, true]);
+  assert.ok(p1.list.length && p1.list.every((t) => t.url.includes('USCOMP-N0Q-197001010000/')), 'every tile of the one scan shown');
+  const done = r.ensure(300e3, cam, 400, 300);
+  await new Promise((res) => setTimeout(res));
+  for (const f of Object.values(gate)) f();
+  const e = await done;
+  assert.equal(e.scan, 300e3);
+  assert.equal(r.pick(300e3, cam, 400, 300).shown, 300e3);
+});
+atest('compressed tiles stay within their budget, oldest let go first; decoded ones within their count', async () => {
+  const r = createRadar({ scans: [0], blobBudget: 5000, decoded: 3, fetcher: async (u) => ({ ok: true, blob: async () => ({ size: 1000, u }) }), decode: async (b) => ({ u: b.u, close() {} }) });
+  await r.ensure(0, { cx: -97, cy: 36, k: 200 }, 1600, 1600);
+  const st = r.stats();
+  assert.ok(st.blobBytes <= 5000 && st.bitmaps <= 3, JSON.stringify(st));
+});
+atest('a tile that fails twice is drawn without and listed, not waited for forever', async () => {
+  const r = createRadar({ scans: [0], fetcher: async () => ({ ok: false }), decode: async () => ({}) });
+  const e = await r.ensure(0, { cx: -97, cy: 36, k: 40 }, 300, 300);
+  assert.ok(e.missing > 0 && e.missing === e.list.length);
+  assert.equal(r.failed().length, e.list.length);
+});
+
+// ---------- Drawing decisions
+test('a new warning pulses for its first second of video, then is steady; an ended one fades out, then is gone', () => {
+  const l = lifeFor('FFC-35');
+  const vOf = (ms) => (ms - l.issued) / 60e3; // one event minute a video second
+  const f0 = warningFrame([l], l.issued, 0.5, vOf)[0];
+  assert.ok(f0.pulse > 0.4 && f0.pulse < 0.6 && f0.alpha === 1);
+  assert.equal(warningFrame([l], l.issued + 5 * 60e3, 5, vOf)[0].pulse, null);
+  const endV = vOf(l.ends);
+  const fading = warningFrame([l], l.ends + 1, endV + WARNING_LOOK.fadeLen / 2, vOf)[0];
+  assert.ok(fading.ended && fading.alpha > 0 && fading.alpha < 1);
+  assert.equal(warningFrame([l], l.ends + 60e3, endV + 2, vOf).length, 0);
+});
+test('observed, PDS and emergency are told apart, the most serious drawn on top', () => {
+  assert.equal(kindOf({ tornado: 'OBSERVED', damage: null }), 'observed');
+  assert.equal(kindOf({ tornado: 'OBSERVED', damage: 'CONSIDERABLE' }), 'pds');
+  assert.equal(kindOf({ damage: 'CATASTROPHIC' }), 'emergency');
+  const t = Z('2026-12-06T01:20:00Z');
+  const fr = warningFrame(ALL, t, 100, () => 0);
+  assert.equal(fr[fr.length - 1].life.key, 'KOUN.TO.W.0109');
+  assert.equal(fr[fr.length - 1].kind, 'pds');
+});
+test("the footprint is every polygon a warning had by then (each statement's), nothing after", () => {
+  const l = lifeFor('OUN-109');
+  assert.equal(footprintPolys([l], Z('2026-12-06T01:20:00Z')).length, 2);
+  assert.equal(footprintPolys([l], Z('2026-12-06T02:00:00Z')).length, l.steps.filter((s) => s.polygon).length);
+  assert.equal(footprintPolys([l], Z('2026-12-06T01:00:00Z')).length, 0);
+});
+
+// ---------- Presets and shapes
+const INFO = { date: '2026-12-05', title: 'December 5\u20136, 2026', sub: 'Oklahoma, Arkansas and Texas', box: [-101.47, 31.22, -90.15, 36.5], core: [-99, 32, -92, 36], counts: { pds: 4, observed: 20, emergencies: 0, reports: 10 } };
+test('every preset is laid out for every shape as its own layout (the same pieces, placed for each)', () => {
+  for (const p of REPLAY_PRESETS) {
+    const doc = replayDocument(p.id, '16x9', INFO);
+    assert.deepEqual(Object.keys(doc.variants).sort(), ['1x1', '4x5', '9x16'], p.id);
+    for (const [f, v] of Object.entries(doc.variants)) {
+      const [w, h] = SIZES[f];
+      for (const e of doc.elements.filter((x) => x.type !== 'template')) {
+        const b = v.boxes[e.id];
+        assert.ok(b && b.x >= -1 && b.y >= -1 && b.x + b.w <= w + 1 && b.y + b.h <= h + 1, `${p.id} ${f} ${e.name}`);
+      }
+    }
+  }
+});
+test("each shape frames the event for itself; the tall one frames where most warnings were", () => {
+  const doc = replayDocument('vertical', '9x16', INFO);
+  const map = doc.elements.find((e) => e.type === 'map');
+  const v = map.map.view;
+  assert.ok(v.w <= -99 && v.e >= -92, JSON.stringify(v));
+  assert.ok(doc.variants['16x9'].views[map.id].w <= -101.47);
+  const vw = viewFor([-100, 30, -90, 36], [1080, 1920]);
+  assert.ok(Math.abs(((vw.e - vw.w) * Math.cos((33 * Math.PI) / 180)) / (vw.n - vw.s) - 1080 / 1920) < 0.01);
+});
+test('counts never shown for what the event never had (except in Detailed); words always bound, never typed', () => {
+  const none = { ...INFO, counts: { pds: 0, observed: 0, emergencies: 0, reports: 0 } };
+  const b = replayComposition('broadcast', [1920, 1080], none).elements.map((e) => e.source?.replay).filter(Boolean);
+  assert.ok(!b.includes('pds') && !b.includes('observed'));
+  const d = replayComposition('detailed', [1920, 1080], none).elements.map((e) => e.source?.replay).filter(Boolean);
+  assert.ok(d.includes('pds') && d.includes('emergencies'));
+  for (const p of REPLAY_PRESETS) for (const e of replayComposition(p.id, [1080, 1920], INFO).elements) if (/^Count/.test(e.name)) assert.ok(e.source?.replay && !e.text, e.name);
+});
+test('the opening and closing follow the timing: a longer replay moves the closing; no closing hides it', () => {
+  const doc = replayDocument('cinematic', '16x9', INFO);
+  const before = doc.replay.playback;
+  const p1 = retime(doc.elements, before, { ...before, replay: 60 });
+  const close = doc.elements.find((e) => e.name === 'Closing count');
+  assert.equal(p1[close.id].time.from, before.open + 60);
+  const p2 = retime(doc.elements, before, { ...before, close: 0 });
+  assert.equal(p2[close.id].hidden, true);
+  const count = doc.elements.find((e) => e.name.startsWith('Count:'));
+  assert.equal(p2[count.id].time.to, null);
+});
+test('the replay is a video composition that keeps its settings and the layout it made', () => {
+  const doc = replayDocument('cinematic', '4x5', INFO);
+  assert.equal(doc.kind, 'video');
+  assert.equal(doc.replay.date, '2026-12-05');
+  assert.equal(doc.replayTemplate.ids.length, doc.elements.length - 1);
+  assert.ok(doc.elements.some((e) => e.type === 'credit' && e.source?.replay));
+});
 
 for (const [name, fn] of asyncTests) {
   try {

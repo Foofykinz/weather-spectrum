@@ -9,6 +9,9 @@
 //   slow:  [{ from, to, rate }] event ms; rate: speed relative to the rest (0.5 = half speed)
 // }
 
+// A replay's default timing: a 3 second opening, 36 seconds of replay, a 6 second closing.
+export const DEFAULT_PLAYBACK = { open: 3, replay: 36, close: 6, holds: [], slow: [] };
+
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 // The replay's pieces, in video seconds from the start of the replay part:
