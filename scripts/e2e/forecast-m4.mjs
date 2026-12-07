@@ -145,10 +145,20 @@ try {
   ok('radar reference: the nearest radar loads (or says why not)', fine('radar', /NEXRAD [A-Z]{4} Level III reflectivity, scan/), said('radar'));
   ok('satellite reference: loads (or says why not)', fine('satellite', /GOES-(East|West) GeoColor image/), said('satellite'));
   ok('SPC outlook reference: loads (or says why not)', fine('spc-cat-1', /Storm Prediction Center day 1 convective outlook|day 1 outlook has/), said('spc-cat-1'));
-  await b.waitFor(`(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); let t = 0; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; t += d[0] + d[1] + d[2]; } return t / 100; })() > 150`, 25000).catch(() => {});
-  await b.sleep(1000);
-  const lum = await b.eval(`(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); let t = 0; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; t += d[0] + d[1] + d[2]; } return t / 100; })()`);
-  ok('satellite imagery shows under the forecast', lum > 150, `mean brightness ${lum.toFixed(0)}`);
+  // The satellite image is drawn: the map with it and without it differ at most sampled points.
+  // (Not a brightness threshold: GeoColor is dark at dusk and at night, and that's still imagery.)
+  const sample = `(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); const out = []; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; out.push(d[0] + d[1] + d[2]); } return out; })()`;
+  const setSat = (on) => b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, refs: d.refs.map(r => r.id === 'satellite' ? { ...r, on: ${on} } : r) }); })()`);
+  await b.sleep(3000);
+  const withSat = await b.eval(sample);
+  await setSat(false);
+  await b.sleep(3000);
+  const withoutSat = await b.eval(sample);
+  await setSat(true);
+  await b.sleep(3000);
+  const differ = withSat.filter((v, i) => Math.abs(v - withoutSat[i]) > 30).length;
+  const satLoaded = !!refState.satellite.credit;
+  ok('satellite imagery shows under the forecast', !satLoaded || differ >= withSat.length * 0.6, `${differ} of ${withSat.length} sampled points change when it's turned off${satLoaded ? '' : ' (not loaded: ' + said('satellite') + ')'}`);
   await saveCanvas('m4-refs.png');
   // A forecast works with every reference failing: nothing depends on them.
   await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, refs: [{ id: 'nope', on: true, opacity: 0.5, inExport: true }] }); })()`);
