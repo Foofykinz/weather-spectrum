@@ -8,6 +8,8 @@
 // - A warning is in effect from its issuance to its end (cancelled: the statement's time; expired
 //   or no ending statement: its end time).
 
+import { resolveKey } from './vtec.js';
+
 // The step in force at time t (null before issuance or from its end on).
 export function stepAt(life, t) {
   if (t < life.issued || (life.ends != null && t >= life.ends)) return null;
@@ -235,7 +237,7 @@ export function overlaps(a, b) {
 }
 export function stormChain(lives, key, { after = 10 * 60e3 } = {}) {
   const tor = lives.filter((l) => l.phen === 'TO');
-  const first = tor.find((l) => l.key === key);
+  const first = resolveKey(tor, key);
   if (!first) return null;
   const areaAt = (l, t) => (stepAt(l, Math.min(t, (l.ends ?? t) - 1)) || l.steps[l.steps.length - 1])?.polygon;
   const continues = (a, b) => b.issued >= a.issued && b.issued <= (a.ends ?? a.issued) + after && overlaps(areaAt(a, b.issued), b.steps[0]?.polygon);

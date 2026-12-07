@@ -62,7 +62,7 @@ try {
   const credit = await b.eval(`(() => { const e = __studio.comp().elements.find((x) => x.type === 'credit'); return __studio.creditWords(e.id); })()`);
   ok('the credit names exactly the sources drawn', /NEXRAD/.test(credit) && /VTEC/.test(credit) && /preliminary/.test(credit) && /not tornado paths/.test(credit), credit);
   // A callout at the first PDS warning, in the warning's own words.
-  const pdsV = await b.eval(`(() => { const rp = __studio.video.parts.replay; const l = rp.tornado.find((x) => x.key === 'KOUN.TO.W.0106'); return rp.vOf(l.steps.find((x) => x.damage === 'CONSIDERABLE').at) + 0.02; })()`);
+  const pdsV = await b.eval(`(() => { const rp = __studio.video.parts.replay; const l = rp.tornado.find((x) => x.key === 'KOUN.TO.W.0106.2026'); return rp.vOf(l.steps.find((x) => x.damage === 'CONSIDERABLE').at) + 0.02; })()`);
   const co = await wordsAt('Callout', pdsV);
   ok(`a callout names the PDS warning where its statement placed the storm: "${co}"`, co === 'PDS tornado warning 4 miles north of Sulphur, OK · 6:36 PM CST');
   const co2 = await wordsAt('Callout', pdsV + 4);
@@ -100,7 +100,11 @@ try {
   await click('button', 'Pause at key moments');
   await b.sleep(600);
   c = await comp();
-  ok(`key moments: a hold at each significant warning (${c.replay.playback.holds.length}), the video longer by none (the replay keeps its length)`, c.replay.playback.holds.length === 4 && (await b.eval(`__studio.video.duration`)) === 45, JSON.stringify(c.replay.playback.holds));
+  // (The event follows the outbreak into December 6, so as the archive fills in, later PDS warnings
+  // join it: JAN 62 at 13:18Z was in it by December 7. The four of December 5's evening are always there.)
+  const holdAt = c.replay.playback.holds.map((h) => new Date(h.at).toISOString().slice(0, 16));
+  const dec5 = ['2026-12-06T00:36', '2026-12-06T00:39', '2026-12-06T01:07', '2026-12-06T01:52'];
+  ok(`key moments: a hold at each significant warning (${holdAt.length}), the video longer by none (the replay keeps its length)`, dec5.every((t) => holdAt.includes(t)) && holdAt.length <= 6 && (await b.eval(`__studio.video.duration`)) === 45, JSON.stringify(holdAt));
   await drawn(pdsV);
   await b.sleep(200);
 
@@ -165,12 +169,12 @@ try {
 
   // ---------- One storm: the Siloam Springs, AR warning (TSA 72, 12:28 AM CST December 6), from the same data.
   const keptBefore = (await comp()).replay?.kept;
-  const picked = await b.eval(`(() => { const s = document.querySelector('[aria-label="Storm"]'); const o = s && [...s.options].find((x) => x.value.endsWith('TSA.TO.W.0072')); if (!o) return null; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, o.value); s.dispatchEvent(new Event('change', { bubbles: true })); return o.textContent; })()`);
+  const picked = await b.eval(`(() => { const s = document.querySelector('[aria-label="Storm"]'); const o = s && [...s.options].find((x) => x.value === 'KTSA.TO.W.0072.2026'); if (!o) return null; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, o.value); s.dispatchEvent(new Event('change', { bubbles: true })); return o.textContent; })()`);
   ok(`a storm is chosen from the day's warnings: "${picked}"`, /12:28 AM CST · TSA #72 · over Siloam Springs/.test(picked || ''), String(picked));
   await b.waitFor(`!!document.querySelector('[data-replay-storm]')`, 20000).catch(() => {});
   await b.sleep(1500);
   c = await comp();
-  ok('the storm is laid out with its place and kept data', c.replay?.storm?.endsWith('TSA.TO.W.0072') && c.elements.find((e) => e.name === 'Kicker')?.text === 'TORNADO WARNING · SILOAM SPRINGS, AR' && c.replay.kept === keptBefore, JSON.stringify({ storm: c.replay?.storm, kept: c.replay?.kept, keptBefore }));
+  ok('the storm is laid out with its place and kept data', c.replay?.storm === 'KTSA.TO.W.0072.2026' && c.elements.find((e) => e.name === 'Kicker')?.text === 'TORNADO WARNING · SILOAM SPRINGS, AR' && c.replay.kept === keptBefore, JSON.stringify({ storm: c.replay?.storm, kept: c.replay?.kept, keptBefore }));
   const sLen = await b.eval(`__studio.video.duration`);
   await drawn(sLen - 0.5);
   ok(`the storm's closing counts its one warning (${await words('Closing count')})`, (await words('Closing count')) === '1');

@@ -5,10 +5,10 @@
 // Run: node scripts/test-outbreak.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf, ugcStates } from '../src/studio/outbreak/vtec.js';
+import { vtecTime, readPolygon, readMotion, readTags, readProduct, lifeOf, keyOf, ugcStates, legacyOf, sameWarning, resolveKey } from '../src/studio/outbreak/vtec.js';
 import { stepAt, stateAt, statsAt, activeCount, uniqueLives, clusters, eventOf, transitions, stormChain, overlaps } from '../src/studio/outbreak/lifecycle.js';
 import { plan, at, videoAt, lengthOf, minutesPerSecond } from '../src/studio/outbreak/clock.js';
-import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm, loadEvent, getJson } from '../src/studio/outbreak/archive.js';
+import { missingScans, issuanceLife, pool, wallToUtc, frameRange, frameKey, loadFrame, focusStorm, loadEvent, getJson, migrateKeys } from '../src/studio/outbreak/archive.js';
 import { createReplay, stormPlace, stateOfUgc } from '../src/studio/outbreak/replay.js';
 import { frameDocument, frameComposition, FRAME_PRESETS, FRAME_SHAPES } from '../src/studio/outbreak/frameDocument.js';
 import { binsOf, statesOf as statesCounted, rampColor, TIME_RAMP } from '../src/studio/outbreak/draw.js';
@@ -71,7 +71,8 @@ test('a partial cancellation is two segments for one warning: CAN and CON', () =
 // ---------- Lives
 test('OUN 109 (Ada): issued PDS, observed at 01:15Z, back to radar indicated without the PDS tag at 01:28Z, expired 01:44Z', () => {
   const l = lifeFor('OUN-109');
-  assert.equal(l.key, 'KOUN.TO.W.0109');
+  assert.equal(l.key, 'KOUN.TO.W.0109.2026', 'canonical: with the year of issuance');
+  assert.equal(l.legacyKey, 'KOUN.TO.W.0109');
   assert.deepEqual(l.steps.map((s) => [hm(s.at), s.kind, s.tornado, s.damage]), [
     ['01:07', 'issued', 'RADAR INDICATED', 'CONSIDERABLE'],
     ['01:15', 'continued', 'OBSERVED', 'CONSIDERABLE'],
@@ -132,7 +133,7 @@ test('December 5 (checked by hand): 78 tornado warnings; PDS 4 (OUN 106, 107, 10
   assert.equal(s.observed, 21);
   assert.equal(s.emergencies, 0);
   const pds = ALL.filter((l) => l.steps.some((x) => x.damage === 'CONSIDERABLE')).map((l) => l.key).sort();
-  assert.deepEqual(pds, ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109', 'KSHV.TO.W.0080']);
+  assert.deepEqual(pds, ['KOUN.TO.W.0106.2026', 'KOUN.TO.W.0107.2026', 'KOUN.TO.W.0109.2026', 'KSHV.TO.W.0080.2026']);
 });
 test('a warning is counted once, however many statements and however often it is loaded', () => {
   const twice = uniqueLives([...ALL, ...Object.keys(FIX.records).map(lifeFor)]);
@@ -233,8 +234,9 @@ test('missing radar scans are listed, but not the last 15 minutes (not archived 
   assert.deepEqual(missingScans(have, s, s + 3600e3, { now: s + 1800e3 }).map(hm), ['09:10']);
 });
 test('a warning whose statements cannot be read is drawn from its issuance, marked and explained', () => {
-  const l = issuanceLife({ wfo: 'OUN', phen: 'TO', sig: 'W', etn: 7, issued: 0, expires: 1800e3, polygon: [[0, 0], [1, 0], [0, 1], [0, 0]] });
-  assert.equal(l.key, 'KOUN.TO.W.0007');
+  const l = issuanceLife({ wfo: 'OUN', phen: 'TO', sig: 'W', etn: 7, year: 2026, issued: 0, expires: 1800e3, polygon: [[0, 0], [1, 0], [0, 1], [0, 0]] });
+  assert.equal(l.key, 'KOUN.TO.W.0007.2026');
+  assert.equal(l.legacyKey, 'KOUN.TO.W.0007');
   assert.equal(l.partial, true);
   assert.equal(l.ends, 1800e3);
   assert.match(l.notes[0], /issuance only/);
@@ -252,7 +254,96 @@ atest('loading runs a few at a time and keeps the order', async () => {
   assert.deepEqual(out, [50, 10, 40, 20, 30, 0]);
   assert.equal(most, 2);
 });
-test('keys are office.phenomenon.significance.number', () => assert.equal(keyOf({ office: 'KSHV', phen: 'TO', sig: 'W', etn: 80 }), 'KSHV.TO.W.0080'));
+test('keys are office.phenomenon.significance.number, and the year for the canonical key', () => {
+  assert.equal(keyOf({ office: 'KSHV', phen: 'TO', sig: 'W', etn: 80 }), 'KSHV.TO.W.0080');
+  assert.equal(keyOf({ office: 'KSHV', phen: 'TO', sig: 'W', etn: 80, year: 2026 }), 'KSHV.TO.W.0080.2026');
+  assert.equal(legacyOf('KSHV.TO.W.0080.2026'), 'KSHV.TO.W.0080');
+  assert.equal(legacyOf('KSHV.TO.W.0080'), 'KSHV.TO.W.0080');
+});
+
+// ---------- Canonical warning identity and VTEC edge cases (production hardening, December 2026).
+// Synthetic products in the NWS format, for what December 5 doesn't have.
+const product = (action, etn, b, e, { office = 'KOUN', phen = 'TO', poly = '3500 9700 3510 9690 3490 9680', tags = 'TORNADO...RADAR INDICATED', segs } = {}) =>
+  (segs || [{ action, etn, b, e }]).map((s) => `OKC001-\n/O.${s.action}.${office}.${phen}.W.${String(s.etn).padStart(4, '0')}.${s.b}-${s.e}/\n\nLAT...LON ${poly}\n${tags}\n`).join('$\n') + '$\n';
+const recOf = (issue, svs) => ({ report: { text: issue.text, valid: issue.valid, product_id: issue.id }, svs: svs.map((s) => ({ text: s.text, valid: s.valid, product_id: s.id })) });
+
+test('New Year: event numbers start again, so the same number in two years is two warnings', () => {
+  const a = lifeOf(recOf({ text: product('NEW', 1, '260101T0300Z', '260101T0345Z'), valid: '2026-01-01T03:00:00Z', id: 'a' }, []), 'KOUN.TO.W.0001');
+  const b = lifeOf(recOf({ text: product('NEW', 1, '270101T0300Z', '270101T0345Z'), valid: '2027-01-01T03:00:00Z', id: 'b' }, []), 'KOUN.TO.W.0001');
+  assert.equal(a.key, 'KOUN.TO.W.0001.2026');
+  assert.equal(b.key, 'KOUN.TO.W.0001.2027');
+  assert.equal(uniqueLives([a, b]).length, 2, 'not merged into one');
+  assert.equal(resolveKey([a, b], 'KOUN.TO.W.0001'), null, 'a legacy key that could mean either is not guessed');
+  assert.equal(resolveKey([a, b], 'KOUN.TO.W.0001.2027'), b);
+});
+test('New Year: a warning issued at 23:50Z on December 31 keeps its year after midnight', () => {
+  const l = lifeOf(
+    recOf({ text: product('NEW', 412, '261231T2350Z', '270101T0030Z'), valid: '2026-12-31T23:50:00Z', id: 'n' }, [
+      { text: product('CON', 412, '000000T0000Z', '270101T0030Z'), valid: '2027-01-01T00:10:00Z', id: 's1' },
+      { text: product('EXP', 412, '000000T0000Z', '270101T0030Z'), valid: '2027-01-01T00:30:00Z', id: 's2' },
+    ]),
+    'KOUN.TO.W.0412'
+  );
+  assert.equal(l.key, 'KOUN.TO.W.0412.2026');
+  assert.equal(l.ends, Date.UTC(2027, 0, 1, 0, 30));
+  assert.deepEqual(l.steps.map((s) => s.kind), ['issued', 'continued', 'expired']);
+});
+test("issuance text missing: the loader's year names it, not the first statement's (after midnight)", () => {
+  const l = lifeOf(recOf({ text: '', valid: '2026-12-31T23:50:00Z', id: 'n' }, [{ text: product('CON', 412, '000000T0000Z', '270101T0030Z'), valid: '2027-01-01T00:10:00Z', id: 's1' }]), { wfo: 'OUN', phen: 'TO', sig: 'W', etn: 412, year: 2026 });
+  assert.equal(l.key, 'KOUN.TO.W.0412.2026');
+  assert.ok(l.notes.some((n) => /issuance product missing/.test(n)));
+});
+test('leap day: 280229T2330Z is February 29, 2028 (UTC)', () => {
+  assert.equal(vtecTime('280229T2330Z'), Date.UTC(2028, 1, 29, 23, 30));
+  assert.equal(new Date(vtecTime('280229T2330Z')).getUTCDate(), 29);
+});
+test('extension (EXT): the warning continues to its new end time', () => {
+  const l = lifeOf(recOf({ text: product('NEW', 9, '260415T2000Z', '260415T2045Z'), valid: '2026-04-15T20:00:00Z', id: 'n' }, [{ text: product('EXT', 9, '000000T0000Z', '260415T2115Z'), valid: '2026-04-15T20:30:00Z', id: 'x' }]), 'KOUN.TO.W.0009');
+  assert.equal(l.steps[1].kind, 'extended');
+  assert.equal(l.ends, Date.UTC(2026, 3, 15, 21, 15));
+});
+test('upgrade (UPG): the warning ends at the statement, as upgraded', () => {
+  const l = lifeOf(recOf({ text: product('NEW', 30, '260415T2000Z', '260415T2045Z', { phen: 'SV', tags: '' }), valid: '2026-04-15T20:00:00Z', id: 'n' }, [{ text: product('UPG', 30, '000000T0000Z', '260415T2045Z', { phen: 'SV', tags: '' }), valid: '2026-04-15T20:12:00Z', id: 'u' }]), 'KOUN.SV.W.0030');
+  assert.equal(l.steps[1].kind, 'upgraded');
+  assert.equal(l.ends, Date.UTC(2026, 3, 15, 20, 12));
+  assert.equal(l.key, 'KOUN.SV.W.0030.2026');
+});
+test('time zones never enter: VTEC times are UTC on the night clocks change (DST ended November 1, 2026)', () => {
+  // 07:30Z is 1:30 CST after the change (and was 1:30 CDT an hour before): the key and times are UTC either way.
+  const l = lifeOf(recOf({ text: product('NEW', 77, '261101T0730Z', '261101T0815Z'), valid: '2026-11-01T07:30:00Z', id: 'n' }, []), 'KOUN.TO.W.0077');
+  assert.equal(l.issued, Date.UTC(2026, 10, 1, 7, 30));
+  assert.equal(l.ends, Date.UTC(2026, 10, 1, 8, 15));
+});
+test('sameWarning: a legacy key matches its canonical key; two years never match', () => {
+  assert.equal(sameWarning('KOUN.TO.W.0109', 'KOUN.TO.W.0109.2026'), true);
+  assert.equal(sameWarning('KOUN.TO.W.0109.2025', 'KOUN.TO.W.0109.2026'), false);
+  assert.equal(sameWarning('', ''), true);
+  assert.equal(sameWarning('', 'KOUN.TO.W.0109.2026'), false);
+});
+test('a project saved with a legacy storm key focuses the same storm (canonical key back)', () => {
+  const ev = { date: '2026-12-05', lives: ALL, reports: [], scans: [], missing: [], range: { start: 0, end: 0 } };
+  const k = ALL.find((l) => l.office.endsWith('TSA') && l.etn === 72);
+  const a = focusStorm(ev, k.legacyKey);
+  const b = focusStorm(ev, k.key);
+  assert.equal(a.storm.key, k.key);
+  assert.deepEqual(a.counted, b.counted);
+});
+test('a kept event from before canonical keys: every list naming a warning is migrated, once', () => {
+  const lives = ALL.slice(0, 3).map((l) => ({ ...l, key: l.legacyKey }));
+  delete lives[0].legacyKey;
+  const ev = { lives, event: { keys: lives.map((l) => l.key) }, inEvent: lives.map((l) => l.key), counted: [lives[1].key], storm: { key: lives[1].key, keys: [lives[1].key] }, missing: [{ what: 'statements', key: lives[2].key }, { what: 'radar scan', at: 1 }] };
+  migrateKeys(ev);
+  const want = ALL.slice(0, 3).map((l) => l.key);
+  assert.deepEqual(ev.lives.map((l) => l.key), want);
+  assert.deepEqual(ev.event.keys, want);
+  assert.deepEqual(ev.inEvent, want);
+  assert.deepEqual(ev.counted, [want[1]]);
+  assert.equal(ev.storm.key, want[1]);
+  assert.equal(ev.missing[0].key, want[2]);
+  assert.equal(ev.lives[0].legacyKey, ALL[0].legacyKey);
+  const again = JSON.stringify(migrateKeys(ev));
+  assert.equal(again, JSON.stringify(ev), 'already canonical: unchanged');
+});
 
 // ---------- Radar
 const SCANS = [0, 300e3, 600e3, 1200e3]; // 15 minutes missing between 10 and 20
@@ -530,7 +621,7 @@ test('observed, PDS and emergency are told apart, the most serious drawn on top'
   assert.equal(kindOf({ damage: 'CATASTROPHIC' }), 'emergency');
   const t = Z('2026-12-06T01:20:00Z');
   const fr = warningFrame(ALL, t, 100, () => 0);
-  assert.equal(fr[fr.length - 1].life.key, 'KOUN.TO.W.0109');
+  assert.equal(fr[fr.length - 1].life.key, 'KOUN.TO.W.0109.2026');
   assert.equal(fr[fr.length - 1].kind, 'pds');
 });
 test("the footprint is every polygon a warning had by then (each statement's), nothing after", () => {
@@ -659,10 +750,10 @@ test('the opening and the closing are on the overview', () => {
   }
 });
 test('the tour: highlights within an hour are one visit (Sulphur, Marlow and Ada together), framed while their warnings are in effect', () => {
-  assert.deepEqual(highlights(EV.lives).map((h) => h.life.key), ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109', 'KSHV.TO.W.0080']);
+  assert.deepEqual(highlights(EV.lives).map((h) => h.life.key), ['KOUN.TO.W.0106.2026', 'KOUN.TO.W.0107.2026', 'KOUN.TO.W.0109.2026', 'KSHV.TO.W.0080.2026']);
   const c = createCamera(RP, { mode: 'tour', overview: OV, aspect: 16 / 9 });
   const visit = c.highlights[0];
-  assert.deepEqual(visit.lives.map((l) => l.key), ['KOUN.TO.W.0106', 'KOUN.TO.W.0107', 'KOUN.TO.W.0109']);
+  assert.deepEqual(visit.lives.map((l) => l.key), ['KOUN.TO.W.0106.2026', 'KOUN.TO.W.0107.2026', 'KOUN.TO.W.0109.2026']);
   const mid = visit.v + 0.5;
   const x = c(mid);
   assert.ok(x.e - x.w < (OV.e - OV.w) / 1.8, 'closer than the overview');
@@ -736,7 +827,7 @@ atest('December 5, 2026 (Central, midnight to midnight): every warning issued th
   // The fixture's warnings issued from 06Z Dec 5 to 06Z Dec 6: FFC 35 (10:45Z) and the event's, up to 06Z.
   const want = ALL.filter((l) => l.issued >= Z('2026-12-05T06:00Z') && l.issued < Z('2026-12-06T06:00Z'));
   assert.equal(d.lives.length, want.length);
-  assert.ok(d.lives.some((l) => l.key === 'KFFC.TO.W.0035'));
+  assert.ok(d.lives.some((l) => l.key === 'KFFC.TO.W.0035.2026'));
   assert.equal(new Set(d.lives.map((l) => l.key)).size, d.lives.length);
   const r = createReplay(d, { layers: { radar: false, reports: false } });
   assert.equal(r.still, true);
@@ -765,7 +856,7 @@ atest('December 5, 2026 (Central, midnight to midnight): every warning issued th
 atest('one state: only warnings that covered part of it; the zone follows it', async () => {
   const d = await loadFrame({ mode: 'day', day: '2026-12-05', zone: 'auto', state: 'GA' }, { zoneOf: zoneForStates, get: fixtureGet, now: Z('2026-12-07T00:00Z') });
   assert.equal(d.zone, 'America/New_York');
-  assert.deepEqual(d.lives.map((l) => l.key), ['KFFC.TO.W.0035']);
+  assert.deepEqual(d.lives.map((l) => l.key), ['KFFC.TO.W.0035.2026']);
   const r = createReplay(d, {});
   assert.equal(r.words('total', 0), '1');
   assert.equal(r.words('totalWords', 0), 'tornado warning');
@@ -908,7 +999,7 @@ test('focusing the storm: counts its warning only, draws the neighbor, keeps its
   const f = focusStorm(ev, k);
   assert.equal(f.event.start, Z('2026-12-06T06:08:00Z'));
   assert.deepEqual(f.counted, [k]);
-  assert.ok(f.inEvent.some((x) => x.endsWith('0073')));
+  assert.ok(f.inEvent.some((x) => x.includes('.0073.')));
   assert.deepEqual(f.reports, [report]);
   assert.deepEqual(f.scans, [Z('2026-12-06T06:30:00Z')]);
   assert.deepEqual(f.missing, []);

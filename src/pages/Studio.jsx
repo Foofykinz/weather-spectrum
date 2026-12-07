@@ -110,6 +110,7 @@ import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/compositi
 import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
 import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
 import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent, focusStorm } from '../studio/outbreak/archive';
+import { sameWarning } from '../studio/outbreak/vtec.js';
 import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
 import { madeOf, rebind } from '../studio/outbreak/relayout';
 import { zoneForStates } from '../studio/zones';
@@ -1055,7 +1056,7 @@ function StudioEditor({ initial = null }) {
     if (mine) return setComp(mine);
     // Another preset keeps your timing, look and layers (a fresh start doesn't).
     const was = compRef.current.replay?.preset;
-    if (!fresh && compRef.current.replay?.date === replayDate && (compRef.current.replay.storm || '') === replayStorm) next.replay = { ...compRef.current.replay, preset };
+    if (!fresh && compRef.current.replay?.date === replayDate && sameWarning(compRef.current.replay.storm || '', replayStorm)) next.replay = { ...compRef.current.replay, preset };
     // (Another storm of the same data: the data's kept copy stays.)
     else if (compRef.current.replay?.date === replayDate && compRef.current.replay.kept && !compRef.current.replay.frame) Object.assign(next.replay, { kept: compRef.current.replay.kept, keptAt: compRef.current.replay.keptAt });
     // (Raw and Warnings only set their own timing, layers and look; leaving one puts those back.)
@@ -1103,7 +1104,8 @@ function StudioEditor({ initial = null }) {
       startReplay(framePreset, { fresh: rt?.date !== key || !compRef.current.replay?.frame });
       return;
     }
-    const same = rt?.date === replayDate && (rt?.storm || '') === (replay.storm?.key || '');
+    // (A project saved before canonical warning keys names its storm without the year: the same storm.)
+    const same = rt?.date === replayDate && sameWarning(rt?.storm || '', replay.storm?.key || '');
     if (same && rt?.preset === replayPreset && !compRef.current.replay?.frame) return;
     startReplay(replayPreset, { fresh: !same || !!compRef.current.replay?.frame });
   }, [replay, replayPreset, framePreset, tornadoPreset, template]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -22,8 +22,31 @@ export function vtecTime(s) {
   return Date.UTC(2000 + +m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
 }
 
-// The warning's key: counted once by this, whatever happens to it.
-export const keyOf = ({ office, phen, sig, etn }) => `${office}.${phen}.${sig}.${String(etn).padStart(4, '0')}`;
+// The warning's key: counted once by this, whatever happens to it. Event numbers (ETN) start again
+// at 0001 every year at 00Z on January 1, so office.phen.sig.etn alone names a different warning
+// each year: the canonical key adds the year the event was issued (UTC), 'KOUN.TO.W.0109.2026'.
+// Without a year it's the legacy key, 'KOUN.TO.W.0109' (as statements' segments are matched, and as
+// projects and kept events saved before December 2026 name warnings); legacy keys still resolve
+// (sameWarning, resolveKey).
+export const keyOf = ({ office, phen, sig, etn, year }) => `${office}.${phen}.${sig}.${String(etn).padStart(4, '0')}${year ? `.${year}` : ''}`;
+// 'KOUN.TO.W.0109.2026' -> 'KOUN.TO.W.0109' (a legacy key is returned as it is).
+export const legacyOf = (key) => String(key || '').split('.').slice(0, 4).join('.');
+export const hasYear = (key) => String(key || '').split('.').length === 5;
+// Do two keys name the same warning? A legacy key matches the canonical key it lacks the year of.
+export function sameWarning(a, b) {
+  if (!a || !b) return (a || '') === (b || '');
+  if (a === b) return true;
+  return (!hasYear(a) || !hasYear(b)) && legacyOf(a) === legacyOf(b);
+}
+// The life a key names among lives: exactly, else (a legacy key) the one warning it can only mean.
+// Two lives sharing a legacy key (years apart) make a legacy key ambiguous: null, never a guess.
+export function resolveKey(lives, key) {
+  if (!key) return null;
+  const exact = lives.find((l) => l.key === key);
+  if (exact || hasYear(key)) return exact || null;
+  const hits = lives.filter((l) => legacyOf(l.key) === key);
+  return hits.length === 1 ? hits[0] : null;
+}
 
 // "LAT...LON 3298 9026 3286 9015 ..." over several lines -> [[lon, lat], ...] (closed).
 export function readPolygon(seg) {
@@ -117,7 +140,7 @@ const base = (id) => String(id || '').replace(/-RR[A-Z]$/, '');
 // `key` picks the warning's segments: a key ('KOUN.TO.W.0109'), or { wfo, phen, sig, etn } (the
 // office as the IEM index gives it, 'OUN', matches 'KOUN').
 export function lifeOf(record, key) {
-  const match = !key ? () => true : typeof key === 'string' ? (s) => s.key === key : (s) => s.office.endsWith(key.wfo) && s.phen === key.phen && s.sig === key.sig && s.etn === +key.etn;
+  const match = !key ? () => true : typeof key === 'string' ? (s) => s.key === legacyOf(key) : (s) => s.office.endsWith(key.wfo) && s.phen === key.phen && s.sig === key.sig && s.etn === +key.etn;
   const notes = [];
   const products = [];
   if (record?.report?.text) products.push({ ...record.report, first: true });
@@ -191,6 +214,13 @@ export function lifeOf(record, key) {
     if (cur.ended != null) break;
   }
   if (!life) return null;
+  // The canonical key: the year the event was issued, as the loader asked for it (the IEM indexes
+  // events by it), else the UTC year of its issuance. A warning issued at 23:50Z on December 31
+  // keeps that year after midnight. (Without its issuance text the first statement's time stands in.)
+  const year = (key && typeof key === 'object' && +key.year) || (typeof key === 'string' && hasYear(key) && +key.split('.')[4]) || new Date(life.issued).getUTCFullYear();
+  life.legacyKey = life.key;
+  life.key = keyOf({ ...life, year });
+  life.year = year;
   const last = steps[steps.length - 1];
   // Ends: cancelled at its statement, expired at its end time, or (no ending statement) at the
   // last end time it was given.

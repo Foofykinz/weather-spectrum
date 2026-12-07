@@ -7,7 +7,7 @@
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { abortError, backoff, retryAfterMs, retryable, sleep } from '../../utils/retry.js';
-import { lifeOf, keyOf, ugcStates } from './vtec.js';
+import { lifeOf, keyOf, ugcStates, hasYear, resolveKey } from './vtec.js';
 import { uniqueLives, eventOf, boxOf, stormChain } from './lifecycle.js';
 
 const IEM = 'https://mesonet.agron.iastate.edu';
@@ -65,6 +65,8 @@ export async function loadIssuances({ start, end, phenomena = ['TO'] }, opts = {
     const id = `${p.wfo}.${p.phenomena}.${p.eventid}.${p.year}`;
     if (seen.has(id)) continue;
     seen.add(id);
+    // (A warning's polygon is one ring (LAT...LON); the IEM wraps it as a MultiPolygon of one part:
+    // all 611 of December 5-7, 2026 were. The first part's outer ring is the polygon.)
     const ring = f.geometry?.type === 'MultiPolygon' ? f.geometry.coordinates[0]?.[0] : f.geometry?.coordinates?.[0];
     out.push({
       wfo: p.wfo,
@@ -87,9 +89,12 @@ export async function loadIssuances({ start, end, phenomena = ['TO'] }, opts = {
 // A life made from the issuance alone, when the statements can't be read: issued to its original
 // end with its first polygon. Marked `partial` and listed.
 export function issuanceLife(w) {
-  const key = keyOf({ office: w.wfo.length === 3 ? `K${w.wfo}` : w.wfo, phen: w.phen, sig: w.sig, etn: w.etn });
+  const office = w.wfo.length === 3 ? `K${w.wfo}` : w.wfo;
+  const year = +w.year || new Date(w.issued).getUTCFullYear();
   return {
-    key,
+    key: keyOf({ office, phen: w.phen, sig: w.sig, etn: w.etn, year }),
+    legacyKey: keyOf({ office, phen: w.phen, sig: w.sig, etn: w.etn }),
+    year,
     office: w.wfo,
     phen: w.phen,
     sig: w.sig,
@@ -107,7 +112,7 @@ export async function loadLife(w, opts = {}) {
   const url = `${IEM}/json/vtec_event.py?wfo=${w.wfo}&year=${w.year}&phenomena=${w.phen}&significance=${w.sig}&etn=${w.etn}`;
   try {
     const rec = await getJson(url, opts);
-    const life = lifeOf(rec, { wfo: w.wfo, phen: w.phen, sig: w.sig, etn: w.etn });
+    const life = lifeOf(rec, { wfo: w.wfo, phen: w.phen, sig: w.sig, etn: w.etn, year: w.year });
     if (!life || !life.steps.length) return issuanceLife(w);
     return life;
   } catch (e) {
@@ -360,7 +365,29 @@ export async function unpackEvent(blob) {
   if (d?.format !== 'outbreak-replay' || !d.ev?.lives) throw new Error("This project's kept event couldn't be read.");
   // Report times come back as Dates (as loadStormReports gives them).
   for (const r of d.ev.reports || []) r.time = new Date(r.time);
-  return d.ev;
+  return migrateKeys(d.ev);
+}
+
+// An event kept before warnings had canonical keys (December 2026) names them without the year:
+// each life gets its canonical key (the UTC year of its issuance) and every list naming it follows.
+// Already canonical: unchanged. Pure; returns the same event object.
+export function migrateKeys(ev) {
+  const map = new Map();
+  for (const l of ev.lives || []) {
+    if (hasYear(l.key)) continue;
+    const year = new Date(l.issued).getUTCFullYear();
+    const key = `${l.key}.${year}`;
+    map.set(l.key, key);
+    Object.assign(l, { legacyKey: l.key, key, year });
+  }
+  if (!map.size) return ev;
+  const to = (k) => map.get(k) || k;
+  if (ev.event?.keys) ev.event.keys = ev.event.keys.map(to);
+  if (ev.inEvent) ev.inEvent = ev.inEvent.map(to);
+  if (ev.counted) ev.counted = ev.counted.map(to);
+  if (ev.storm) ev.storm = { ...ev.storm, key: to(ev.storm.key), keys: (ev.storm.keys || []).map(to) };
+  for (const m of ev.missing || []) if (m.key) m.key = to(m.key);
+  return ev;
 }
 
 // ---------- One storm of a loaded event (Outbreak Replay's "Storm" choice). From the same loaded
@@ -368,8 +395,10 @@ export async function unpackEvent(blob) {
 // other warnings in effect nearby are drawn (so the map never looks unwarned where it wasn't) but
 // not counted; the reports, radar scans and gaps are those of the storm's time (with `margin`) and
 // area (with `pad` degrees). -> the event, focused, or null when the warning isn't in it.
-export function focusStorm(ev, key, { margin = 30 * 60e3, pad = 0.75, lead = 20 * 60e3 } = {}) {
-  const chain = stormChain(ev.lives, key);
+export function focusStorm(ev, asked, { margin = 30 * 60e3, pad = 0.75, lead = 20 * 60e3 } = {}) {
+  // (A project saved before canonical keys names the storm without the year: resolved here.)
+  const key = resolveKey(ev.lives, asked)?.key;
+  const chain = key && stormChain(ev.lives, key);
   if (!chain) return null;
   const keys = chain.map((l) => l.key);
   const box = boxOf(chain.flatMap((l) => l.steps.map((s) => s.polygon)));
