@@ -23,7 +23,9 @@ import { deadline } from '../../utils/fetchTimeout.js';
 import { backoff, retryAfterMs, retryable, sleep, raceSignal } from '../../utils/retry.js';
 
 const BASE = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-';
-const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 12);
+// (Digits only: 2026-12-06T10:15:00.000Z -> 202612061015. Written /\D/ rather than a class of the
+// separators, which Tailwind's class scanner read as an arbitrary property and shipped as junk CSS.)
+const stamp = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 12);
 export const tileUrl = (scan, { z, x, y }) => `${BASE}${stamp(scan)}/${z}/${x}/${y}.png`;
 
 // The composite's finest useful level: its pixels are about 0.005 degrees (level 8 is 0.0055 at
