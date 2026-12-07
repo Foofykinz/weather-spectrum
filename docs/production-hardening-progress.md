@@ -14,7 +14,7 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 8 | Application security | notification Worker (1f51c9f), admin panel (efadf77), CSP report-only with no violations (74ea6b7, ff2ea28), audit + Vite 8 investigation (docs/vite-upgrade.md) done; enforcing the CSP and the Vite upgrade are owner decisions |
 | 7 | GLM lightning | Worker (c158f63) and browser store (0d61840) done |
 | 6 | Scientific regression corpus | radar corpus against MetPy (ef1f611, docs/regression-corpus.md); ZDR readout fix it found (6d83850) |
-| 4 | Local Data Gateway | built and tested, not deployed (799905e, docs/data-gateway.md); the browser client falls back to direct requests and isn't wired into a feature until the gateway is deployed |
+| 4 | Local Data Gateway | built and tested (799905e, docs/data-gateway.md); deployed December 7 with the owner's approval and used by production builds for NWS alerts and current SPC outlooks, falling back to the sources directly |
 | 9 | Memory and performance | done (6b66f6b budgets, 27136a6 encoder, 68a810e GPU context loss; docs/memory-performance.md): budgets follow the device's memory (tile cache 153 -> 74 MB at 2 GB, measured), encoder stall deadline and cleanup, lost GPU context restored or drawn on the CPU |
 | 11 | Isolated rendering | done (56d9e81, docs/rendering-isolation.md): canvas.js state mapped; two real interferences with exports found and fixed (clip players seeked by the preview, thumbnail at the export's pixel ratio), each with a failing-first test; parity 48/48 identical |
 | 12, 10, 13, 14, 15 | | not started |
@@ -158,7 +158,7 @@ Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 3
 6. Enforcing the Content-Security-Policy (docs/csp.md), after a period of report-only in production with a report endpoint.
 7. Whether a saved video or image should carry the provenance record too (today it's in the saved project only; docs/data-provenance.md).
 8. Outbreak Replay export time (about 8 minutes for 10 s): keep the sharpness, or accept a coarser radar level or shared scans for speed.
-9. Deploy the Data Gateway (Free or Paid plan, its address), then build the site with VITE_DATA_GATEWAY and switch the live alerts poll to it (docs/data-gateway.md, with the costs).
+9. ~~Deploy the Data Gateway~~: approved and done December 7 (workers.dev address, Workers Paid). Open: whether to add adapters for the warnings and broadcast wind/winter alerts (docs/data-gateway.md, "Not through it").
 
 ## Commits
 

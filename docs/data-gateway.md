@@ -2,7 +2,7 @@
 
 A small Cloudflare Worker (`gateway-worker/`) that can sit between the site and the public weather sources: it asks each source once for many visitors, keeps answers for a bounded time, serves the last good answer (said so) when a source fails, and says where every answer came from and how old it is. Built December 7, 2026 (production hardening, milestone 4).
 
-**Status: built and tested locally; not deployed.** `wrangler.toml` has `workers_dev = false` and no route, and the site isn't built with `VITE_DATA_GATEWAY`, so nothing uses it. Deploying it, and pointing the site at it, are owner decisions (see "Deploying" below).
+**Status: deployed December 7, 2026, with the owner's approval** (Workers Paid plan, already on the account), at `https://weather-spectrum-data-gateway.alysonwalters22.workers.dev` (no route on the site's domain). Production builds of the site use it for the features listed under "From the browser".
 
 ## Why
 
@@ -59,9 +59,20 @@ Adding a source means adding an adapter (URL, parameter checks, freshness, shape
 
 ## From the browser
 
-`src/utils/dataGateway.js`: `viaGateway(adapter, params, direct)` asks the gateway when the site is built with `VITE_DATA_GATEWAY=<url>`, and otherwise, or when the gateway fails in any way (unreachable, no answer in 15 s, an error, a contract it doesn't know, not JSON), calls `direct()`, the existing request. When both fail, the source's own error is the one reported. It returns where the data came from (`via`) and the gateway's `meta` (source, times, stale).
+`src/utils/dataGateway.js`: `viaGateway(adapter, params, direct)` asks the gateway in a production build (the deployed address; `VITE_DATA_GATEWAY=<url>` sets another, `VITE_DATA_GATEWAY=off` turns it off). Development and test builds go to the sources directly, so the browser suites don't depend on it. When the gateway fails in any way (unreachable, no answer in 8 s, an error, a contract it doesn't know, not JSON), it calls `direct()`, the existing request, and doesn't ask the gateway for that adapter again for 2 minutes, so a gateway that's down costs one slow request, not one before every direct request. When both fail, the source's own error is the one reported. A **stale** gateway answer (its source failed) isn't used while the source can be reached directly: `direct()` is tried first, and the stale answer only if that fails too (`meta.stale` says so). It returns where the data came from (`via`) and the gateway's `meta` (source, times, stale).
 
-**Not wired into any feature yet.** Switching a feature over (the live alerts poll is the obvious first) is a small change per feature, made when the gateway is deployed; until then it would only add a failed request before every direct one.
+**What goes through it (December 7, 2026):**
+
+| Feature | Adapter |
+|---|---|
+| Studio: NWS alerts briefing (`loadAlerts`, src/studio/briefing.js); its "as of" is when the gateway got the alerts from the NWS | `nws-alerts` |
+| Studio: SPC threat briefings, tornado/wind/hail days 1-2 (`loadThreat`); the intensity-group file still comes from SPC directly | `spc-outlook` |
+| The current SPC outlooks everywhere `src/broadcast/spc.js` is used (broadcast screens, Studio outlook, forecast references): categorical days 1-3, tornado/wind/hail day 1 | `spc-outlook` |
+
+**Not through it, and why:**
+- Broadcast wind/winter alerts (`zoneAlerts.js`) ask the NWS for only those event types; the gateway's `nws-alerts` is every alert (2.2 MB against 0.27 MB for the filtered answer, measured December 7), so every viewer would download more.
+- Live Level III radar (`latestKey`): the gateway keeps the current hour's listing for a minute, which would show a new scan up to a minute later. The S3 archive doesn't rate-limit like the NWS does, so the trade isn't worth it.
+- Warnings (`sbw.py`, `sbw_interval` with `ph=TO&only_new`) and archived outlooks use URLs or parameters the adapters don't accept. Adding them means new adapter parameters, with tests.
 
 ## Tests
 
@@ -82,9 +93,11 @@ From developers.cloudflare.com, Workers pricing (updated 2026-12-03) and limits 
 
 **Ways to keep it down if it's deployed:** route only the features that benefit most (the live alerts poll); keep the browser's own caching (the `max-age` headers already make repeat requests within a minute free); and since the fallback is the current behavior, hitting the Free limit costs nothing and loses nothing compared with today.
 
-## Deploying (owner decisions)
+## Deploying
 
-Nothing here has been deployed or created. To use it:
+Deployed December 7, 2026 (version 4cb194f9) with `npx wrangler deploy` from `gateway-worker/`. Every adapter, a bundle, a 404, a 400 and CORS (allowed for the site, not for another origin) were checked against the deployed address the same day. SPC answered the gateway's first day 1 categorical request with a 502 and the next one normally: the case the fallback is for. To redeploy after a change: `cd gateway-worker && npx wrangler deploy`. To stop the site using it without a redeploy of the gateway: build with `VITE_DATA_GATEWAY=off`.
+
+The original steps, for reference:
 
 1. Decide the plan (Free is enough to try it; a big day can exhaust it, with the fallback above).
 2. Pick an address (a route on the site's domain, e.g. `/gw/*`, or a workers.dev subdomain) and set it in `wrangler.toml`; set `ALLOWED_ORIGINS` if it differs.
