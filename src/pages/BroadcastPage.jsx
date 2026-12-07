@@ -15,6 +15,7 @@ import { cityWeather } from '../broadcast/nws';
 import L from 'leaflet';
 import { tempsNear, tempLayer, windNear, windLayer } from '../broadcast/temps';
 import { subscribeZoneAlerts, alertGroups, zoneLayer, alertTime } from '../broadcast/zoneAlerts';
+import { ops } from '../ops/diagnostics';
 
 // 24/7 broadcast page, made to be captured by OBS as a 1920x1080 browser
 // source. Runs itself: flies from city to city showing radar, current
@@ -466,6 +467,8 @@ class Recover extends React.Component {
   }
   componentDidCatch(err) {
     console.error('Broadcast page error, reloading:', err);
+    ops.recordError({ kind: 'page', message: err?.message || String(err), stack: err?.stack });
+    ops.flush(); // (kept before the reload)
     setTimeout(() => window.location.reload(), 10000);
   }
   render() {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { ops } from '../ops/diagnostics';
 
 // Shown instead of a blank page when part of a page can't load (usually a
 // dropped connection; see utils/lazyPage). Resets when the page changes.
@@ -10,6 +11,10 @@ export default class PageErrorBoundary extends React.Component {
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  componentDidCatch(err, info) {
+    ops.recordError({ kind: 'page', message: err?.message || String(err), stack: err?.stack || info?.componentStack });
   }
 
   componentDidUpdate(prev) {

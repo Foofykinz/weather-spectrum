@@ -9,6 +9,7 @@
 //   { data, via: 'gateway' | 'direct', meta: { source, fetchedAt, dataTime, ageSec, stale, error } | null, gatewayError? }
 // direct(): the existing request for the same data (resolves to the same data shape).
 import { fetchBuffered } from './fetchTimeout.js';
+import { ops } from '../ops/diagnostics.js';
 
 export const GATEWAY_CONTRACT = { format: 'ws-gateway', version: 1 };
 export const DEFAULT_GATEWAY = 'https://weather-spectrum-data-gateway.alysonwalters22.workers.dev';
@@ -38,6 +39,7 @@ export async function viaGateway(adapter, params, direct, { base = configuredGat
     if (b.data == null) throw new Error('gateway answer has no data');
     resting.delete(key);
     const { source, fetchedAt, dataTime, ageSec, stale, error } = b;
+    if (source?.host && dataTime) ops.recordDataTime(source.host, dataTime); // (the operations center: how new each source's data is)
     const got = { data: b.data, via: 'gateway', meta: { source, fetchedAt, dataTime, ageSec, stale, ...(error ? { error } : {}) } };
     if (!stale) return got;
     // The gateway's source failed and this is its last good answer: the source directly may do

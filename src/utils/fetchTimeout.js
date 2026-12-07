@@ -44,14 +44,37 @@ export function deadline(ms, signal) {
   };
 }
 
+// Who hears how each request went ({ url, ok, status, ms, error }): the operations center
+// (src/ops/diagnostics.js) in the page; nobody in workers. Never allowed to break a request.
+let observer = null;
+export const observeRequests = (fn) => {
+  observer = fn;
+};
+const tell = (r) => {
+  try {
+    observer?.(r);
+  } catch {
+    /* an observer's fault is not the request's */
+  }
+};
+const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
 // Runs read(response) within the deadline: the request and reading its body.
 export async function readTimed(url, read, { timeout = 20000, signal, ...init } = {}, get = fetch) {
   const d = deadline(timeout, signal);
+  const t0 = observer ? clock() : 0;
+  let status = null;
   try {
     const res = await get(url, { ...init, signal: d.signal });
-    return await read(res);
+    status = res.status;
+    const out = await read(res);
+    if (observer) tell({ url: String(url), ok: res.ok, status, ms: clock() - t0 });
+    return out;
   } catch (err) {
-    if (d.timedOut()) throw new FetchTimeoutError(url, timeout);
+    const timedOut = d.timedOut();
+    // Cancelled by the caller: not the source's fault, not recorded.
+    if (observer && (timedOut || !signal?.aborted)) tell({ url: String(url), ok: false, status, ms: clock() - t0, error: timedOut ? 'no answer in time' : err?.message || 'failed' });
+    if (timedOut) throw new FetchTimeoutError(url, timeout);
     throw err;
   } finally {
     d.cancel();
