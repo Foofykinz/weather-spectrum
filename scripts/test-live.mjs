@@ -143,7 +143,7 @@ const atest = async (name, fn) => {
 // ---- The data gateway from the browser (src/utils/dataGateway.js): the source directly unless a
 // gateway is set, and directly again whenever the gateway fails.
 {
-  const { viaGateway } = await import('../src/utils/dataGateway.js');
+  const { viaGateway, configuredGateway, resetGatewayCooldown, DEFAULT_GATEWAY } = await import('../src/utils/dataGateway.js');
   const { createGateway } = await import('../gateway-worker/src/index.js');
   const FCJ = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {} }], updated: '2026-12-07T17:59:00Z' };
   let directCalls = 0;
@@ -171,6 +171,7 @@ const atest = async (name, fn) => {
     ['no answer in time', (u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))],
   ]) {
     await atest(`gateway: ${why} -> the source directly, the reason kept`, async () => {
+      resetGatewayCooldown();
       const before = directCalls;
       const r = await viaGateway('nws-alerts', {}, direct, { base: 'https://gw.test', get, timeout: 50 });
       assert.equal(r.via, 'direct');
@@ -178,7 +179,46 @@ const atest = async (name, fn) => {
       assert.ok(r.gatewayError);
     });
   }
+  await atest('gateway: the address: production builds use the deployed one; development, tests and "off" go direct', () => {
+    assert.equal(configuredGateway({ PROD: true }), DEFAULT_GATEWAY);
+    assert.equal(configuredGateway({ PROD: false, DEV: true }), '');
+    assert.equal(configuredGateway({}), '');
+    assert.equal(configuredGateway({ PROD: true, VITE_DATA_GATEWAY: 'off' }), '');
+    assert.equal(configuredGateway({ PROD: false, VITE_DATA_GATEWAY: 'https://gw.example' }), 'https://gw.example');
+  });
+  await atest('gateway: after a failure it rests (no slow failed request before every direct one), then is asked again', async () => {
+    resetGatewayCooldown();
+    let t = 1000;
+    let asked = 0;
+    let works = false;
+    const get = async () => (asked++, works ? new Response(JSON.stringify({ format: 'ws-gateway', version: 1, data: FCJ, stale: false })) : new Response('{}', { status: 502 }));
+    const o = { base: 'https://rest.test', get, now: () => t, cooldownMs: 120000 };
+    assert.equal((await viaGateway('nws-alerts', {}, direct, o)).via, 'direct');
+    assert.equal(asked, 1);
+    works = true;
+    t += 60000;
+    const r = await viaGateway('nws-alerts', {}, direct, o);
+    assert.equal(r.via, 'direct');
+    assert.match(r.gatewayError, /skipped/);
+    assert.equal(asked, 1, 'not asked while resting');
+    assert.equal((await viaGateway('spc-outlook', { day: 1, kind: 'cat' }, direct, o)).via, 'gateway', 'only that adapter rests');
+    t += 61000;
+    assert.equal((await viaGateway('nws-alerts', {}, direct, o)).via, 'gateway');
+  });
+  await atest("gateway: a stale answer (the gateway's source failed) -> the source directly first; the stale one only if that fails too", async () => {
+    resetGatewayCooldown();
+    const staleAnswer = answer(200, { format: 'ws-gateway', version: 1, data: FCJ, stale: true, error: 'NWS 503', fetchedAt: '2026-12-07T17:00:00Z' });
+    const a = await viaGateway('nws-alerts', {}, direct, { base: 'https://gw.test', get: staleAnswer });
+    assert.equal(a.via, 'direct');
+    assert.equal(a.data.from, 'direct');
+    assert.match(a.gatewayError, /stale/);
+    const b = await viaGateway('nws-alerts', {}, async () => { throw new Error('NWS down'); }, { base: 'https://gw.test', get: staleAnswer });
+    assert.equal(b.via, 'gateway');
+    assert.equal(b.meta.stale, true);
+    assert.equal(b.meta.fetchedAt, '2026-12-07T17:00:00Z');
+  });
   await atest("gateway: when the source itself fails too, that error isn't hidden", async () => {
+    resetGatewayCooldown();
     await assert.rejects(viaGateway('nws-alerts', {}, async () => { throw new Error('api.weather.gov unreachable'); }, { base: 'https://gw.test', get: answer(500, {}) }), /api.weather.gov unreachable/);
   });
 }

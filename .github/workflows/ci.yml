@@ -144,7 +144,8 @@ jobs:
       - run: npm ci --prefix glm-worker
       # The production build with the test hooks (VITE_E2E=1; the real build never includes them),
       # served by vite preview: the suites test built code, not the development server.
-      - run: VITE_E2E=1 npx vite build --outDir dist-e2e
+      # (VITE_DATA_GATEWAY=off: the suites ask the sources, or their stand-ins, directly; the gateway has its own tests.)
+      - run: VITE_E2E=1 VITE_DATA_GATEWAY=off npx vite build --outDir dist-e2e
       - run: npx vite preview --outDir dist-e2e --port 5200 --strictPort --host 127.0.0.1 > preview.log 2>&1 &
       # Suites that import Studio's source files (/src/...) need the development server as well;
       # test-all sends each suite to the right one.

@@ -5,6 +5,7 @@
 // except which tour cities fall inside an area (a point-in-polygon test).
 
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { viaGateway } from '../utils/dataGateway.js';
 const BASE = 'https://www.spc.noaa.gov/products/outlook';
 
 export const CATEGORIES = [
@@ -24,7 +25,9 @@ const ISSUES = { 1: ['2000', '1630', '1300', '1200', '0600', '0100'], 2: ['1730'
 
 const cache = new Map(); // url -> { at, promise }
 const unreachable = new Set(); // urls whose last request failed (network or server error)
-function getJson(url) {
+// gw: [adapter, params] when the data gateway serves this same file (src/utils/dataGateway.js);
+// it's asked first, and the file directly if the gateway fails.
+function getJson(url, gw) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.promise;
   // A failure isn't kept as an answer: the next request tries again. A file
@@ -34,17 +37,16 @@ function getJson(url) {
     if (cache.get(url)?.promise === promise) cache.delete(url);
     return null;
   };
-  const promise = fetchBuffered(url)
-    .then((r) => {
-      if (r.ok) {
-        unreachable.delete(url);
-        return r.json();
-      }
-      if (r.status === 404) {
-        unreachable.delete(url);
-        return null;
-      }
-      return fail();
+  const direct = () =>
+    fetchBuffered(url).then((r) => {
+      if (r.ok) return r.json();
+      if (r.status === 404) return null;
+      throw new Error(`SPC returned ${r.status}`);
+    });
+  const promise = (gw ? viaGateway(gw[0], gw[1], direct).then((x) => x.data) : direct())
+    .then((j) => {
+      unreachable.delete(url);
+      return j;
     })
     .catch(fail);
   cache.set(url, { at: Date.now(), promise });
@@ -70,8 +72,11 @@ function archiveNames(day, at) {
   return out;
 }
 
+// The current outlooks the gateway serves: categorical days 1-3, tornado/wind/hail days 1-2.
+export const gatewayOutlook = (day, kind) => (kind === 'cat' || (day <= 2 && ['torn', 'wind', 'hail'].includes(kind)) ? ['spc-outlook', { day: String(day), kind }] : null);
+
 async function layer(day, kind, at) {
-  if (!at) return getJson(`${BASE}/day${day}otlk_${kind}.lyr.geojson`);
+  if (!at) return getJson(`${BASE}/day${day}otlk_${kind}.lyr.geojson`, gatewayOutlook(day, kind));
   for (const name of archiveNames(day, at)) {
     const j = await getJson(`${BASE}/${name}_${kind}.lyr.geojson`);
     if (j?.features) return j;

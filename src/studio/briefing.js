@@ -9,6 +9,7 @@ import { ownFacts } from './postText.js';
 import { listNames, inside, zoneForStates, timeIn } from './live';
 import { busiest, nearestCity, ratingColor, trackName } from './tornadoTracks';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { viaGateway } from '../utils/dataGateway.js';
 import { stormLocation } from './postText.js';
 
 // Forecast briefings: 1080 x 1350 posts with a header band, the map edge to
@@ -340,18 +341,20 @@ async function nwsJson(url) {
 let alertsCache = null;
 export async function loadAlerts(refresh = 0) {
   if (alertsCache && alertsCache.refresh === refresh) return alertsCache.promise;
-  const promise = nwsJson(`${NWS}/alerts/active?status=actual`).then((j) => parseAlerts(j));
+  // Through the data gateway when it's there (one request to the NWS for many visitors); "as of" is
+  // when the gateway got them from the NWS, not when this browser got them from the gateway.
+  const promise = viaGateway('nws-alerts', {}, () => nwsJson(`${NWS}/alerts/active?status=actual`)).then((r) => parseAlerts(r.data, r.meta?.fetchedAt));
   alertsCache = { refresh, promise };
   promise.catch(() => {
     if (alertsCache?.promise === promise) alertsCache = null;
   });
   return promise;
 }
-function parseAlerts(j) {
+function parseAlerts(j, fetchedAt) {
   const alerts = (j.features || []).filter((f) => f.properties.messageType !== 'Cancel' && isLand(f.properties));
   const counts = new Map();
   for (const a of alerts) counts.set(a.properties.event, (counts.get(a.properties.event) || 0) + 1);
-  return { alerts, events: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([event, n]) => ({ event, n })), asOf: new Date() };
+  return { alerts, events: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([event, n]) => ({ event, n })), asOf: fetchedAt ? new Date(fetchedAt) : new Date() };
 }
 const zoneCache = new Map();
 function zoneShape(url) {
@@ -521,12 +524,18 @@ export const hatchLevel = (f) => {
   return m ? +m[1] : 0;
 };
 export async function loadThreat(day, kind) {
-  const [r, cig] = await Promise.all([
-    fetchBuffered(`${SPC}/day${day}otlk_${kind}.lyr.geojson`),
+  const direct = async () => {
+    const r = await fetchBuffered(`${SPC}/day${day}otlk_${kind}.lyr.geojson`);
+    if (!r.ok) throw new Error(`SPC returned ${r.status}`);
+    return r.json();
+  };
+  // The probabilities through the data gateway when it serves them (tornado, wind, hail on days
+  // 1-2); the intensity groups always straight from SPC.
+  const viaGw = day <= 2 && ['torn', 'wind', 'hail'].includes(kind);
+  const [geo, cig] = await Promise.all([
+    viaGw ? viaGateway('spc-outlook', { day: String(day), kind }, direct).then((x) => x.data) : direct(),
     fetchBuffered(`${SPC}/day${day}otlk_cig${kind}.lyr.geojson`).then((x) => (x.ok ? x.json() : null)).catch(() => null),
   ]);
-  if (!r.ok) throw new Error(`SPC returned ${r.status}`);
-  const geo = await r.json();
   // The intensity groups for this same issuance (an older file left on SPC's site is not used).
   const issue = geo.features?.[0]?.properties?.ISSUE;
   const groups = (cig?.features || []).filter((f) => f.geometry && hatchLevel(f) && (!issue || f.properties.ISSUE === issue));
