@@ -3139,6 +3139,14 @@ function StudioEditor({ initial = null }) {
             lastSiteScans.current = rp.drawnKey();
           }
         }
+        // A replay's camera moves on its own (it isn't one of the views gathered beforehand): a frame
+        // whose map imagery is still on its way waits for it (15 s at most) and is drawn again, so the
+        // file never keeps a frame with a piece of the map missing. Frames already loaded don't wait.
+        if (rp && tilesPending() > 0) {
+          await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 15000))]);
+          rp.exact();
+          paint();
+        }
         rp?.settle();
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.

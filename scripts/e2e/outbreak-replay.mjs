@@ -5,7 +5,7 @@
 // node scripts/e2e/outbreak-replay.mjs <scratch>   (dev server on 5199, or BASE; ffmpeg on PATH for the file checks)
 import { launch } from './cdp.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
 const OUT = process.argv[2] || 'tmp-e2e';
 const BASE = process.env.BASE || 'http://127.0.0.1:5199';
@@ -159,6 +159,9 @@ try {
       const W = 480;
       const H = 270;
       const fr = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', path, '-frames:v', '1', '-vf', `scale=${W}:${H}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 26 });
+      // The timeline itself moves there: drawAt alone paints once, and Studio's own redraws
+      // (when sharp tiles arrive) paint the timeline's time, which would leave another moment showing.
+      await b.eval(`__studio.seek(${at})`);
       for (let i = 0; i < 10; i++) {
         await drawn(at);
         await b.sleep(500);
@@ -168,6 +171,13 @@ try {
       for (let i = 0, j = 0; i < fr.length; i += 3, j += 4) d += (Math.abs(fr[i] - pv[j]) + Math.abs(fr[i + 1] - pv[j + 1]) + Math.abs(fr[i + 2] - pv[j + 2])) / 3;
       d = (d / (W * H) / 255) * 100;
       ok(`the file's frame matches the preview at ${at} s (${d.toFixed(2)}% average difference)`, d < 3, String(d));
+      // Both pictures kept when they differ, to see why (CI uploads the scratch folder's PNGs).
+      if (d >= 3) {
+        const toPng = (rgb, name) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${W}x${H}`, '-i', '-', `${OUT}/${name}.png`], { input: rgb });
+        toPng(fr, 'frame-file');
+        toPng(Buffer.from(pv.filter((_, i) => i % 4 !== 3)), 'frame-preview');
+        writeFileSync(`${OUT}/frame-diff.txt`, `${d}\n`);
+      }
     }
   } else console.log('(ffmpeg not on this machine: the video file checks are skipped)');
 
