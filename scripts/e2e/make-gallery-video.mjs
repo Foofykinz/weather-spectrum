@@ -25,7 +25,7 @@ try {
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
     await b.goto(`${BASE}/studio`);
-    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
     await b.waitFor(`!!window.__studio?.recipe`, 30000);
     await b.eval(`__studio.recipe(${JSON.stringify(j.recipe)})`);
     await b.waitFor(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Save video' && !x.disabled)`, 120000);

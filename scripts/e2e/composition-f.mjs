@@ -37,7 +37,7 @@ const pickGraphic = async (label) => {
 };
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   // ---------- Projects saved by the previous version (database version 4, no index).
   await b.goto(`${BASE}/`);
   const made = await b.eval(`new Promise((res, rej) => {

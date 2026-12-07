@@ -31,7 +31,7 @@ async function polygon(pts) {
 const close = (a, e, tol) => a.every((v, i) => Math.abs(v - e[i]) <= tol);
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`[...document.querySelectorAll('[role=tab]')].some(t => t.textContent.includes('Custom forecasts'))`);
   await clickText('[role=tab]', 'Custom forecasts');

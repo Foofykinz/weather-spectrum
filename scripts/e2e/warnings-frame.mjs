@@ -121,7 +121,7 @@ try {
   // ---------- The image file.
   rmSync(DL, { recursive: true, force: true });
   mkdirSync(DL, { recursive: true });
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.waitFor(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Save image' && !x.disabled)`, 30000).catch(() => {});
   await click('button', 'Save image');
   let file = null;

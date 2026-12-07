@@ -38,7 +38,7 @@ const saveImage = async () => {
 };
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`!!window.__studio?.compEditor`);
   // A statistics graphic to work on (the blank one: nothing live to load).

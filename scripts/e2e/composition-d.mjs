@@ -20,7 +20,7 @@ const b = await launch({ profile, port: 9413 });
 const clickText = (sel, text) => b.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
 const shapeBtn = { '4x5': 'Portrait 4:5', '1x1': 'Square 1:1', '9x16': 'Vertical 9:16', '16x9': 'Landscape 16:9' };
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.goto(`${BASE}/studio`);
   await b.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false')`);
   await b.goto(`${BASE}/studio`);

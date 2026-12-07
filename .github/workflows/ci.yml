@@ -133,6 +133,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      # (test-all --e2e runs the unit suites too, the GLM Worker's among them.)
+      - run: npm ci --prefix glm-worker
       # The production build with the test hooks (VITE_E2E=1; the real build never includes them),
       # served by vite preview: the suites test built code, not the development server.
       - run: VITE_E2E=1 npx vite build --outDir dist-e2e
@@ -141,8 +143,8 @@ jobs:
       # test-all sends each suite to the right one.
       - run: npx vite --port 5199 --strictPort --host 127.0.0.1 > dev.log 2>&1 &
       - run: for i in $(seq 60); do curl -sf http://127.0.0.1:5200/ >/dev/null && curl -sf http://127.0.0.1:5199/ >/dev/null && exit 0; sleep 1; done; cat preview.log dev.log; exit 1
-      # Only the suites that need no outside service (--offline): their results don't depend on the
-      # weather or on NOAA being up. scripts/e2e/cdp.mjs finds Chrome through CHROME.
+      # The --offline set: suites that need no outside service, except forecast-m4's NOAA reference
+      # layers, whose checks pass when a layer loads or the page says why it didn't. scripts/e2e/cdp.mjs finds Chrome through CHROME.
       - run: CHROME="$(which google-chrome)" node scripts/test-all.mjs --e2e --offline --base http://127.0.0.1:5200 --dev-base http://127.0.0.1:5199 --scratch "$RUNNER_TEMP/e2e"
       - if: failure()
         uses: actions/upload-artifact@v4

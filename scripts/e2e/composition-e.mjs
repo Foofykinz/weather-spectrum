@@ -47,7 +47,7 @@ const mp4Seconds = (file) => {
 };
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.goto(`${BASE}/studio`);
   await b.eval(`localStorage.setItem('ws.studio.backdrop', 'plain'); localStorage.setItem('ws.studio.roads', 'false'); localStorage.setItem('ws.studio.sec.scenes', 'true')`);
   // A design to make a scene from: a box and a title tied to its own template (which can't come along).

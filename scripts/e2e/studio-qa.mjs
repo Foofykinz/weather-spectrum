@@ -83,7 +83,7 @@ const freshStudio = async () => {
 };
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await freshStudio();
 
   // QA_FROM=stats: start at the statistics sections (for working on them).

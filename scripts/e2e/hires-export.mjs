@@ -35,7 +35,7 @@ const CASES = [
 const b = await launch({ profile, port: 9447, width: 1500, height: 950 });
 try {
   await b.goto(`${BASE}/studio`);
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   // Every file made is kept in the page for the checks.
   await b.eval(`(() => { const t = HTMLCanvasElement.prototype.toBlob; window.__blobs = []; HTMLCanvasElement.prototype.toBlob = function (cb, ...a) { return t.call(this, (bl) => { if (bl && this.closest?.('[aria-label="Preview"]')) window.__blobs.push(bl); cb(bl); }, ...a); }; return 1; })()`);
   const save = async (scale) => {

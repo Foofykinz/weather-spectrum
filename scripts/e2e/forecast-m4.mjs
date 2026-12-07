@@ -102,36 +102,31 @@ try {
   const refText = await b.eval(`__fx.refData[0]?.credit || __fx.refStatus['wpc-qpf-9'] || ''`);
   ok('a WPC rainfall forecast loads as a reference, with its source and issue time', /issued/.test(refText) && /official/.test(refText), refText);
   if (/issued/.test(refText)) {
-    // A spot inside the reference areas: compare the preview with the saved image (in it, then left out).
-    const spot = await b.eval(`(async () => {
-      const P = await import('/src/studio/projection.js');
-      const R = await import('/src/studio/forecast/references.js');
-      const d = await R.loadReference('wpc-qpf-9');
-      const { M, cam } = __fx.view();
-      // A spot inside an area and not under a white label (city names and dots sit on top of the data).
-      __studio.drawAt(0, false);
-      const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d');
-      const light = ([x, y]) => { const d = g.getImageData(x, y, 1, 1).data; return d[0] > 225 && d[1] > 225 && d[2] > 225; };
-      for (const it of d.items) for (const r of it.rings) {
-        const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cy = r.reduce((s, p) => s + p[1], 0) / r.length;
-        const f = P.worldToFrame([cx, cy], cam, M).map(Math.round);
-        if (f[0] > M.x + 40 && f[0] < M.x + M.w - 40 && f[1] > M.y + 40 && f[1] < M.y + M.h - 120 && !light(f)) return f;
-      }
-      return null; })()`);
-    const pix = () => b.eval(`(() => { const d = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d').getImageData(${spot?.[0]}, ${spot?.[1]}, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
+    // The whole map, compared as the preview draws it and as the saved image does: with the
+    // reference in the image, the two match; with it left out, the image lacks the reference's
+    // areas. (One spot isn't enough: a spot at an area's center can fall outside a curved area.)
+    const whole = () => b.eval(`(() => { const c = document.querySelector('canvas[aria-label^="Forecast map"]'); return [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data]; })()`);
+    const share = (x, y) => {
+      let n = 0;
+      for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 18) n++;
+      return n / (x.length / 4);
+    };
     await b.sleep(500);
+    await b.eval(`__studio.drawAt(0, false)`);
+    const previewOn = await whole();
     await b.eval(`__studio.drawAt(0, true)`);
-    const exportOn = await pix();
+    const imageOn = await whole();
     await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, refs: d.refs.map(r => ({ ...r, inExport: false })) }); })()`);
     await b.sleep(400);
     await b.eval(`__studio.drawAt(0, false)`);
-    const preview = await pix();
+    const previewOff = await whole();
     await b.eval(`__studio.drawAt(0, true)`);
-    const exportOff = await pix();
+    const imageOff = await whole();
     await b.eval(`__studio.drawAt(0, false)`);
-    const same = (a, c) => a.every((v, i) => Math.abs(v - c[i]) < 6);
-    ok('reference shows in the preview and the image when "in the saved image" is on', spot && same(preview, exportOn), `${preview} / ${exportOn} at ${spot}`);
-    ok('left out of the image when that is off (still shown while drawing)', spot && !same(preview, exportOff), `${preview} vs ${exportOff}`);
+    const pct = (x) => `${(x * 100).toFixed(1)}%`;
+    const [same, kept, out] = [share(previewOn, imageOn), share(previewOn, previewOff), share(previewOff, imageOff)];
+    ok('reference shows in the preview and the image when "in the saved image" is on', same < 0.005, `${pct(same)} of the map differs`);
+    ok('left out of the image when that is off (still shown while drawing)', kept < 0.005 && out > 0.02, `preview on vs off ${pct(kept)}, preview vs image ${pct(out)}`);
     await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, refs: d.refs.map(r => ({ ...r, inExport: true })) }); })()`);
   }
   ok('reference data is never stored in the forecast', !JSON.stringify(await doc()).includes('rings') && (await doc()).features.length === 0);
@@ -140,9 +135,14 @@ try {
   await b.waitFor(`['radar', 'satellite', 'spc-cat-1'].every(id => __fx.refData.some(d => d.id === id) || (__fx.refStatus[id] && __fx.refStatus[id] !== 'loading'))`, 60000).catch(() => {});
   const txt = await b.eval(`[...__fx.refData.map(d => d.credit), ...Object.values(__fx.refStatus).filter(Boolean)].join(' || ')`);
   console.log(txt);
-  ok('radar reference: the nearest radar loads (or says why not)', /NEXRAD [A-Z]{4} Level III reflectivity, scan/.test(txt) || /No recent scans|No radar/.test(txt), (txt.match(/NEXRAD[^\n]*/) || [''])[0]);
-  ok('satellite reference: loads (or says why not)', /GOES-(East|West) GeoColor image/.test(txt) || /satellite picture couldn't/.test(txt), (txt.match(/GOES-[^\n]*/) || [''])[0]);
-  ok('SPC outlook reference: loads (or says why not)', /Storm Prediction Center day 1 convective outlook/.test(txt) || /no areas|couldn't/.test(txt), (txt.match(/Storm Prediction Center day 1[^\n]*/) || txt.match(/day 1 outlook has[^\n]*/) || [''])[0]);
+  // Each one: loaded with its credit, or a reason said (an error from the service, a timeout). Still
+  // loading after the wait is a failure, said as such.
+  const refState = JSON.parse(await b.eval(`JSON.stringify(Object.fromEntries(['radar', 'satellite', 'spc-cat-1'].map((id) => [id, { credit: __fx.refData.find((d) => d.id === id)?.credit || null, status: __fx.refStatus[id] || null }])))`));
+  const said = (id) => { const r = refState[id]; return r.credit || (r.status === 'loading' ? 'still loading after 60 s' : r.status) || 'nothing shown'; };
+  const fine = (id, credit) => { const r = refState[id]; return r.credit ? credit.test(r.credit) : !!r.status && r.status !== 'loading'; };
+  ok('radar reference: the nearest radar loads (or says why not)', fine('radar', /NEXRAD [A-Z]{4} Level III reflectivity, scan/), said('radar'));
+  ok('satellite reference: loads (or says why not)', fine('satellite', /GOES-(East|West) GeoColor image/), said('satellite'));
+  ok('SPC outlook reference: loads (or says why not)', fine('spc-cat-1', /Storm Prediction Center day 1 convective outlook|day 1 outlook has/), said('spc-cat-1'));
   await b.waitFor(`(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); let t = 0; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; t += d[0] + d[1] + d[2]; } return t / 100; })() > 150`, 25000).catch(() => {});
   await b.sleep(1000);
   const lum = await b.eval(`(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); let t = 0; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; t += d[0] + d[1] + d[2]; } return t / 100; })()`);

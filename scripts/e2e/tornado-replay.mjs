@@ -113,7 +113,7 @@ try {
     ok('without an opening, the title is there from the start', c.elements.find((e) => e.name === 'Title')?.time?.from === 0);
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
-    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
     const t0 = Date.now();
     await click('button', 'Save video');
     let file = null;

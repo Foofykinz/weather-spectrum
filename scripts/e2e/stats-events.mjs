@@ -34,7 +34,7 @@ const waitStatus = () => b.waitFor(`[...document.querySelectorAll('[aria-label="
 const files = () => readdirSync(DL).filter((f) => !f.endsWith('.crdownload'));
 
 try {
-  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`!!window.__studio?.compEditor`);
   await clickText('[role=tab]', 'Graphics');
