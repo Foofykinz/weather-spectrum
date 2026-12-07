@@ -36,10 +36,16 @@ jobs:
       - run: npm ci
       # The GLM Worker's tests (in test-all) import its own packages.
       - run: npm ci --prefix glm-worker
+      # The radar corpus's Level II volumes (17 MB from NOAA's archive on AWS), kept between runs;
+      # the test checks each against its SHA-256 in scripts/corpus/level2.json.
+      - uses: actions/cache@v4
+        with:
+          path: scripts/corpus/.cache
+          key: radar-corpus-${{ hashFiles('scripts/corpus/level2.json') }}
       # Every unit suite in parallel (stats, composition, studio, forecast, radar, entitlements,
       # outbreak, tornado, live, worker, glm-worker). The SPC raw-file checks need the csv files: run those
       # locally before a statistics rebuild (node scripts/test-all.mjs --spc <folder>).
-      - run: node scripts/test-all.mjs
+      - run: node scripts/test-all.mjs --net-corpus
       # Every served JSON file parses; statistics files agree with their index and the code's format.
       - run: node scripts/check-data.mjs
 

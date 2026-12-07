@@ -1,0 +1,1584 @@
+{
+ "KDGX20261206_131822_V06": {
+  "time": "2026-12-06T13:18:22",
+  "sweeps": [
+   {
+    "elNum": 1,
+    "elevation": 0.43,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1832,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 347704,
+      "min": -24.0,
+      "max": 61.0,
+      "mean": 16.60046
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 322437,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 7497,
+       "mean": 0.347695
+      },
+      "mean": 0.345383
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 322437,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.909048
+     }
+    }
+   },
+   {
+    "elNum": 2,
+    "elevation": 0.35,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 269627,
+      "min": -21.5,
+      "max": 67.5,
+      "mean": 19.566529
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 240646,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.556107
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 235276,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 3.120101
+     }
+    }
+   },
+   {
+    "elNum": 3,
+    "elevation": 0.48,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1832,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 332451,
+      "min": -28.0,
+      "max": 62.5,
+      "mean": 15.563429
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 313806,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 6200,
+       "mean": 0.33726
+      },
+      "mean": 0.335014
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 313806,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.918928
+     }
+    }
+   },
+   {
+    "elNum": 4,
+    "elevation": 0.48,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 265620,
+      "min": -24.0,
+      "max": 62.0,
+      "mean": 18.495774
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 239439,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.475975
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 234622,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.973419
+     }
+    }
+   },
+   {
+    "elNum": 5,
+    "elevation": 0.75,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1832,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 279013,
+      "min": -29.0,
+      "max": 62.0,
+      "mean": 13.706358
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 274737,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 3801,
+       "mean": 0.342801
+      },
+      "mean": 0.335257
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 274737,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.949592
+     }
+    }
+   },
+   {
+    "elNum": 6,
+    "elevation": 0.92,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 236764,
+      "min": -23.5,
+      "max": 60.0,
+      "mean": 16.451234
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 216412,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -1.944518
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 213538,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.478327
+     }
+    }
+   },
+   {
+    "elNum": 7,
+    "elevation": 0.43,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1832,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 346148,
+      "min": -23.0,
+      "max": 61.0,
+      "mean": 16.753152
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 321212,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 7472,
+       "mean": 0.34204
+      },
+      "mean": 0.33879
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 321212,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.911129
+     }
+    }
+   },
+   {
+    "elNum": 8,
+    "elevation": 0.31,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 269077,
+      "min": -21.0,
+      "max": 60.0,
+      "mean": 19.867778
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 240186,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.534294
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 234723,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 3.130746
+     }
+    }
+   },
+   {
+    "elNum": 9,
+    "elevation": 1.11,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1712,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 247818,
+      "min": -28.0,
+      "max": 65.0,
+      "mean": 12.888533
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 246866,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 3322,
+       "mean": 0.335576
+      },
+      "mean": 0.32914
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 246866,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.958075
+     }
+    }
+   },
+   {
+    "elNum": 10,
+    "elevation": 1.32,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 212287,
+      "min": -22.5,
+      "max": 62.0,
+      "mean": 15.699412
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 193276,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -1.356557
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 191399,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.226992
+     }
+    }
+   },
+   {
+    "elNum": 11,
+    "elevation": 1.83,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 1540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 87720,
+      "min": -25.5,
+      "max": 61.5,
+      "mean": 16.096882
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 76525,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -1.461725
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 76882,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.254871
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 76848,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 268,
+       "mean": 0.342469
+      },
+      "mean": 0.33012
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 76848,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.969159
+     }
+    }
+   },
+   {
+    "elNum": 12,
+    "elevation": 2.22,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 1336,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 79925,
+      "min": -27.0,
+      "max": 61.0,
+      "mean": 15.026081
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 72813,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -0.52207
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 73102,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.232285
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 73063,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 222,
+       "mean": 0.282099
+      },
+      "mean": 0.269846
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 73063,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.975447
+     }
+    }
+   },
+   {
+    "elNum": 13,
+    "elevation": 2.9,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 1168,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 73022,
+      "min": -26.5,
+      "max": 62.0,
+      "mean": 13.12412
+     },
+     "VEL": {
+      "gates": 1180,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 69217,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": 1.102157
+     },
+     "SW": {
+      "gates": 1180,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 69457,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.247491
+     },
+     "ZDR": {
+      "gates": 1180,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 69421,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 225,
+       "mean": 0.205875
+      },
+      "mean": 0.188366
+     },
+     "RHO": {
+      "gates": 1180,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 69421,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.979403
+     }
+    }
+   },
+   {
+    "elNum": 14,
+    "elevation": 3.8,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 988,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 65073,
+      "min": -27.0,
+      "max": 60.0,
+      "mean": 10.447797
+     },
+     "VEL": {
+      "gates": 992,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 62358,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": 0.102449
+     },
+     "SW": {
+      "gates": 992,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 62582,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.07634
+     },
+     "ZDR": {
+      "gates": 992,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 62554,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 183,
+       "mean": 0.161734
+      },
+      "mean": 0.145718
+     },
+     "RHO": {
+      "gates": 992,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 62554,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.979674
+     }
+    }
+   },
+   {
+    "elNum": 15,
+    "elevation": 4.94,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 828,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 54942,
+      "min": -27.0,
+      "max": 60.5,
+      "mean": 9.461887
+     },
+     "VEL": {
+      "gates": 828,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 52299,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.540919
+     },
+     "SW": {
+      "gates": 828,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 52535,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 2.059284
+     },
+     "ZDR": {
+      "gates": 828,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 52517,
+      "min": -13.0,
+      "max": 16.9688,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 131,
+       "mean": 0.148705
+      },
+      "mean": 0.131641
+     },
+     "RHO": {
+      "gates": 828,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 52517,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.979076
+     }
+    }
+   },
+   {
+    "elNum": 16,
+    "elevation": 0.12,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1832,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 343107,
+      "min": -29.0,
+      "max": 61.0,
+      "mean": 16.86792
+     },
+     "ZDR": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 318457,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 7006,
+       "mean": 0.35086
+      },
+      "mean": 0.349361
+     },
+     "RHO": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 318457,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.912892
+     }
+    }
+   },
+   {
+    "elNum": 17,
+    "elevation": 0.35,
+    "nrad": 720,
+    "moments": {
+     "REF": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 267515,
+      "min": -24.0,
+      "max": 63.5,
+      "mean": 19.844156
+     },
+     "VEL": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 239208,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.506381
+     },
+     "SW": {
+      "gates": 1192,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 233608,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 3.131515
+     }
+    }
+   },
+   {
+    "elNum": 18,
+    "elevation": 6.31,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 684,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43730,
+      "min": -27.0,
+      "max": 54.0,
+      "mean": 8.596318
+     },
+     "VEL": {
+      "gates": 684,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 41497,
+      "min": -24.0,
+      "max": 24.0,
+      "mean": -2.39886
+     },
+     "SW": {
+      "gates": 684,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 41696,
+      "min": 0.0,
+      "max": 14.0,
+      "mean": 1.918134
+     },
+     "ZDR": {
+      "gates": 684,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 41678,
+      "min": -13.0,
+      "max": 18.9062,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 149,
+       "mean": 0.163549
+      },
+      "mean": 0.145824
+     },
+     "RHO": {
+      "gates": 684,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 41678,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.975101
+     }
+    }
+   },
+   {
+    "elNum": 19,
+    "elevation": 7.82,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 48707,
+      "min": -29.5,
+      "max": 53.0,
+      "mean": 4.416182
+     },
+     "VEL": {
+      "gates": 540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 48706,
+      "min": -28.5,
+      "max": 28.5,
+      "mean": -1.545169
+     },
+     "SW": {
+      "gates": 540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 48706,
+      "min": 0.0,
+      "max": 16.5,
+      "mean": 2.296319
+     },
+     "ZDR": {
+      "gates": 540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 48615,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 637,
+       "mean": 0.051562
+      },
+      "mean": 0.024663
+     },
+     "RHO": {
+      "gates": 540,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 48615,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.952057
+     }
+    }
+   },
+   {
+    "elNum": 20,
+    "elevation": 9.91,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 460,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43179,
+      "min": -29.5,
+      "max": 53.5,
+      "mean": 3.558107
+     },
+     "VEL": {
+      "gates": 460,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43179,
+      "min": -31.0,
+      "max": 31.0,
+      "mean": -0.170766
+     },
+     "SW": {
+      "gates": 460,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43179,
+      "min": 0.0,
+      "max": 18.0,
+      "mean": 2.37788
+     },
+     "ZDR": {
+      "gates": 460,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43090,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 534,
+       "mean": 0.057393
+      },
+      "mean": 0.033645
+     },
+     "RHO": {
+      "gates": 460,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 43090,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.944447
+     }
+    }
+   },
+   {
+    "elNum": 21,
+    "elevation": 12.33,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 372,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 37914,
+      "min": -31.5,
+      "max": 51.5,
+      "mean": 2.129649
+     },
+     "VEL": {
+      "gates": 372,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 37915,
+      "min": -33.5,
+      "max": 33.5,
+      "mean": 1.218515
+     },
+     "SW": {
+      "gates": 372,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 37915,
+      "min": 0.0,
+      "max": 19.5,
+      "mean": 2.549031
+     },
+     "ZDR": {
+      "gates": 372,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 37790,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 503,
+       "mean": 0.052846
+      },
+      "mean": 0.042754
+     },
+     "RHO": {
+      "gates": 372,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 37790,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.933655
+     }
+    }
+   },
+   {
+    "elNum": 22,
+    "elevation": 15.46,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 300,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 31837,
+      "min": -31.5,
+      "max": 55.0,
+      "mean": 0.966894
+     },
+     "VEL": {
+      "gates": 300,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 31837,
+      "min": -33.5,
+      "max": 33.5,
+      "mean": 1.241103
+     },
+     "SW": {
+      "gates": 300,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 31837,
+      "min": 0.0,
+      "max": 19.5,
+      "mean": 2.484107
+     },
+     "ZDR": {
+      "gates": 300,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 31688,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 506,
+       "mean": 0.138463
+      },
+      "mean": 0.135512
+     },
+     "RHO": {
+      "gates": 300,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 31688,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.931587
+     }
+    }
+   },
+   {
+    "elNum": 23,
+    "elevation": 19.35,
+    "nrad": 360,
+    "moments": {
+     "REF": {
+      "gates": 240,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 27564,
+      "min": -29.0,
+      "max": 51.5,
+      "mean": -0.663728
+     },
+     "VEL": {
+      "gates": 240,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 27565,
+      "min": -33.5,
+      "max": 33.5,
+      "mean": 1.028152
+     },
+     "SW": {
+      "gates": 240,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 27566,
+      "min": 0.0,
+      "max": 19.5,
+      "mean": 2.682725
+     },
+     "ZDR": {
+      "gates": 240,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 27400,
+      "min": -13.0,
+      "max": 20.0,
+      "as8bit": {
+       "min": -7.875,
+       "max": 7.9375,
+       "clipped": 421,
+       "mean": 0.145755
+      },
+      "mean": 0.146316
+     },
+     "RHO": {
+      "gates": 240,
+      "firstKm": 2.125,
+      "widthKm": 0.25,
+      "n": 27400,
+      "min": 0.2083,
+      "max": 1.0517,
+      "mean": 0.919482
+     }
+    }
+   }
+  ]
+ },
+ "KTLX19990504_001223.gz": {
+  "time": "1999-05-04T00:12:23",
+  "sweeps": [
+   {
+    "elNum": 1,
+    "elevation": 0.48,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 460,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 29612,
+      "min": -18.5,
+      "max": 62.0,
+      "mean": 11.306497
+     }
+    }
+   },
+   {
+    "elNum": 2,
+    "elevation": 0.48,
+    "nrad": 367,
+    "moments": {
+     "VEL": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 111034,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 1.613195
+     },
+     "SW": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 111034,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 2.818929
+     }
+    }
+   },
+   {
+    "elNum": 3,
+    "elevation": 1.45,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 356,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 34281,
+      "min": -17.5,
+      "max": 58.5,
+      "mean": 12.469779
+     }
+    }
+   },
+   {
+    "elNum": 4,
+    "elevation": 1.45,
+    "nrad": 367,
+    "moments": {
+     "VEL": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 103737,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 4.76504
+     },
+     "SW": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 103737,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 2.225917
+     }
+    }
+   },
+   {
+    "elNum": 5,
+    "elevation": 2.42,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 356,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 30816,
+      "min": -27.5,
+      "max": 59.0,
+      "mean": 14.311445
+     },
+     "VEL": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 107149,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 5.418319
+     },
+     "SW": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 107149,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 2.135862
+     }
+    }
+   },
+   {
+    "elNum": 6,
+    "elevation": 3.34,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 268,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 28671,
+      "min": -26.0,
+      "max": 56.5,
+      "mean": 14.379233
+     },
+     "VEL": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 109540,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 6.519349
+     },
+     "SW": {
+      "gates": 920,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 109540,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 2.221047
+     }
+    }
+   },
+   {
+    "elNum": 7,
+    "elevation": 4.35,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 216,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 27806,
+      "min": -28.5,
+      "max": 57.5,
+      "mean": 13.522675
+     },
+     "VEL": {
+      "gates": 860,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 109402,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 4.811343
+     },
+     "SW": {
+      "gates": 860,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 109402,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 2.000503
+     }
+    }
+   },
+   {
+    "elNum": 8,
+    "elevation": 5.27,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 216,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 28200,
+      "min": -20.5,
+      "max": 55.5,
+      "mean": 12.850124
+     },
+     "VEL": {
+      "gates": 860,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 111066,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 3.969514
+     },
+     "SW": {
+      "gates": 860,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 111066,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 1.868137
+     }
+    }
+   },
+   {
+    "elNum": 9,
+    "elevation": 6.24,
+    "nrad": 366,
+    "moments": {
+     "REF": {
+      "gates": 176,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 27227,
+      "min": -21.5,
+      "max": 56.5,
+      "mean": 12.750119
+     },
+     "VEL": {
+      "gates": 700,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 107535,
+      "min": -26.0,
+      "max": 26.0,
+      "mean": 3.913726
+     },
+     "SW": {
+      "gates": 700,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 107535,
+      "min": 0.0,
+      "max": 15.0,
+      "mean": 1.87624
+     }
+    }
+   },
+   {
+    "elNum": 10,
+    "elevation": 7.51,
+    "nrad": 367,
+    "moments": {
+     "REF": {
+      "gates": 137,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 26988,
+      "min": -21.5,
+      "max": 55.0,
+      "mean": 12.263413
+     },
+     "VEL": {
+      "gates": 548,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 105805,
+      "min": -28.0,
+      "max": 28.0,
+      "mean": 4.169222
+     },
+     "SW": {
+      "gates": 548,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 105805,
+      "min": 0.0,
+      "max": 16.5,
+      "mean": 1.839393
+     }
+    }
+   },
+   {
+    "elNum": 11,
+    "elevation": 8.66,
+    "nrad": 366,
+    "moments": {
+     "REF": {
+      "gates": 127,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 25121,
+      "min": -22.5,
+      "max": 55.0,
+      "mean": 11.951216
+     },
+     "VEL": {
+      "gates": 508,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 98763,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 4.207446
+     },
+     "SW": {
+      "gates": 508,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 98763,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.908822
+     }
+    }
+   },
+   {
+    "elNum": 12,
+    "elevation": 10.02,
+    "nrad": 366,
+    "moments": {
+     "REF": {
+      "gates": 110,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 22535,
+      "min": -23.0,
+      "max": 55.5,
+      "mean": 11.792811
+     },
+     "VEL": {
+      "gates": 440,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 88585,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 3.823706
+     },
+     "SW": {
+      "gates": 440,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 88585,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.917503
+     }
+    }
+   },
+   {
+    "elNum": 13,
+    "elevation": 12.13,
+    "nrad": 365,
+    "moments": {
+     "REF": {
+      "gates": 100,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 19107,
+      "min": -24.0,
+      "max": 56.5,
+      "mean": 11.882896
+     },
+     "VEL": {
+      "gates": 400,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 75136,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 3.108137
+     },
+     "SW": {
+      "gates": 400,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 75136,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.817817
+     }
+    }
+   },
+   {
+    "elNum": 14,
+    "elevation": 14.06,
+    "nrad": 364,
+    "moments": {
+     "REF": {
+      "gates": 90,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 16768,
+      "min": -24.0,
+      "max": 59.5,
+      "mean": 11.727785
+     },
+     "VEL": {
+      "gates": 360,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 65882,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 2.250607
+     },
+     "SW": {
+      "gates": 360,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 65882,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.774202
+     }
+    }
+   },
+   {
+    "elNum": 15,
+    "elevation": 16.66,
+    "nrad": 363,
+    "moments": {
+     "REF": {
+      "gates": 80,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 14462,
+      "min": -26.0,
+      "max": 60.0,
+      "mean": 12.690188
+     },
+     "VEL": {
+      "gates": 320,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 56960,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 1.54138
+     },
+     "SW": {
+      "gates": 320,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 56960,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.756812
+     }
+    }
+   },
+   {
+    "elNum": 16,
+    "elevation": 19.38,
+    "nrad": 362,
+    "moments": {
+     "REF": {
+      "gates": 70,
+      "firstKm": 0.0,
+      "widthKm": 1.0,
+      "n": 12755,
+      "min": -26.5,
+      "max": 58.5,
+      "mean": 13.565778
+     },
+     "VEL": {
+      "gates": 280,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 50228,
+      "min": -30.5,
+      "max": 30.5,
+      "mean": 0.981246
+     },
+     "SW": {
+      "gates": 280,
+      "firstKm": -0.375,
+      "widthKm": 0.25,
+      "n": 50228,
+      "min": 0.0,
+      "max": 17.5,
+      "mean": 1.741758
+     }
+    }
+   }
+  ]
+ }
+}

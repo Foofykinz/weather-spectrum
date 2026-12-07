@@ -33,6 +33,8 @@ const UNIT = [
   ['test-outbreak', ['scripts/test-outbreak.mjs']],
   ['test-tornado', ['scripts/test-tornado.mjs']],
   ['test-live', ['scripts/test-live.mjs']],
+  // The radar regression corpus; its Level II volumes when downloaded (--net-corpus downloads them).
+  ['test-corpus', ['scripts/test-corpus.mjs', ...(has('--net-corpus') ? ['--net'] : [])]],
   ['worker', ['cloudflare-worker/test/admin.test.mjs']],
   ['glm-worker', ['glm-worker/test/run.test.mjs']],
 ];

@@ -23,3 +23,6 @@ Thumbs.db
 # Server-render bundle used only by the prerender step
 dist-ssr/
 dist-e2e/
+
+# Radar volumes the corpus test downloads (scripts/corpus/level2.json lists them with checksums)
+scripts/corpus/.cache/

@@ -1,0 +1,20 @@
+{
+  "about": "Level II volumes for scripts/test-corpus.mjs, from NOAA's NEXRAD archive on AWS (Unidata's bucket). Too large to keep in the repository: downloaded once into scripts/corpus/.cache and checked against these checksums, so a changed file is never mistaken for a decoder change.",
+  "volumes": [
+    {
+      "name": "KDGX20261206_131822_V06",
+      "what": "Brandon, MS (Jackson) radar, December 6, 2026 13:18:22 UTC: the PDS tornado warning near Phoenix, MS. Message 31 with dual-pol, VCP 212. The same scan as the Level III files in level3/.",
+      "url": "https://unidata-nexrad-level2.s3.amazonaws.com/2026/12/06/KDGX/KDGX20261206_131822_V06",
+      "bytes": 14471891,
+      "sha256": "44f0e0c94c3c1f164f568cf6efb3d527cc459da338a2be48190cfc71ef14ce90"
+    },
+    {
+      "name": "KTLX19990504_001223.gz",
+      "what": "Oklahoma City radar, May 4, 1999 00:12:23 UTC: the Bridge Creek-Moore F5 tornado over Moore. Message 1 (pre-2008), gzip, VCP 11. The file has no radar location: the site's, as the app passes it.",
+      "url": "https://unidata-nexrad-level2.s3.amazonaws.com/1999/05/04/KTLX/KTLX19990504_001223.gz",
+      "bytes": 2371858,
+      "sha256": "953f7628ea496697d0ea187a3418972591e950387177d95bcb6666b88f566644",
+      "site": { "lat": 35.333, "lon": -97.278 }
+    }
+  ]
+}
