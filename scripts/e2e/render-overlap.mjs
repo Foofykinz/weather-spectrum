@@ -7,7 +7,7 @@
 // own size, not at the image's doubled pixel ratio.
 // node scripts/e2e/render-overlap.mjs <scratch>   (dev server on 5199, or BASE= a VITE_E2E build)
 import { launch } from './cdp.mjs';
-import { rmSync, mkdirSync, readdirSync } from 'node:fs';
+import { rmSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 
 const OUT = process.argv[2] || 'scratch';
 const BASE = process.env.BASE || 'http://127.0.0.1:5199';
@@ -20,6 +20,15 @@ const profile = `${OUT}/profile-overlap`;
 rmSync(profile, { recursive: true, force: true });
 const b = await launch({ profile, port: 9473 });
 const clickText = (sel, text) => b.eval(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!el) throw new Error('no ' + ${JSON.stringify(text)}); el.click(); return true; })()`);
+
+// The template's year of tornado warnings is answered here from real ones (December 5-6, 2026),
+// so this suite never waits on the live archive (a whole year's request can take minutes).
+const WARNINGS = Buffer.from(readFileSync(new URL('../fixtures/tornado-warnings-2026-12-05.json', import.meta.url))).toString('base64');
+await b.send('Fetch.enable', { patterns: [{ urlPattern: '*sbw_interval.geojson*' }] });
+b.on((m) => {
+  if (m.method !== 'Fetch.requestPaused') return;
+  b.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }], body: WARNINGS }).catch(() => {});
+});
 
 try {
   await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL });
