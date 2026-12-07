@@ -138,7 +138,9 @@ try {
   // Each one: loaded with its credit, or a reason said (an error from the service, a timeout). Still
   // loading after the wait is a failure, said as such.
   const refState = JSON.parse(await b.eval(`JSON.stringify(Object.fromEntries(['radar', 'satellite', 'spc-cat-1'].map((id) => [id, { credit: __fx.refData.find((d) => d.id === id)?.credit || null, status: __fx.refStatus[id] || null }])))`));
-  const said = (id) => { const r = refState[id]; return r.credit || (r.status === 'loading' ? 'still loading after 60 s' : r.status) || 'nothing shown'; };
+  // (Nothing at all: never asked for. Said with the forecast's state, to see why.)
+  const none = await b.eval(`JSON.stringify({ refsOn: (__fx.getDoc()?.refs || []).filter((r) => r.on).map((r) => r.id), status: __fx.refStatus, data: __fx.refData.map((d) => d.id), kind: __fx.getDoc()?.kind, path: location.pathname + location.search })`);
+  const said = (id) => { const r = refState[id]; return r.credit || (r.status === 'loading' ? 'still loading after 60 s' : r.status) || `nothing shown: ${none}`; };
   const fine = (id, credit) => { const r = refState[id]; return r.credit ? credit.test(r.credit) : !!r.status && r.status !== 'loading'; };
   ok('radar reference: the nearest radar loads (or says why not)', fine('radar', /NEXRAD [A-Z]{4} Level III reflectivity, scan/), said('radar'));
   ok('satellite reference: loads (or says why not)', fine('satellite', /GOES-(East|West) GeoColor image/), said('satellite'));

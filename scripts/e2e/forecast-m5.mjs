@@ -43,7 +43,7 @@ try {
   await b.waitFor(`__fx.getDoc()?.kind === 'fBlank'`);
   const { root } = await b.send('DOM.getDocument', { depth: -1 });
   const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[aria-label="GeoJSON file"]' });
-  await b.send('DOM.setFileInputFiles', { nodeId, files: [`${DL}/${name}`.replace(/\//g, '\\')] });
+  await b.send('DOM.setFileInputFiles', { nodeId, files: [process.platform === 'win32' ? `${DL}/${name}`.replace(/\//g, '\\') : `${DL}/${name}`] });
   await b.waitFor(`__fx.getDoc().features.length === 3`, 10000).catch(() => {});
   let d = await doc();
   ok('Import GeoJSON adds the shapes and their categories', d.features.length === 3 && d.categories.length >= 2 && d.features[0].properties.category && d.categories.some((c) => c.id === d.features[0].properties.category), `${d.features.length} shapes, ${d.categories.length} categories`);
