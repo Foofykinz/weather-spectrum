@@ -16,7 +16,8 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 6 | Scientific regression corpus | radar corpus against MetPy (ef1f611, docs/regression-corpus.md); ZDR readout fix it found (6d83850) |
 | 4 | Local Data Gateway | built and tested, not deployed (799905e, docs/data-gateway.md); the browser client falls back to direct requests and isn't wired into a feature until the gateway is deployed |
 | 9 | Memory and performance | done (6b66f6b budgets, 27136a6 encoder, 68a810e GPU context loss; docs/memory-performance.md): budgets follow the device's memory (tile cache 153 -> 74 MB at 2 GB, measured), encoder stall deadline and cleanup, lost GPU context restored or drawn on the CPU |
-| 11, 12, 10, 13, 14, 15 | | not started |
+| 11 | Isolated rendering | done (56d9e81, docs/rendering-isolation.md): canvas.js state mapped; two real interferences with exports found and fixed (clip players seeked by the preview, thumbnail at the export's pixel ratio), each with a failing-first test; parity 48/48 identical |
+| 12, 10, 13, 14, 15 | | not started |
 
 The December 6 src/ hold (another session's temporary archive.js) ended that evening; src/ work done meanwhile in a separate worktree was fast-forwarded onto main.
 
@@ -142,6 +143,11 @@ CI run 47825252371: all six jobs pass.
 
 Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 301 frames, 502 s: radar scans 463 s, drawing 31 s, map imagery 6 s, encoding 1 s. 14,038 radar tiles, about 47 a frame, none failed or retried: about 30 tiles a second from IEM. Downloading ahead was tried and changed nothing. Shortening it means fewer tiles (a coarser level, or frames sharing a scan): a picture-quality decision for the owner.
 
+### December 7: open findings (not caused by this work)
+
+- **hires-export (live-data suite) fails at HEAD as well as with M11:** the SPC outlook's large image differs from the standard one by 4.36% (limit 2.5%); the saved 2x image shows blocky, coarser map imagery in patches along the coast. Then the SPC threat briefing's Save image button doesn't become ready within 90 s. Needs its own look (imagery level mixing in large images; what the briefing waits for).
+- **Fixed from CI:** test-radar failed once on the runner: a silent new radar worker wasn't replaced when the clock ticked while it started (38111c2).
+
 ## Owner decisions needed
 
 1. Turn on branch protection requiring ci (CI runs and is green).
@@ -156,4 +162,4 @@ Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 3
 
 ## Commits
 
-4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 6d83850, ef1f611 (M6); 799905e (M4); 6b66f6b, 27136a6, 68a810e (M9); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b, bc18f53, 038ee6f (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
+4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 6d83850, ef1f611 (M6); 799905e (M4); 6b66f6b, 27136a6, 68a810e (M9); 38111c2 (radar worker, from CI); 56d9e81 (M11); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b, bc18f53, 038ee6f, 99507c0 (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
