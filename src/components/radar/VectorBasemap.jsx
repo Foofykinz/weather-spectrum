@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useMap } from 'react-leaflet';
+import { fetchBuffered } from '../../utils/fetchTimeout';
 import { nightStyle, NASA_ATTRIBUTION } from '../../radar/nightStyle';
 import { terrainStyle, drawnAboveRadar, addInterstateShield, attachCountyDetail, SHIELD_PREFIX, USGS_ATTRIBUTION } from '../../radar/terrainStyle';
 
@@ -111,7 +112,7 @@ export default function VectorBasemap({ labelsPane, onError, split = true, theme
           import('@maplibre/maplibre-gl-leaflet'),
           import('maplibre-gl'),
           import('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'),
-          fetch(STYLE_URLS[theme] || STYLE_URLS.dark).then((r) => {
+          fetchBuffered(STYLE_URLS[theme] || STYLE_URLS.dark).then((r) => {
             if (!r.ok) throw new Error(`Basemap style returned ${r.status}`);
             return r.json();
           }),

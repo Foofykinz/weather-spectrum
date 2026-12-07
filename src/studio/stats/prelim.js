@@ -1,3 +1,5 @@
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
+
 // The current year's tornadoes, preliminary: the NWS Damage Assessment Toolkit's
 // surveys (public domain), as records in the same row format as the final ones
 // (agg.js), so the statistics engine reads them the same way. The final record
@@ -152,7 +154,8 @@ export function rowsOf(tornadoes, shapes, year) {
 }
 
 // A year's surveys from the service (pages of up to 2,000), with paths simplified to about 500 m.
-export async function fetchSurveys(year, fetchFn = (u) => fetch(u)) {
+// Each page within 45 s, body included (a page of 2,000 paths is several megabytes).
+export async function fetchSurveys(year, fetchFn = (u) => fetchBuffered(u, { timeout: 45000 })) {
   const ts = (d) => `TIMESTAMP '${d.toISOString().slice(0, 19).replace('T', ' ')}'`;
   const from = new Date(Date.UTC(year, 0, 1, 6)); // midnight CST
   const to = new Date(Date.UTC(year + 1, 0, 1, 6));

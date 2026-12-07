@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Send, AlertTriangle, Tornado, Cloud, Zap, CheckCircle, XCircle } from 'lucide-react';
 import { NOTIFY_URL, authHeader } from '../utils/adminSession';
+import { fetchBuffered } from '../utils/fetchTimeout';
 
 // auth: the server's session (or, from a worker not yet updated, the password); the server checks it on every send.
 export default function AdminNotificationPanel({ auth, onSignedOut }) {
@@ -64,7 +65,10 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
     setResult(null);
 
     try {
-      const response = await fetch(`${NOTIFY_URL}/send-notification`, {
+      // 30 s, answer included. Sending to every subscriber can take a while; if it times out it may still
+      // have gone out, and sending again is safe: the server refuses a duplicate and says when it went.
+      const response = await fetchBuffered(`${NOTIFY_URL}/send-notification`, {
+        timeout: 30000,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -104,7 +108,12 @@ export default function AdminNotificationPanel({ auth, onSignedOut }) {
         }
       }
     } catch (error) {
-      setResult({ success: false, message: error.message });
+      setResult({
+        success: false,
+        message: error.code === 'TIMEOUT'
+          ? 'No answer from the notification server within 30 s. It may still have gone out: send again and it will say so if it did.'
+          : error.message,
+      });
     } finally {
       setLoading(false);
     }

@@ -23,6 +23,7 @@
 import { runQuery, normalizeQuery } from './query.js';
 import { AGG_FORMAT } from './agg.js';
 import { loadPrelimTornadoes, PRELIM_SOURCE } from './prelim.js';
+import { fetchBuffered } from '../../utils/fetchTimeout.js';
 
 // Preliminary tornado years are read again after this long (the surveys keep coming in).
 const PRELIM_TTL = 30 * 60e3;
@@ -112,8 +113,9 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
       inflight++;
       try {
         const geo = await outlines('states');
-        const got = await loadPrelimTornadoes(y, geo, (u) => fetchFn(u)).catch((err) => {
-          throw new Error(err?.message?.startsWith('The NWS') ? err.message : "The NWS damage surveys couldn't be reached. Check the connection, then try again.");
+        // Each page of surveys within 45 s, body included.
+        const got = await loadPrelimTornadoes(y, geo, (u) => fetchBuffered(u, { timeout: 45000 }, fetchFn)).catch((err) => {
+          throw new Error(err?.message?.startsWith('The NWS') || err?.code === 'TIMEOUT' ? err.message : "The NWS damage surveys couldn't be reached. Check the connection, then try again.");
         });
         prelimAsOf.set(y, got.asOf);
         e.bytes = JSON.stringify(got.rows).length * 2.5;
