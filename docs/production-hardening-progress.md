@@ -13,7 +13,8 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 1 | CI and release engineering | on since the December 7 push (owner's go-ahead); green from 4ceee03 after four fixes found by its first runs (below); branch protection is the owner's |
 | 8 | Application security | notification Worker (1f51c9f), admin panel (efadf77), CSP report-only with no violations (74ea6b7, ff2ea28), audit + Vite 8 investigation (docs/vite-upgrade.md) done; enforcing the CSP and the Vite upgrade are owner decisions |
 | 7 | GLM lightning | Worker (c158f63) and browser store (0d61840) done |
-| 4, 9, 11, 12, 6, 10, 13, 14, 15 | | not started |
+| 6 | Scientific regression corpus | radar corpus against MetPy (ef1f611, docs/regression-corpus.md); ZDR readout fix it found (6d83850) |
+| 4, 9, 11, 12, 10, 13, 14, 15 | | not started |
 
 The December 6 src/ hold (another session's temporary archive.js) ended that evening; src/ work done meanwhile in a separate worktree was fast-forwarded onto main.
 
@@ -152,4 +153,4 @@ Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 3
 
 ## Commits
 
-4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
+4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 6d83850, ef1f611 (M6); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
