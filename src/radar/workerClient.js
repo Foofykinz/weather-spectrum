@@ -58,7 +58,10 @@ export function workerClient(create, { name = 'radar worker', timeout = 30000 } 
       if (w === worker) replace(new WorkerRequestError(`The ${name} sent something unreadable.`, 'WORKER_CRASHED'));
     };
     worker = w;
-    lastHeard = Date.now();
+    // A new worker hasn't said anything yet. (Counting its creation as hearing from it meant a
+    // first request sent in the same moment could time out without the silent worker being
+    // replaced, whenever the clock ticked between the two: seen in CI.)
+    lastHeard = 0;
     return w;
   }
 

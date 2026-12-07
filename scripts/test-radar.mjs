@@ -61,6 +61,20 @@ test('a request with no answer times out, and a silent worker is replaced', asyn
   assert.equal(f.made.length, 2, 'the next request started a new worker');
 });
 
+test('a silent new worker is replaced even when the clock ticks while it is being started (seen in CI)', async () => {
+  const real = Date.now;
+  let t = real();
+  Date.now = () => (t += 1); // every reading a millisecond later
+  try {
+    const f = fakeFactory(() => {});
+    const c = workerClient(f.create, { timeout: 30 });
+    await assert.rejects(c.call({ type: 'x' }), (e) => e.code === 'TIMEOUT');
+    assert.equal(f.made[0].terminated, true, 'the silent worker was stopped');
+  } finally {
+    Date.now = real;
+  }
+});
+
 test('a slow request times out without restarting a worker that is busy answering others', async () => {
   const f = fakeFactory((m, w) => {
     if (m.type !== 'slow') w.reply({ id: m.id, ok: true });
