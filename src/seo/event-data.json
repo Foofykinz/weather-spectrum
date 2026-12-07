@@ -1163,6 +1163,33 @@
   "warnings": [
    {
     "phen": "SV",
+    "etn": 418,
+    "issued": "2026-12-06T05:27:00Z",
+    "expires": "2026-12-06T06:30:00Z",
+    "first": "60 mph wind gusts and quarter size hail. SOURCE...Radar indicated. IMPACT...Hail damage to vehicles is expected. Expect wind damage to roofs, siding, and trees. * Locations in or near the path include",
+    "tags": {
+     "tornado": null,
+     "emergency": false
+    },
+    "counties": [
+     "Adair, OK",
+     "Cherokee, OK",
+     "Delaware, OK"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-06T06:06:00Z",
+      "line": "A SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 1230 AM CST FOR SOUTHERN DELAWARE...NORTHERN ADAIR AND NORTHEASTERN CHEROKEE COUNTIES"
+     },
+     {
+      "time": "2026-12-06T06:16:00Z",
+      "line": "A SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 1230 AM CST FOR SOUTHEASTERN DELAWARE...NORTHERN ADAIR AND NORTHEASTERN CHEROKEE COUNTIES"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=SV&significance=W&eventid=0418"
+   },
+   {
+    "phen": "SV",
     "etn": 421,
     "issued": "2026-12-06T06:22:00Z",
     "expires": "2026-12-06T07:00:00Z",
@@ -1218,34 +1245,6 @@
      }
     ],
     "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=TO&significance=W&eventid=0072"
-   },
-   {
-    "phen": "SV",
-    "etn": 422,
-    "issued": "2026-12-06T07:00:00Z",
-    "expires": "2026-12-06T07:45:00Z",
-    "first": "60 mph wind gusts and nickel size hail. SOURCE...Radar indicated. IMPACT...Expect damage to roofs, siding, and trees. * Locations in or near the path include",
-    "tags": {
-     "tornado": null,
-     "emergency": false
-    },
-    "counties": [
-     "Benton, AR",
-     "Carroll, AR",
-     "Madison, AR",
-     "Washington, AR"
-    ],
-    "updates": [
-     {
-      "time": "2026-12-06T07:11:00Z",
-      "line": "A SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 145 AM CST FOR NORTHEASTERN BENTON...CENTRAL MADISON...CARROLL AND EASTERN WASHINGTON COUNTIES"
-     },
-     {
-      "time": "2026-12-06T07:28:00Z",
-      "line": "THE SEVERE THUNDERSTORM WARNING FOR NORTHEASTERN BENTON COUNTY IS CANCELLED"
-     }
-    ],
-    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=SV&significance=W&eventid=0422"
    }
   ]
  }

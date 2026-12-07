@@ -40,7 +40,7 @@ test('every event has a window (start before end, UTC) and at least two path poi
     assert.ok(Number.isFinite(w.start) && w.end > w.start, slug);
     assert.ok(p.points.length >= 2 && p.points.every(([lat, lon]) => lat > 17 && lat < 50 && lon < -65 && lon > -125), slug);
   }
-  assert.deepEqual(windowOf(SILOAM), { start: Z('2026-12-06T06:15:00Z'), end: Z('2026-12-06T07:15:00Z') });
+  assert.deepEqual(windowOf(SILOAM), { start: Z('2026-12-06T06:20:00Z'), end: Z('2026-12-06T06:40:00Z') });
   assert.deepEqual(pathBox('siloam-springs-tornado-2026'), boxOfPath(SILOAM));
 });
 test('point in polygon', () => {

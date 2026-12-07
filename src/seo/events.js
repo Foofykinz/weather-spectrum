@@ -16,30 +16,33 @@ import EVENT_DATA from './event-data.json';
 
 export const EVENTS = [
   {
-    // Recent: no NWS damage survey yet (checked December 6, 2026). Only the warning, its statements
-    // and the storm report are used; add the rating, path and damage from the survey when it's out.
+    // From the NWS Tulsa damage survey (public information statement, 8:06 PM CST December 6, 2026;
+    // preliminary until Storm Data), the warning, its statements and the storm report. Checked December 7.
     slug: 'siloam-springs-tornado-2026',
     place: 'Siloam Springs, Arkansas',
     short: 'Siloam Springs Tornado',
     date: '2026-12-06',
     dateText: 'December 6, 2026',
-    rating: 'Not yet rated',
+    rating: 'EF3',
     radar: 'INX',
     end: '2026-12-06T06:55Z',
     view: { lat: 36.21, lon: -94.5, zoom: 10 },
     tz: 'America/Chicago',
     summary:
-      'Just after midnight on December 6, 2026, the National Weather Service in Tulsa issued a tornado warning at 12:28 AM CST for a storm over Siloam Springs, Arkansas, covering parts of Delaware County, Oklahoma, and Benton County, Arkansas. At 12:30 AM its update said "a confirmed tornado was located near Siloam Springs, moving northeast at 55 mph." A storm report at 12:26 AM from Siloam Springs reads "Radar confirmed by CC drop. Reports of power lines down." Later updates placed the storm over Springtown at 12:40, over Bentonville at 12:53 and near Pea Ridge at 1:02 AM. The warning ended at 1:15 AM. The NWS damage survey has not been published yet, so the rating, path and damage of the tornado are not known here.',
+      "Just after midnight on December 6, 2026, a tornado touched down in far northeastern Adair County, Oklahoma, at 12:25 AM CST, crossed southeastern Delaware County and the state line, and moved through Siloam Springs, Arkansas, before dissipating 2 miles northeast of town at 12:32 AM. The National Weather Service in Tulsa rated it EF3, with peak winds estimated at 135 to 145 mph, along a path of 5.4 miles up to 900 yards wide. Thirty-six people were injured; no one was killed. Numerous homes and businesses in Siloam Springs were damaged or destroyed as it crossed Highway 412, and many power poles were snapped. NWS Tulsa had issued a tornado warning for the storm at 12:28 AM, and at 12:30 AM its update said \"a confirmed tornado was located near Siloam Springs, moving northeast at 55 mph.\" The survey is preliminary until it is published in NWS Storm Data.",
     facts: [
-      ['Rating', 'Not yet rated (NWS damage survey not yet published)'],
+      ['Rating', 'EF3 (estimated peak winds 135 to 145 mph; preliminary)'],
+      ['On the ground', '12:25 to 12:32 AM CST (about 7 minutes)'],
+      ['Path length', '5.4 miles'],
+      ['Maximum width', '900 yards'],
+      ['Deaths', '0'],
+      ['Injuries', '36'],
+      ['Path', 'Far northeastern Adair County, OK (1 mile south of West Siloam Springs) to 2 miles northeast of Siloam Springs, AR'],
       ['Tornado warning', '12:28 to 1:15 AM CST, NWS Tulsa'],
-      ['Confirmed', '12:30 AM CST: "a confirmed tornado was located near Siloam Springs"'],
-      ['Storm report', '12:26 AM CST, Siloam Springs: radar confirmed by CC drop, power lines down (preliminary)'],
-      ['Storm motion', 'Northeast at 55 mph (NWS statement)'],
-      ['Warned counties', 'Delaware County, OK and Benton County, AR'],
       ['NWS office', 'Tulsa, Oklahoma'],
     ],
     sources: [
+      { label: 'NWS Tulsa damage survey (public information statement), 8:06 PM CST December 6, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612070206-KTSA-NOUS44-PNSTSA' },
       { label: 'NWS Tulsa tornado warning, 12:28 AM CST December 6, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060628-KTSA-WFUS54-TORTSA' },
       { label: 'NWS Tulsa severe weather statement, 12:31 AM CST (confirmed tornado)', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060631-KTSA-WWUS54-SVSTSA' },
       { label: 'NWS Tulsa local storm report, 12:34 AM CST', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612060634-KTSA-NWUS54-LSRTSA' },

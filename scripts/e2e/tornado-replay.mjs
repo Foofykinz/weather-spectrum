@@ -48,9 +48,9 @@ try {
   await b.waitFor(`/Reflectivity: \\d+ scans/.test(document.querySelector('[data-replay-found]').textContent)`, 240000).catch(() => {});
   const f = await found();
   ok('Studio opens that event', (await b.eval(`document.querySelector('[aria-label="Tornado event"]')?.value`)) === 'siloam-springs-tornado-2026');
-  ok(`what was found is said, from the archive (${f.slice(0, 120)}...)`, /1 tornado warning over the path/.test(f) && /KINX radar \(Level III/.test(f) && /Reflectivity: 35 scans/.test(f), f);
+  ok(`what was found is said, from the archive (${f.slice(0, 120)}...)`, /1 tornado warning over the path/.test(f) && /KINX radar \(Level III/.test(f) && /Reflectivity: 13 scans/.test(f), f);
   let c = await comp();
-  ok('a tornado replay, cinematic, the place and rating from the event page', c.replay?.tornado === true && c.replay.preset === 'cinematic' && c.elements.find((e) => e.name === 'Title')?.text === 'Siloam Springs, Arkansas' && c.elements.find((e) => e.name === 'Kicker')?.text === 'TORNADO · NOT YET RATED');
+  ok('a tornado replay, cinematic, the place and rating from the event page', c.replay?.tornado === true && c.replay.preset === 'cinematic' && c.elements.find((e) => e.name === 'Title')?.text === 'Siloam Springs, Arkansas' && c.elements.find((e) => e.name === 'Kicker')?.text === 'EF3 TORNADO');
   ok(`laid out for every other shape (${Object.keys(c.variants || {}).join(', ')})`, Object.keys(c.variants || {}).length === 3);
   const len = await b.eval(`__studio.video.duration`);
   ok(`the video's length: opening, replay, closing (${len} s)`, len === 41);
@@ -68,7 +68,7 @@ try {
   await drawn(len - 1);
   c = await comp();
   const facts = c.elements.filter((e) => /^Fact \d+$/.test(e.name)).map((e) => e.text);
-  ok(`the facts card at the close: the event page's own (${facts.length})`, facts.length >= 4 && facts[0].startsWith('Not yet rated'), facts.join(' | '));
+  ok(`the facts card at the close: the event page's own (${facts.length})`, facts.length >= 4 && facts[0].startsWith('EF3'), facts.join(' | '));
 
   // ---------- The presets.
   const base = names(c);
@@ -80,7 +80,7 @@ try {
   ok('two maps: reflectivity and velocity, framed on the same ground', two.length === 2 && two[0].map.replay.product === 'ref' && two[1].map.replay.product === 'vel' && JSON.stringify(two[0].map.view) === JSON.stringify(two[1].map.view));
   ok('the same ground in every shape too', Object.values(c.variants).every((v) => JSON.stringify(v.views[two[0].id]) === JSON.stringify(v.views[two[1].id])));
   await b.waitFor(`/Velocity: \\d+ scans/.test(document.querySelector('[data-replay-found]').textContent)`, 240000).catch(() => {});
-  ok(`velocity loaded on demand (${(await found()).match(/Velocity: [^·]+/)?.[0]})`, /Velocity: 35 scans/.test(await found()));
+  ok(`velocity loaded on demand (${(await found()).match(/Velocity: [^·]+/)?.[0]})`, /Velocity: 13 scans/.test(await found()));
   ok('Debris signature', await preset('Debris signature'));
   await b.sleep(1500);
   c = await comp();
