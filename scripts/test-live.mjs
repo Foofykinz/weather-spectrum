@@ -140,6 +140,49 @@ const atest = async (name, fn) => {
   });
 }
 
+// ---- The data gateway from the browser (src/utils/dataGateway.js): the source directly unless a
+// gateway is set, and directly again whenever the gateway fails.
+{
+  const { viaGateway } = await import('../src/utils/dataGateway.js');
+  const { createGateway } = await import('../gateway-worker/src/index.js');
+  const FCJ = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {} }], updated: '2026-12-07T17:59:00Z' };
+  let directCalls = 0;
+  const direct = async () => (directCalls++, { type: 'FeatureCollection', features: [], from: 'direct' });
+  const answer = (status, body) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  await atest('gateway: without one configured, the source is asked directly (as before)', async () => {
+    const r = await viaGateway('nws-alerts', {}, direct, { base: '' });
+    assert.equal(r.via, 'direct');
+    assert.equal(r.data.from, 'direct');
+  });
+  await atest('gateway: through the real gateway code, the data and where it came from', async () => {
+    const gw = createGateway({ fetch: async () => ({ ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify(FCJ) }) });
+    const r = await viaGateway('nws-alerts', { area: 'OK' }, direct, { base: 'https://gw.test/', get: (u) => gw.handle(new Request(u)) });
+    assert.equal(r.via, 'gateway');
+    assert.equal(r.data.features.length, 1);
+    assert.equal(r.meta.source.host, 'api.weather.gov');
+    assert.equal(r.meta.dataTime, '2026-12-07T17:59:00Z');
+    assert.equal(r.meta.stale, false);
+  });
+  for (const [why, get] of [
+    ['an error', answer(502, { format: 'ws-gateway', version: 1, error: 'down' })],
+    ['an unknown contract', answer(200, { format: 'ws-gateway', version: 2, data: FCJ })],
+    ['not JSON', answer(200, '<html>')],
+    ['unreachable', async () => { throw new TypeError('fetch failed'); }],
+    ['no answer in time', (u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))],
+  ]) {
+    await atest(`gateway: ${why} -> the source directly, the reason kept`, async () => {
+      const before = directCalls;
+      const r = await viaGateway('nws-alerts', {}, direct, { base: 'https://gw.test', get, timeout: 50 });
+      assert.equal(r.via, 'direct');
+      assert.equal(directCalls, before + 1);
+      assert.ok(r.gatewayError);
+    });
+  }
+  await atest("gateway: when the source itself fails too, that error isn't hidden", async () => {
+    await assert.rejects(viaGateway('nws-alerts', {}, async () => { throw new Error('api.weather.gov unreachable'); }, { base: 'https://gw.test', get: answer(500, {}) }), /api.weather.gov unreachable/);
+  });
+}
+
 for (const [name, e] of failures) console.log(`FAIL ${name}\n  ${e.message.split('\n').slice(0, 6).join('\n  ')}`);
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

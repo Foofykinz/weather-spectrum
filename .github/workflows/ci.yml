@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worker: [cloudflare-worker, glm-worker]
+        worker: [cloudflare-worker, glm-worker, gateway-worker]
     defaults:
       run:
         working-directory: ${{ matrix.worker }}
@@ -118,6 +118,7 @@ jobs:
           npm audit --json > audit-site.json || true
           (cd cloudflare-worker && npm audit --json > ../audit-notifications-worker.json || true)
           (cd glm-worker && npm audit --json > ../audit-glm-worker.json || true)
+          (cd gateway-worker && npm audit --json > ../audit-gateway-worker.json || true)
       - if: always()
         uses: actions/upload-artifact@v4
         with:

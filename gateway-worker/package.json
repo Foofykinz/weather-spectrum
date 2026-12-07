@@ -1,0 +1,14 @@
+{
+  "name": "weather-spectrum-data-gateway",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Data gateway for Weather Spectrum: allow-listed NOAA/NWS/IEM sources, validated, coalesced and cached. Local only: not deployed (docs/data-gateway.md).",
+  "scripts": {
+    "test": "node test/gateway.test.mjs",
+    "live": "node test/live.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.59.2"
+  }
+}

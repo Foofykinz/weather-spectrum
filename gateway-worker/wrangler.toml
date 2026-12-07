@@ -1,0 +1,12 @@
+# The data gateway (docs/data-gateway.md). NOT DEPLOYED: deploying it is the owner's decision,
+# and the site uses it only when built with VITE_DATA_GATEWAY. No bindings: it holds nothing
+# outside each isolate's memory.
+name = "weather-spectrum-data-gateway"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = false
+
+[vars]
+# A User-Agent naming the site (api.weather.gov asks for one); set a contact before deploying.
+USER_AGENT = "WeatherSpectrumDataGateway/1 (theweatherspectrum.com)"
+ALLOWED_ORIGINS = "https://theweatherspectrum.com"
