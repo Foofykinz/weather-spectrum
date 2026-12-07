@@ -1,4 +1,4 @@
-import { videoType } from '../radar/video';
+import { videoType } from '../radar/video.js';
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
 // Records an animation drawn on a canvas, in real time: draw(t) is called for
@@ -114,6 +114,38 @@ export function describeType(type) {
   const parts = [v ? `${name(v)} video` : null, a ? `${name(a)} audio` : null].filter(Boolean);
   return { ext, label: `${ext === 'mp4' ? 'MP4' : 'WebM'}${parts.length ? ` (${parts.join(', ')})` : ''}` };
 }
+// Backpressure: wait until an encoder's queue is down to `max`, so frames
+// don't pile up in memory faster than they're encoded. An encoder whose queue
+// hasn't gone down for stallMs has stopped (a hung hardware encoder, or a
+// GPU process that went away): that's an error, not an endless wait.
+export const ENCODER_STALL_MS = 30000;
+export async function waitForQueue(enc, max, { stallMs = ENCODER_STALL_MS, now = () => performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let size = enc.encodeQueueSize;
+  let since = now();
+  while (enc.encodeQueueSize > max) {
+    if (enc.state === 'closed') return; // its error callback says why
+    if (enc.encodeQueueSize < size) {
+      size = enc.encodeQueueSize;
+      since = now();
+    } else if (now() - since > stallMs) {
+      throw new Error(`The video encoder stopped responding (nothing encoded for ${Math.round(stallMs / 1000)} s). Try again, or a smaller size.`);
+    }
+    await sleep(5);
+  }
+}
+// flush() with the same deadline.
+export function flushWithin(enc, ms = ENCODER_STALL_MS) {
+  let t;
+  return Promise.race([enc.flush(), new Promise((_, rej) => (t = setTimeout(() => rej(new Error(`The video encoder didn't finish within ${Math.round(ms / 1000)} s.`)), ms)))]).finally(() => clearTimeout(t));
+}
+const closeQuietly = (enc) => {
+  try {
+    if (enc && enc.state !== 'closed') enc.close();
+  } catch {
+    // already closed
+  }
+};
+
 // audio: an AudioBuffer (the mix), encoded as AAC into the same file. Returns
 // null (use recordAnimation) where the browser can't encode either.
 export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, audio, bitrate = 8e6 } = {}) {
@@ -129,56 +161,67 @@ export async function renderMp4(canvas, draw, duration, { fps = 30, onProgress, 
     fastStart: 'in-memory',
   });
   let failure = null;
-  const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => (failure = e) });
-  encoder.configure(config);
-  const frames = Math.round(duration * fps);
-  for (let i = 0; i <= frames; i += 1) {
-    if (failure) throw failure;
-    // draw may wait (your video clips are placed on the exact frame first); it throws when cancelled.
-    try {
+  let encoder = null;
+  let ae = null;
+  // Every way out (cancelled, a failed frame, an encoder error or stall) closes
+  // the encoders: a hardware encoder is a limited resource.
+  try {
+    encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => (failure = e) });
+    encoder.configure(config);
+    const frames = Math.round(duration * fps);
+    for (let i = 0; i <= frames; i += 1) {
+      if (failure) throw failure;
+      // draw may wait (your video clips are placed on the exact frame first); it throws when cancelled.
       const pend = draw(i / fps);
       if (pend?.then) await pend;
-    } catch (err) {
+      const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
       try {
-        encoder.close();
-      } catch {
-        // already closed
+        encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+      } finally {
+        frame.close();
       }
-      throw err;
+      // Let the encoder keep up, and the page stay responsive.
+      await waitForQueue(encoder, 6);
+      if (i % 15 === 0) {
+        onProgress?.(i / frames);
+        await new Promise((r) => setTimeout(r, 0));
+      }
     }
-    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
-    encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
-    frame.close();
-    // Let the encoder keep up, and the page stay responsive.
-    while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 5));
-    if (i % 15 === 0) {
-      onProgress?.(i / frames);
-      await new Promise((r) => setTimeout(r, 0));
-    }
-  }
-  await encoder.flush();
-  encoder.close();
-  if (failure) throw failure;
-  if (aconf) {
-    // The sound, in 0.1 s pieces.
-    const ae = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: (e) => (failure = e) });
-    ae.configure(aconf);
-    const ch = audio.numberOfChannels;
-    const block = Math.round(audio.sampleRate / 10);
-    const total = Math.min(audio.length, Math.round(duration * audio.sampleRate));
-    for (let i = 0; i < total; i += block) {
-      if (failure) throw failure;
-      const len = Math.min(block, total - i);
-      const data = new Float32Array(len * ch);
-      for (let c = 0; c < ch; c++) data.set(audio.getChannelData(c).subarray(i, i + len), c * len);
-      const ad = new AudioData({ format: 'f32-planar', sampleRate: audio.sampleRate, numberOfFrames: len, numberOfChannels: ch, timestamp: Math.round((i / audio.sampleRate) * 1e6), data });
-      ae.encode(ad);
-      ad.close();
-      while (ae.encodeQueueSize > 10) await new Promise((r) => setTimeout(r, 5));
-    }
-    await ae.flush();
-    ae.close();
     if (failure) throw failure;
+    await flushWithin(encoder);
+    encoder.close();
+    if (failure) throw failure;
+    if (aconf) {
+      // The sound, in 0.1 s pieces.
+      ae = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: (e) => (failure = e) });
+      ae.configure(aconf);
+      const ch = audio.numberOfChannels;
+      const block = Math.round(audio.sampleRate / 10);
+      const total = Math.min(audio.length, Math.round(duration * audio.sampleRate));
+      for (let i = 0; i < total; i += block) {
+        if (failure) throw failure;
+        const len = Math.min(block, total - i);
+        const data = new Float32Array(len * ch);
+        for (let c = 0; c < ch; c++) data.set(audio.getChannelData(c).subarray(i, i + len), c * len);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: audio.sampleRate, numberOfFrames: len, numberOfChannels: ch, timestamp: Math.round((i / audio.sampleRate) * 1e6), data });
+        try {
+          ae.encode(ad);
+        } finally {
+          ad.close();
+        }
+        await waitForQueue(ae, 10);
+      }
+      if (failure) throw failure;
+      await flushWithin(ae);
+      ae.close();
+      if (failure) throw failure;
+    }
+  } catch (err) {
+    // An encoder that failed is closed, and using it then throws "invalid state": report why it failed.
+    throw failure && err?.name === 'InvalidStateError' ? failure : err;
+  } finally {
+    closeQuietly(encoder);
+    closeQuietly(ae);
   }
   muxer.finalize();
   onProgress?.(1);

@@ -7,7 +7,7 @@ import { mediaRefsOf, designMediaRefs } from '../src/studio/mediaRefs.js';
 import { postTextOf, stormLocation } from '../src/studio/postText.js';
 import { spreadTowns } from '../src/studio/spreadTowns.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
-import { overBudget, audioBytes, imageBytes, referenceBytes } from '../src/studio/budget.js';
+import { overBudget, audioBytes, imageBytes, referenceBytes, memoryScale, scaled, MEMORY_SCALE, AUDIO_BUDGET } from '../src/studio/budget.js';
 import { newForecast, newFeature, migrateForecast } from '../src/studio/forecast/model.js';
 import { nextEdition, editionMessage } from '../src/studio/series.js';
 
@@ -263,6 +263,128 @@ test('an edition keeps the design and words, and does not change the saved state
   assert.equal(e.name('Daily tornado count, edition of 2026-05-01'), 'Daily tornado count, edition of 2026-05-02');
   assert.match(editionMessage(e), /Kept as chosen/);
 });
+
+// ---------- budgets that follow the device's memory
+test("budgets: a computer with 8 GB or more keeps the full sizes; 4 GB half; 2 GB or less a quarter", () => {
+  const nav = (gb) => ({ deviceMemory: gb });
+  assert.deepEqual([8, 4, 2, 1, 0.5, 0.25].map((gb) => memoryScale(nav(gb), null)), [1, 0.5, 0.25, 0.25, 0.25, 0.25]);
+  assert.equal(scaled(96e6, 0.5), 48e6);
+});
+test("budgets: no memory figure (Safari, Firefox): a phone gets half, a computer or large tablet the full size", () => {
+  const win = (coarse, w, h) => ({ matchMedia: () => ({ matches: coarse }), screen: { width: w, height: h } });
+  assert.equal(memoryScale({}, win(true, 390, 844)), 0.5, 'a phone');
+  assert.equal(memoryScale({}, win(true, 1024, 1366)), 1, 'a large tablet');
+  assert.equal(memoryScale({}, win(false, 1440, 900)), 1, 'a computer');
+  assert.equal(memoryScale(null, null), 1, 'Node');
+  assert.equal(memoryScale({}, { matchMedia: () => { throw new Error('x'); } }), 1);
+});
+test('budgets: in Node (the tests) the full sizes, as before', () => {
+  assert.equal(MEMORY_SCALE, 1);
+  assert.equal(AUDIO_BUDGET, 96e6);
+});
+
+// ---------- video encoding: backpressure with a deadline, and the encoders always closed
+{
+  const { waitForQueue, flushWithin, renderMp4 } = await import('../src/studio/record.js');
+  const atest = async (name, fn) => {
+    try {
+      await fn();
+      passed++;
+    } catch (err) {
+      failures.push(`${name}: ${err.message}`);
+    }
+  };
+  // A fake clock: sleep() moves it on and lets the fake encoder work.
+  const clock = (onSleep) => {
+    let t = 0;
+    return { now: () => t, sleep: async (ms) => ((t += ms), onSleep(t)) };
+  };
+  await atest('the encoder queue: waits until it is down to the limit', async () => {
+    const enc = { encodeQueueSize: 9, state: 'configured' };
+    const c = clock(() => (enc.encodeQueueSize -= 1));
+    await waitForQueue(enc, 6, c);
+    assert.equal(enc.encodeQueueSize, 6);
+  });
+  await atest('the encoder queue: slow but moving is fine; not moving for 30 s is an error', async () => {
+    const slow = { encodeQueueSize: 8, state: 'configured' };
+    const c1 = clock((t) => t % 20000 === 0 && (slow.encodeQueueSize -= 1)); // one frame every 20 s
+    await waitForQueue(slow, 6, c1);
+    const stuck = { encodeQueueSize: 8, state: 'configured' };
+    const c2 = clock(() => {});
+    await assert.rejects(waitForQueue(stuck, 6, c2), /stopped responding \(nothing encoded for 30 s\)/);
+    assert.ok(c2.now() > 30000 && c2.now() < 31000, `gave up at ${c2.now()} ms`);
+  });
+  await atest('the encoder queue: a closed (failed) encoder ends the wait', async () => {
+    await waitForQueue({ encodeQueueSize: 8, state: 'closed' }, 6, clock(() => {}));
+  });
+  await atest('flush: an encoder that never finishes is an error at the deadline', async () => {
+    await assert.rejects(flushWithin({ flush: () => new Promise(() => {}) }, 20), /didn't finish within 0 s/);
+    await flushWithin({ flush: async () => {} }, 20);
+  });
+
+  // renderMp4 with a fake browser encoder: every way out closes it.
+  const made = [];
+  class FakeEncoder {
+    static isConfigSupported = async () => ({ supported: true });
+    constructor({ error }) {
+      this.error = error;
+      this.state = 'unconfigured';
+      this.encodeQueueSize = 0;
+      this.frames = 0;
+      made.push(this);
+    }
+    configure() {
+      this.state = 'configured';
+    }
+    encode() {
+      if (this.state === 'closed') throw Object.assign(new Error('Cannot call encode on a closed codec'), { name: 'InvalidStateError' });
+      this.frames++;
+      // As in browsers: the encoder closes and reports its error together, in a later task
+      // (here while the next frame is being drawn).
+      if (this.failAt === this.frames) {
+        setTimeout(() => {
+          this.state = 'closed';
+          this.error(new Error('Encoder failure: GPU process lost'));
+        }, 0);
+      }
+    }
+    async flush() {}
+    close() {
+      this.state = 'closed';
+      this.closed = true;
+    }
+  }
+  const framesOpen = new Set();
+  class FakeFrame {
+    constructor() {
+      framesOpen.add(this);
+    }
+    close() {
+      framesOpen.delete(this);
+    }
+  }
+  Object.assign(globalThis, { VideoEncoder: FakeEncoder, VideoFrame: FakeFrame });
+  const canvas = { width: 640, height: 360 };
+  await atest('renderMp4: cancelled while drawing -> the encoder is closed', async () => {
+    made.length = 0;
+    await assert.rejects(renderMp4(canvas, (t) => { if (t > 0.5) throw new Error('Cancelled'); }, 2), /Cancelled/);
+    assert.equal(made.length, 1);
+    assert.equal(made[0].closed, true);
+    assert.equal(framesOpen.size, 0, 'no video frame left open');
+  });
+  await atest("renderMp4: the encoder fails -> its own error is reported (not 'invalid state'), and it's closed", async () => {
+    made.length = 0;
+    const draw = async () => {
+      if (made[0]) made[0].failAt ??= 5;
+      await new Promise((r) => setTimeout(r, 2)); // a frame that takes a moment (tiles, video clips)
+    };
+    await assert.rejects(renderMp4(canvas, draw, 2), /GPU process lost/);
+    assert.equal(made[0].state, 'closed', 'a failed encoder is closed');
+    assert.equal(framesOpen.size, 0);
+  });
+  delete globalThis.VideoEncoder;
+  delete globalThis.VideoFrame;
+}
 
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log(`FAIL ${f}`);
