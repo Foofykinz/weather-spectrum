@@ -3104,8 +3104,16 @@ function StudioEditor({ initial = null }) {
       setStyle(style, fontDef, captions ? capY : null, T.accentSolid);
       const rp = video.parts?.replay || null;
       rp?.startExport?.();
+      // (Development and the browser tests: where an export's time goes, per frame part.)
+      const perf = import.meta.env.DEV || import.meta.env.VITE_E2E ? ((window.__studioPerf ||= { renders: [] }).export = { frames: 0, paint: 0, radar: 0, sharp: 0, tiles: 0, tileWaits: 0, tileTimeouts: 0, encode: 0, last: 0 }) : null;
+      const lap = (k, t0) => perf && (perf[k] += performance.now() - t0);
       const drawFrame = async (t) => {
         if (cancelExport.current) throw new Error('Cancelled.');
+        if (perf) {
+          if (perf.last) perf.encode += performance.now() - perf.last; // between frames: the encoder
+          perf.frames++;
+        }
+        let t0 = performance.now();
         await syncClips(t, true);
         const ctx = canvas.current.getContext('2d');
         const paint = () => {
@@ -3124,10 +3132,14 @@ function StudioEditor({ initial = null }) {
         // the first draw didn't know it needed).
         rp?.exact();
         paint();
+        lap('paint', t0);
+        t0 = performance.now();
         for (let i = 0; rp && i < 2 && (await rp.settle()); i++) {
           rp.exact();
           paint();
         }
+        lap('radar', t0);
+        t0 = performance.now();
         // A tornado replay: a frame showing a new scan waits for its sharp view of the map (drawn
         // from the scan's own data), then is drawn again, so the file never keeps the softer backup.
         if (rp?.site) {
@@ -3139,15 +3151,24 @@ function StudioEditor({ initial = null }) {
             lastSiteScans.current = rp.drawnKey();
           }
         }
+        lap('sharp', t0);
+        t0 = performance.now();
         // A replay's camera moves on its own (it isn't one of the views gathered beforehand): a frame
         // whose map imagery is still on its way waits for it (15 s at most) and is drawn again, so the
         // file never keeps a frame with a piece of the map missing. Frames already loaded don't wait.
         if (rp && tilesPending() > 0) {
-          await Promise.race([tilesSettled(), new Promise((r) => setTimeout(r, 15000))]);
+          let late = false;
+          await Promise.race([tilesSettled(), new Promise((r) => setTimeout(() => r((late = true)), 15000))]);
+          if (perf) {
+            perf.tileWaits++;
+            if (late) perf.tileTimeouts++;
+          }
           rp.exact();
           paint();
         }
+        lap('tiles', t0);
         rp?.settle();
+        if (perf) perf.last = performance.now();
       };
       // Frame by frame where the browser can encode video itself; otherwise recorded in real time.
       // (A large video needs every view's imagery a level finer: always gathered first.)

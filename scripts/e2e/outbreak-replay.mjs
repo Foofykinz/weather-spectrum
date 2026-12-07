@@ -140,7 +140,7 @@ try {
     const dur = await b.eval(`__studio.video.duration`);
     rmSync(DL, { recursive: true, force: true });
     mkdirSync(DL, { recursive: true });
-    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+    await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: (process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL) });
     const t0 = Date.now();
     await click('button', 'Save video');
     let file = null;
@@ -149,6 +149,10 @@ try {
       file = readdirSync(DL).find((f) => /\.mp4$/.test(f));
     }
     ok(`a ${dur} s video is saved (${file}, in ${((Date.now() - t0) / 1000).toFixed(0)} s)`, !!file && dur === 10);
+    // Where the time went (ms per part, summed over frames).
+    console.log(`export time: ${await b.eval(`JSON.stringify(Object.fromEntries(Object.entries(window.__studioPerf?.export || {}).filter(([k]) => k !== 'last').map(([k, v]) => [k, Math.round(v)])))`)}`);
+    // The radar tiles it took (the store's own counts; the browser's resource list stops at 250).
+    console.log(`radar tiles: ${await b.eval(`(() => { const s = __studio.video?.parts?.replay?.radar?.stats?.(); return JSON.stringify(s && { requests: s.requests, retries: s.retries, timeouts: s.timeouts, rateLimited: s.rateLimited, failed: s.failed }); })()`)}`);
     if (file) {
       await b.sleep(1500);
       const path = `${DL}/${file}`;
