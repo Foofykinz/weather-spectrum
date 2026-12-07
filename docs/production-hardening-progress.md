@@ -7,14 +7,15 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Baseline | done |
-| 2 | Replay reliability | part 1 done (4821a56); browser suites to rerun on a clean tree |
-| 3 | Live data resilience | warnings/watches streams done (01d025e), deadlines (6faea30); Level II chunk audit and provider doc open |
-| 1 | CI and release engineering | prepared, not enabled (3a676c4) |
-| 8 | Application security | notification Worker done (1f51c9f); CSP Report-Only, Vite investigation, admin panel 409/sign-out UI open |
-| 7 | GLM lightning | Worker done (c158f63); browser store gap handling open |
-| 5, 4, 9, 11, 12, 6, 10, 13, 14, 15 | | not started |
+| 2 | Replay reliability | done (4821a56); browser suites rerun on a clean tree December 7 (below) |
+| 3 | Live data resilience | warnings/watches (01d025e), deadlines (6faea30), Level II chunks (f710e75), provider inventory (docs/data-providers.md) and the last three bare requests done |
+| 5 | Data integrity | canonical warning identity (335a3c5), VTEC edge-case tests, provenance contract (docs/data-provenance.md) done |
+| 1 | CI and release engineering | prepared, not enabled (3a676c4); the build itself fixed (26e0d34) |
+| 8 | Application security | notification Worker (1f51c9f), admin panel (efadf77), CSP report-only with no violations (74ea6b7, ff2ea28), audit + Vite 8 investigation (docs/vite-upgrade.md) done; enforcing the CSP and the Vite upgrade are owner decisions |
+| 7 | GLM lightning | Worker (c158f63) and browser store (0d61840) done |
+| 4, 9, 11, 12, 6, 10, 13, 14, 15 | | not started |
 
-Hold (December 6): another session (weather-spectrum-05) temporarily has an old src/studio/outbreak/archive.js in the working copy for video saves and asked for no src/ edits (they reload Studio mid-save) until it says the file is restored. Work outside src/ continues; src/ items wait.
+The December 6 src/ hold (another session's temporary archive.js) ended that evening; src/ work done meanwhile in a separate worktree was fast-forwarded onto main.
 
 Resume from: the first milestone not marked done, in the plan's order.
 
@@ -101,8 +102,25 @@ Confirmed by reading the code (fixes wait for the src/ hold):
 
 - c158f63: listing (10 s) and file (15 s) deadlines covering the body; a run starts no new file after 40 s; a file that fails is retried next run and listed as a gap after 2 runs, so a bad file never holds its satellite back; one satellite failing keeps the other's chunks; `health` per satellite (last success, last attempt, last error, failures, newest period); `gaps` in window/index/status: periods that couldn't be read (with the reason) plus holes past the catch-up limit ("not processed"), so a chunk with no flashes (n: 0) is distinguishable from a missing one; the R2 write is conditional on the etag read and an overlapping run's chunks are merged; no write when nothing changed. 13 tests (npm test). Live run against NOAA's bucket with fake storage: 18 chunks, 71 flashes, both satellites healthy, 6.4 s.
 - Storage design kept: one R2 object per run, rewritten whole (about 43,000 writes a month, well inside R2's free class A allowance); per-chunk objects would multiply writes for no reader benefit, since chunks are served from the one object and edge-cached.
-- Open: the browser store (src/radar/providers/glm.js) drops a failed chunk silently; it should keep it as missing and show gaps (after the hold).
+- The browser store keeps a failed chunk as a gap and shows the Worker's gaps and a failing satellite (0d61840).
 - Not deployed.
+
+### December 7: the production build was failing (found, fixed locally)
+
+`npm run build` exits 1 since d258772 (another session's broadcast-towns commit, **on origin/main**): every page and the sitemap are written, then the prerender dies on Leaflet's `window is not defined`. Bisected: 88576a4 builds, d258772 fails, origin/main fails. If the host builds from main, the last deploy failed and the site is still on the build before d258772. Cause: facts.js and towns.js now share a chunk (with the temperature-label module, which imports Leaflet) between RadarPage and BroadcastPage; the prerender renders /radar and /broadcast, both lazy chunks load in Node, and Node reports the shared failing import as an unhandled rejection. Fix (26e0d34): the server render never loads browser-only lazy parts (the HTML always had their fallback), and the prerender uses React's production renderer, which also stops the **development build's debug message and stack trace** being written into 32 of the 42 pages. Live (checked December 7, /stations/ktlx) they carry the build machine's paths (/opt/buildhome/repo/..., Cloudflare Pages' build image); a local build wrote this computer's (C:Users...). The site is built by Cloudflare Pages, so the push of d258772 will have started a build that fails at this step: worth checking the Pages dashboard for which deployment is live. The 42 pages are otherwise byte-identical before and after.
+
+### December 7: canonical warning identity and provenance (M5)
+
+- 335a3c5: keys carry the year; legacy keys resolve; kept events migrate; Studio storm comparisons use sameWarning (details in the commit). test-outbreak 91 -> 101.
+- Provenance: `replay.provenance()` and the project record's `provenance` (docs/data-provenance.md).
+
+### December 7: the last requests without a deadline (M3)
+
+The damage survey service (in the statistics store, which passed its own plain fetch, and prelim.js's default), the vector basemap's style, and the admin panel's send. Details and the provider table: docs/data-providers.md.
+
+### December 7: the outbreak replay's frame check
+
+The check failed (3.14%, then 9.15%) after the M5 work. Two causes, neither from M5. The test painted the preview once with drawAt, and Studio's own redraws then painted the timeline's time (0 after reopening), so it compared the file at 6.5 s with the replay's start: the test now seeks the timeline, and saves both pictures when they differ. With the same moment on both, the file was missing one map imagery tile: an Outbreak Replay export waited for each frame's radar scan but not for the imagery of a new view, and the replay's moving camera isn't among the views gathered before an export. A frame with imagery still on its way now waits for it (15 s at most) and is drawn again; loaded frames don't wait. After: 37/37, the tile present, 2.90% (video compression and radar edges). The export of a 10 s replay takes about 8 minutes (496 s), as in the runs before the fix (suite 513 to 549 s), nearly all of it radar tiles from IEM: an M9 item.
 
 ## Owner decisions needed
 
@@ -110,8 +128,10 @@ Confirmed by reading the code (fixes wait for the src/ hold):
 2. Deploy the notification Worker, then set ALLOW_LEGACY_ADMIN_PASSWORD=false once the admin panel signs in with sessions only, and rotate ADMIN_PASSWORD afterwards.
 3. Deploy the GLM Worker.
 4. The census lookup's future (it calls a free Census service limited to one request a second).
-5. Vite upgrade (the dev-server advisories are in Vite 4; the fix is a major upgrade, investigated separately).
+5. Vite upgrade (docs/vite-upgrade.md: recommended as its own change, after the internet suites on the upgraded tree).
+6. Enforcing the Content-Security-Policy (docs/csp.md), after a period of report-only in production with a report endpoint.
+7. Whether a saved video or image should carry the provenance record too (today it's in the saved project only; docs/data-provenance.md).
 
 ## Commits
 
-4821a56 (M2), 6faea30, 01d025e (M3), 3a676c4 (M1), 1f51c9f (M8), c158f63 (M7). e2e7436 and 53f149a are the other session's.
+4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
