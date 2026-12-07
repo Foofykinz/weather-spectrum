@@ -41,6 +41,8 @@ b.on(async (m) => {
     if (request.method === 'POST') return JSON.parse(request.postData || '{}').password === 'right' ? reply(200, { token: TOKEN, expires: Date.now() + 3600e3 }) : reply(401, { error: 'Wrong password.' });
     return sessionValid ? reply(200, { expires: Date.now() + 3600e3 }) : reply(401, { error: 'Signed out.' });
   }
+  // The data gateway's health, for the Diagnostics section (answered here too).
+  if (path === '/v1/health') return reply(200, { format: 'ws-gateway', version: 1, build: 'test-gw', adapters: { 'nws-alerts': { lastSuccess: new Date().toISOString(), lastFailure: null, lastError: null, failures: 0, served: 7, stale: 0 }, 'spc-outlook': { lastSuccess: null, lastFailure: new Date().toISOString(), lastError: 'answered 502', failures: 3, served: 0, stale: 0 } } });
   if (path === '/send-notification') {
     if (!sessionValid) return reply(401, { error: 'Unauthorized' });
     // Like the worker: the same notification again needs resend: true.
@@ -71,10 +73,24 @@ try {
 
   await signIn('wrong');
   ok('a wrong password is refused by the server: no panel', !(await panelShown()) && (await b.eval(`document.body.innerText.includes('Wrong password')`)));
+  ok('no diagnostics before signing in', !(await b.eval(`!!document.querySelector('[aria-label="Diagnostics"]')`)));
   ok('the password went to the sign-in endpoint, not to sending', seen.some((s) => s.path === '/admin/session' && s.method === 'POST') && !seen.some((s) => s.path === '/send-notification' && s.method === 'POST'));
 
   await signIn('right');
   ok('the right password: the panel opens', await panelShown());
+  // The operations center (Diagnostics), only behind the sign-in.
+  await b.waitFor(`!!document.querySelector('[data-gateway-health]')`, 10000).catch(() => {});
+  const diag = JSON.parse(await b.eval(`JSON.stringify({ build: document.querySelector('[data-build]')?.textContent, tx: document.querySelector('[data-transmission]')?.textContent, gw: [...document.querySelectorAll('[data-gateway-health] tbody tr')].map(r => r.innerText.replace(/\\s+/g, ' ')) })`));
+  ok(`diagnostics: the build (${diag.build}) and sending off`, /^[0-9a-f]{7}$/.test(diag.build || '') && diag.tx === 'Off', JSON.stringify(diag));
+  ok(`diagnostics: the gateway's own health, failures shown (${diag.gw.join(' | ')})`, diag.gw.length === 2 && diag.gw.some((r) => /spc-outlook .*answered 502 3/.test(r)), diag.gw.join(' | '));
+  await b.eval(`setTimeout(() => { throw new Error('ops test boom') }, 0)`);
+  await b.sleep(400);
+  await b.eval(`[...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Refresh').click()`);
+  await b.sleep(600);
+  const recorded = JSON.parse(await b.eval(`JSON.stringify({ errors: [...document.querySelectorAll('[data-errors] li')].map(l => l.innerText), sources: [...document.querySelectorAll('[data-sources] tbody tr td:first-child')].map(t => t.textContent), stored: localStorage.getItem('ws-ops-v1') || '' })`));
+  ok('diagnostics: an error in the page is recorded and shown, with its page', recorded.errors.some((e) => e.includes('ops test boom') && e.includes('/admin')), recorded.errors.join(' | '));
+  ok('diagnostics: the sources this browser asked, by host only', recorded.sources.some((h) => h.endsWith('workers.dev')) && !/admin\/session|password/.test(recorded.stored), recorded.sources.join(', '));
+  ok('diagnostics: nothing was sent anywhere (only sign-in and gateway health requests)', seen.every((x) => ['/admin/session', '/v1/health'].includes(x.path) || (x.path === '/' && x.method === 'OPTIONS')), seen.map((x) => x.method + ' ' + x.path).join(', '));
   const st = await stored();
   ok('the tab keeps the session, never the password', st.includes(TOKEN) && !st.includes('right"') && !/"right/.test(st), st);
 

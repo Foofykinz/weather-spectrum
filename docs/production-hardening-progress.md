@@ -17,7 +17,9 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 4 | Local Data Gateway | built and tested (799905e, docs/data-gateway.md); deployed December 7 with the owner's approval and used by production builds for NWS alerts and current SPC outlooks, falling back to the sources directly |
 | 9 | Memory and performance | done (6b66f6b budgets, 27136a6 encoder, 68a810e GPU context loss; docs/memory-performance.md): budgets follow the device's memory (tile cache 153 -> 74 MB at 2 GB, measured), encoder stall deadline and cleanup, lost GPU context restored or drawn on the CPU |
 | 11 | Isolated rendering | done (56d9e81, docs/rendering-isolation.md): canvas.js state mapped; two real interferences with exports found and fixed (clip players seeked by the preview, thumbnail at the export's pixel ratio), each with a failing-first test; parity 48/48 identical |
-| 12, 10, 13, 14, 15 | | not started |
+| 12 | Operations center | done (docs/operations-center.md): errors, source health, data freshness and the build id collected in each browser only; Diagnostics on the admin page after sign-in, with the gateway's live health; transmission off (sendReport refuses, no sending code); privacy documented. Tests: test-ops (11), admin-auth (+7 checks) |
+| 10 | Studio.jsx decomposition | held: the owner is working on Studio in another session (December 7); starts when that work is done |
+| 13, 14, 15 | | not started |
 
 The December 6 src/ hold (another session's temporary archive.js) ended that evening; src/ work done meanwhile in a separate worktree was fast-forwarded onto main.
 
@@ -159,6 +161,7 @@ Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 3
 7. Whether a saved video or image should carry the provenance record too (today it's in the saved project only; docs/data-provenance.md).
 8. Outbreak Replay export time (about 8 minutes for 10 s): keep the sharpness, or accept a coarser radar level or shared scans for speed.
 9. ~~Deploy the Data Gateway~~: approved and done December 7 (workers.dev address, Workers Paid). Open: whether to add adapters for the warnings and broadcast wind/winter alerts (docs/data-gateway.md, "Not through it").
+10. Turn on sending diagnostics (operations center): where reports go (a D1 table on the notification Worker, or Analytics Engine: new Cloudflare usage), retention, and the privacy policy wording first (docs/operations-center.md, "Transmission: off").
 
 ## Commits
 

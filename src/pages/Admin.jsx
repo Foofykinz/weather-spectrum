@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, Eye, EyeOff } from 'lucide-react';
 import AdminNotificationPanel from '../components/AdminNotificationPanel';
+import AdminDiagnostics from '../components/AdminDiagnostics';
 import { storedSession, signIn, checkSession, forgetSession, signOut } from '../utils/adminSession';
 
 // The admin page. The server (the notification worker) checks the password and
@@ -165,6 +166,7 @@ export default function Admin() {
       </div>
       
       <AdminNotificationPanel auth={auth} onSignedOut={() => handleLogout('Signed out: sign in again.')} />
+      <AdminDiagnostics />
     </div>
   );
 }
