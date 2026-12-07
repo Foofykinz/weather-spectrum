@@ -909,8 +909,12 @@ function StudioEditor({ initial = null }) {
   const [clipTick, setClipTick] = useState(0); // a clip loaded or landed on a frame: draw again
   // While a video is being made, its own players (fresh, loaded for it).
   const exportEls = useRef(null);
-  const ensureClip = (id) => {
-    if (exportEls.current) return exportEls.current.get(id) || null;
+  // For drawing: while a video is being made, the frame is drawn from its players.
+  const ensureClip = (id) => (exportEls.current ? exportEls.current.get(id) || null : previewClip(id));
+  // The preview's own player for a clip. Moving the preview (scrubbing, playing, editing while a
+  // video is made) seeks only these, never the players the video is being made from: the saved
+  // frames showed the preview's moment of a clip when it did (scripts/e2e/render-overlap.mjs).
+  const previewClip = (id) => {
     if (!id || clipEls.current.has(id)) return clipEls.current.get(id) || null;
     const v = document.createElement('video');
     v.muted = true;
@@ -2691,7 +2695,7 @@ function StudioEditor({ initial = null }) {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -2700,22 +2704,24 @@ function StudioEditor({ initial = null }) {
     if (p.renders.length > 2000) p.renders.splice(0, 1000);
   });
 
-  const clipsAt = (t) => {
+  // forExport: the players of the video being made; otherwise the preview's.
+  const clipsAt = (t, forExport = false) => {
+    const player = forExport ? (id) => exportEls.current?.get(id) || null : previewClip;
     const out = [];
-    for (const it of comp?.items || []) if (it.type === 'clip' && t >= it.start && t < it.start + it.len) out.push({ v: ensureClip(it.mediaId), at: (it.trimIn || 0) + (t - it.start) });
+    for (const it of comp?.items || []) if (it.type === 'clip' && t >= it.start && t < it.start + it.len) out.push({ v: player(it.mediaId), at: (it.trimIn || 0) + (t - it.start) });
     for (const l of compRef.current.elements) {
       const from = l.time?.from ?? null;
       const to = l.time?.to ?? null;
-      if (l.type === 'clip' && l.asset && !l.hidden && (from == null || t >= from) && (to == null || t < to)) out.push({ v: ensureClip(l.asset), at: (l.trimIn || 0) + (t - (from || 0)) });
+      if (l.type === 'clip' && l.asset && !l.hidden && (from == null || t >= from) && (to == null || t < to)) out.push({ v: player(l.asset), at: (l.trimIn || 0) + (t - (from || 0)) });
     }
     return out.filter((c) => c.v);
   };
-  // Puts each clip on its frame for time t (exact: for the saved video, every frame).
-  const syncClips = (t, exact = false) =>
+  // Puts each clip on its frame for time t. forExport: the saved video's players, on the exact frame.
+  const syncClips = (t, forExport = false) =>
     Promise.all(
-      clipsAt(t).map(({ v, at }) => {
+      clipsAt(t, forExport).map(({ v, at }) => {
         const want = Math.min(Math.max(0, at), Math.max(0, (v.duration || at) - 0.02));
-        if (Math.abs(v.currentTime - want) <= (exact ? 0.002 : 0.12) && v.readyState >= 2) return null;
+        if (Math.abs(v.currentTime - want) <= (forExport ? 0.002 : 0.12) && v.readyState >= 2) return null;
         // Lands on the frame (one retry if the player stalls).
         const once = () =>
           new Promise((res) => {
@@ -2876,17 +2882,33 @@ function StudioEditor({ initial = null }) {
     drawAt(time); // the preview back as it was
     return out;
   };
+  // While a large image or video is being made (drawn at pixel ratio 2), the thumbnail waits:
+  // drawn meanwhile it came out at that ratio, and switching the ratio for it would make the
+  // export's map caches start over (scripts/e2e/render-overlap.mjs).
+  const largeExportDone = async () => {
+    while (pixelRatio() !== 1) await new Promise((r) => setTimeout(r, 250));
+  };
   useEffect(() => {
     if (!thumb) return undefined;
-    const id = setTimeout(() => {
+    let alive = true;
+    const id = setTimeout(async () => {
+      await largeExportDone();
+      if (!alive) return;
       const out = renderThumb();
       if (out) setThumbUrl(out.toDataURL('image/jpeg', 0.85));
     }, 150);
-    return () => clearTimeout(id);
+    return () => {
+      alive = false;
+      clearTimeout(id);
+    };
   }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName, thumbPhoto]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveThumb = async () => {
     const words = wordingIssues();
     if (words.length) return setMessage(`Not saved: ${words[0].message}`);
+    if (pixelRatio() !== 1) {
+      setMessage('The thumbnail is saved as soon as the video being made is done.');
+      await largeExportDone();
+    }
     const out = renderThumb();
     if (!out) return;
     const blob = await new Promise((res) => out.toBlob(res, 'image/png'));
@@ -3468,7 +3490,7 @@ function StudioEditor({ initial = null }) {
   const undo = () => step('past', 'future');
   const redo = () => step('future', 'past');
   if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined')
-    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, setThumb, bufs: () => bufs, clipEls: () => clipEls.current, layerImgs: () => layerImgs, setUserLayers, markUser };
+    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, setThumb, bufs: () => bufs, clipEls: () => clipEls.current, exportEls: () => exportEls.current, thumbUrl: () => thumbUrl, layerImgs: () => layerImgs, setUserLayers, markUser };
   const canUndo = hist.current.past.length > 0 || hist.current.base != null;
   const canRedo = hist.current.future.length > 0;
   const keys = useRef(null);
@@ -5557,7 +5579,7 @@ function StudioEditor({ initial = null }) {
     if (!meta || !Number.isFinite(meta.dur) || !meta.w) return setMessage("This browser can't play that video. Try an MP4 (H.264) file.");
     try {
       const id = await putMedia(file, file.name);
-      ensureClip(id);
+      previewClip(id);
       markUser();
       if (clipFor.current === 'layer') {
         const fw = canvas.current.width;
@@ -6047,7 +6069,7 @@ function StudioEditor({ initial = null }) {
         releaseClip(v);
         clipEls.current.delete(id);
       }
-    for (const id of clipIds) ensureClip(id); // ready before the preview reaches it (an undo can bring one back)
+    for (const id of clipIds) previewClip(id); // ready before the preview reaches it (an undo can bring one back)
     const soundIds = new Set([audio?.music?.mediaId, audio?.voice?.mediaId, ...(sceneItems || []).filter((it) => it.type === 'clip' && it.sound > 0).map((it) => it.mediaId)].filter(Boolean));
     const dropSound = overBudget(Object.entries(bufs).filter(([, v]) => v?.buffer), { keep: soundIds, budget: AUDIO_BUDGET, sizeOf: (v) => audioBytes(v.buffer) });
     if (dropSound.length)

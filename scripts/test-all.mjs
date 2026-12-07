@@ -45,6 +45,7 @@ const E2E = [
   ['forecast-m1', false], ['forecast-m2', false], ['forecast-m3', false], ['forecast-m4', false], ['forecast-m5', false], ['forecast-m6', true], ['forecast-seo', false],
   ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true],
   ['hires-export', true],
+  ['render-overlap', false],
   ['group-layers', true],
   ['video-large', true],
   ['outbreak-replay', true], ['warnings-frame', true], ['tornado-replay', true],
