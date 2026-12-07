@@ -360,6 +360,53 @@ export function createReplay(data, settings = {}) {
       if (reports.length) rows.push({ kind: 'report', label: 'Preliminary tornado report' });
       return rows;
     },
+    // Where every piece of the loaded data came from (docs/data-provenance.md), kept with the
+    // project whether or not the visible credit is shown or a layer is on: the visible credit is
+    // the user's choice, this record isn't. Sources, the products each warning was read from, when
+    // it was loaded, what's missing and what this app computed rather than read. Plain JSON.
+    provenance() {
+      const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+      const scanMissing = [...(data.missing || []), ...(site ? site.missing() : [])].filter((x) => x.what === 'radar scan');
+      const te = data.tornadoEvent;
+      return {
+        format: 'ws-provenance',
+        version: 1,
+        loadedAt: iso(data.loaded),
+        // An event still filling in at the archive: what's here is as of loadedAt.
+        archiveAsOf: data.ongoing ? iso(data.loaded) : null,
+        range: data.range ? { start: iso(data.range.start), end: iso(data.range.end) } : null,
+        sources: [
+          {
+            id: 'warnings',
+            data: 'NWS warnings and their statements (VTEC)',
+            publisher: 'National Weather Service',
+            via: 'Iowa Environmental Mesonet VTEC archive (mesonet.agron.iastate.edu)',
+            shown: !!S.layers.warnings,
+            // Each warning by its canonical key, with the products (issuance and statements) read.
+            warnings: lives.map((l) => ({ key: l.key, products: l.steps.map((s) => s.product).filter(Boolean), ...(l.partial ? { partial: true } : {}) })),
+          },
+          site
+            ? { id: 'radar', data: `NOAA NEXRAD ${site.level3 ? 'Level III' : 'Level II'}, ${site.site.icao}`, publisher: 'NOAA National Weather Service', via: 'NOAA NEXRAD archive on AWS (Unidata)', shown: !!S.layers.radar, scansMissing: scanMissing.length }
+            : still
+              ? null
+              : { id: 'radar', data: 'NEXRAD base reflectivity national composite (N0Q), every 5 minutes', publisher: 'NOAA National Weather Service', via: 'Iowa Environmental Mesonet radar archive', shown: !!S.layers.radar, scans: (data.scans || []).length, scansMissing: scanMissing.length },
+          reports.length ? { id: 'reports', data: 'NWS local storm reports (preliminary)', publisher: 'National Weather Service', via: 'Iowa Environmental Mesonet LSR archive', shown: !!S.layers.reports, count: reports.length } : null,
+          te?.sources?.length ? { id: 'facts', data: 'Event facts', sources: te.sources.map((x) => ({ label: x.label, ...(x.url ? { url: x.url } : {}) })) } : null,
+        ].filter(Boolean),
+        // Computed here from the sources above, not read from them.
+        derived: [
+          'warnings in effect at each moment, and the counts, from the VTEC times of each issuance and statement',
+          'observed, PDS and emergency counts from the tags each statement carried at its time',
+          ...(data.storm ? ['the storm: warnings chained by overlap in place and time (stormChain), not an NWS grouping'] : []),
+          ...(data.event && !data.frame ? ['the event: warnings grouped by place and time (clusters), not an NWS grouping'] : []),
+        ],
+        gaps: {
+          radarScans: scanMissing.length,
+          warningsFromIssuanceOnly: lives.filter((l) => l.partial).map((l) => l.key),
+          warningsNotLoaded: (data.missing || []).filter((x) => x.what === 'warnings').map((x) => ({ side: x.side, from: iso(x.from), to: iso(x.to) })),
+        },
+      };
+    },
     // Exactly what's drawn, for the credit.
     credit() {
       const parts = [];

@@ -831,6 +831,9 @@ atest('December 5, 2026 (Central, midnight to midnight): every warning issued th
   assert.equal(new Set(d.lives.map((l) => l.key)).size, d.lives.length);
   const r = createReplay(d, { layers: { radar: false, reports: false } });
   assert.equal(r.still, true);
+  const pf = r.provenance();
+  assert.deepEqual(pf.sources.map((x) => x.id), ['warnings'], 'a time frame draws no radar: none recorded');
+  assert.equal(pf.sources[0].warnings.length, want.length);
   assert.equal(r.words('total', 0), String(want.length));
   assert.equal(r.words('frame', 0), 'Saturday, December 5, 2026, midnight to midnight CST');
   assert.equal(r.words('frameLine', 0), 'Saturday, midnight to midnight CST');
@@ -1008,6 +1011,16 @@ test('focusing the storm: counts its warning only, draws the neighbor, keeps its
   assert.equal(rp.stats(1e9).observed, 1);
   assert.equal(stormPlace(rp), 'Siloam Springs, AR');
   assert.match(rp.words('note', 1e9), /other warnings nearby are shown, not counted/);
+  // Provenance (docs/data-provenance.md): every loaded warning with the products it was read from,
+  // the sources, the derived storm chain; kept whether or not the layers or the credit are shown.
+  const pv = JSON.parse(JSON.stringify(createReplay(f, { layers: { warnings: false, radar: false, reports: false } }).provenance()));
+  assert.equal(pv.format, 'ws-provenance');
+  const w = pv.sources.find((x) => x.id === 'warnings');
+  assert.equal(w.shown, false, 'recorded though not shown');
+  assert.ok(w.warnings.some((x) => x.key === k && x.products.length >= 1 && x.products.every((p) => /^\d{12}-K\w{3}-/.test(p))), JSON.stringify(w.warnings.find((x) => x.key === k)));
+  assert.equal(pv.sources.find((x) => x.id === 'reports').count, 1);
+  assert.equal(pv.sources.find((x) => x.id === 'radar').scans, 1);
+  assert.ok(pv.derived.some((x) => /stormChain/.test(x)));
 });
 
 // ---------- An outbreak followed across days (loadEvent). The saved warnings (real IEM records)

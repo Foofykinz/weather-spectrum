@@ -114,6 +114,10 @@ try {
   await b.sleep(1800);
   const stored = await b.eval(`import('/src/studio/projects.js').then((m) => m.listProjects()).then((l) => l.length)`);
   ok(`the project is saved (${stored})`, stored >= 1, (await b.eval(`document.body.innerText`)).split('\n').filter((x) => /save/i.test(x)).slice(0, 6).join(' | '));
+  // ...with where its data came from (docs/data-provenance.md): the warnings and the products read.
+  const pv = await b.eval(`import('/src/studio/projects.js').then(async (m) => { const l = await m.listProjects(); const p = await m.getProject(l.sort((a, b) => b.updated - a.updated)[0].id); const w = p.provenance?.sources?.find((s) => s.id === 'warnings'); return JSON.stringify({ format: p.provenance?.format, n: w?.warnings?.length || 0, pds: w?.warnings?.find((x) => x.key === 'KOUN.TO.W.0106.2026')?.products?.length || 0, ids: p.provenance?.sources?.map((s) => s.id) }); })`);
+  const pvj = JSON.parse(pv);
+  ok(`the saved project records its data's provenance (${pvj.n} warnings, ${pvj.ids})`, pvj.format === 'ws-provenance' && pvj.n > 50 && pvj.pds >= 2 && pvj.ids.includes('radar'), pv);
   const before = await comp();
   await b.goto(`${BASE}/studio`);
   await b.waitFor(`[...document.querySelectorAll('button')].some((x) => x.textContent.trim() === 'Projects')`, 30000);

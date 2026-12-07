@@ -3519,6 +3519,9 @@ function StudioEditor({ initial = null }) {
         label: labelNow,
         state: decodeSnapshot(snapNow),
         preview: projectPreview(),
+        // Where a replay's data came from (docs/data-provenance.md), whatever the visible credit
+        // says or whether it's shown: kept with the project, outside its state.
+        ...(replay?.provenance ? { provenance: replay.provenance() } : {}),
       },
       { expectRev }
     );

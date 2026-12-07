@@ -124,6 +124,10 @@ test('one radar: the scan at or before the moment, its product, a switch to CC a
   assert.equal(rp.words('scan', 0), 'KINX: no scan yet');
   assert.equal(rp.mapData(el, at('2026-12-06T06:31:00Z')).radar.details.id, 'c1');
   assert.equal(rp.words('scan', 0), 'KINX correlation coefficient 12:30 AM CST');
+  // Provenance names the site radar and the scan it couldn't read.
+  const r = rp.provenance().sources.find((x) => x.id === 'radar');
+  assert.equal(r.data, 'NOAA NEXRAD Level III, KINX');
+  assert.equal(r.scansMissing, 1);
 });
 test('one radar: the credit names the radar and the facts sources, and the scan it could not read', () => {
   const rp = createReplay(siloamData(fakeSite({ ref: [] })), {});
