@@ -11,6 +11,10 @@ import { pathToFileURL } from 'node:url';
 
 const root = process.cwd();
 const dist = join(root, 'dist');
+// React's production server renderer (react-dom/server is loaded from node_modules and picks its
+// build from NODE_ENV). Without this the development build wrote a debugging message and a stack
+// trace, with this machine's file paths, into every page with a part that loads in the browser.
+process.env.NODE_ENV = 'production';
 const { render, allPages, headTags } = await import(pathToFileURL(join(root, 'dist-ssr', 'entry-server.js')).href);
 
 const template = readFileSync(join(dist, 'index.html'), 'utf8')

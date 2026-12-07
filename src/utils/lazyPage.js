@@ -24,4 +24,11 @@ export function loadFresh(load) {
   });
 }
 
-export const lazyPage = (load) => lazy(() => loadFresh(load));
+// On the server (the build's prerender, scripts/prerender.mjs) a lazy part is never loaded: the
+// static HTML has its loading fallback either way (renderToString doesn't wait for it), and these
+// parts are browser-only. Loading them in Node evaluated Leaflet, which needs a window; when two
+// pages shared that failing import, Node reported it as an unhandled rejection and the build
+// failed after every page was written (from d258772). A promise that never settles keeps the
+// fallback and holds nothing open.
+const SERVER = typeof window === 'undefined';
+export const lazyPage = (load) => lazy(() => (SERVER ? new Promise(() => {}) : loadFresh(load)));
