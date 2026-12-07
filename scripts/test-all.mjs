@@ -61,7 +61,10 @@ function runOne(name, argv, env = {}) {
       const sum = out.match(/(\d+) passed, (\d+) failed/g)?.pop();
       const passes = sum ? Number(sum.match(/^(\d+)/)[1]) : lines.filter((l) => /^PASS\b/.test(l)).length;
       const crashed = code !== 0 && fails.length === 0;
-      resolve({ name, ok: code === 0 && fails.length === 0, passes, fails: crashed ? [`exited with code ${code}: ${lines.filter(Boolean).slice(-3).join(' | ')}`] : fails, s: Math.round((Date.now() - t0) / 1000) });
+      // A suite whose own packages aren't installed (glm-worker): say which install it needs.
+      const missing = crashed && out.includes('ERR_MODULE_NOT_FOUND') && argv[0].includes('/') && !argv[0].startsWith('scripts/') ? argv[0].split('/')[0] : null;
+      const why = missing ? `its packages aren't installed: npm ci --prefix ${missing}` : `exited with code ${code}: ${lines.filter(Boolean).slice(-3).join(' | ')}`;
+      resolve({ name, ok: code === 0 && fails.length === 0, passes, fails: crashed ? [why] : fails, s: Math.round((Date.now() - t0) / 1000) });
     });
   });
 }

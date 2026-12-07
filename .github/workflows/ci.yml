@@ -34,8 +34,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      # The GLM Worker's tests (in test-all) import its own packages.
+      - run: npm ci --prefix glm-worker
       # Every unit suite in parallel (stats, composition, studio, forecast, radar, entitlements,
-      # outbreak, tornado, live, worker). The SPC raw-file checks need the csv files: run those
+      # outbreak, tornado, live, worker, glm-worker). The SPC raw-file checks need the csv files: run those
       # locally before a statistics rebuild (node scripts/test-all.mjs --spc <folder>).
       - run: node scripts/test-all.mjs
       # Every served JSON file parses; statistics files agree with their index and the code's format.
