@@ -10,7 +10,7 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 2 | Replay reliability | done (4821a56); browser suites rerun on a clean tree December 7 (below) |
 | 3 | Live data resilience | warnings/watches (01d025e), deadlines (6faea30), Level II chunks (f710e75), provider inventory (docs/data-providers.md) and the last three bare requests done |
 | 5 | Data integrity | canonical warning identity (335a3c5), VTEC edge-case tests, provenance contract (docs/data-provenance.md) done |
-| 1 | CI and release engineering | prepared, not enabled (3a676c4); the build itself fixed (26e0d34) |
+| 1 | CI and release engineering | on since the December 7 push (owner's go-ahead); green from 4ceee03 after four fixes found by its first runs (below); branch protection is the owner's |
 | 8 | Application security | notification Worker (1f51c9f), admin panel (efadf77), CSP report-only with no violations (74ea6b7, ff2ea28), audit + Vite 8 investigation (docs/vite-upgrade.md) done; enforcing the CSP and the Vite upgrade are owner decisions |
 | 7 | GLM lightning | Worker (c158f63) and browser store (0d61840) done |
 | 4, 9, 11, 12, 6, 10, 13, 14, 15 | | not started |
@@ -122,16 +122,34 @@ The damage survey service (in the statistics store, which passed its own plain f
 
 The check failed (3.14%, then 9.15%) after the M5 work. Two causes, neither from M5. The test painted the preview once with drawAt, and Studio's own redraws then painted the timeline's time (0 after reopening), so it compared the file at 6.5 s with the replay's start: the test now seeks the timeline, and saves both pictures when they differ. With the same moment on both, the file was missing one map imagery tile: an Outbreak Replay export waited for each frame's radar scan but not for the imagery of a new view, and the replay's moving camera isn't among the views gathered before an export. A frame with imagery still on its way now waits for it (15 s at most) and is drawn again; loaded frames don't wait. After: 37/37, the tile present, 2.90% (video compression and radar edges). The export of a 10 s replay takes about 8 minutes (496 s), as in the runs before the fix (suite 513 to 549 s), nearly all of it radar tiles from IEM: an M9 item.
 
+### December 7: pushed; CI's first runs
+
+The owner said push. main was rebased onto origin (d258772 and the local 53f149a are the same patch) and pushed as e94551e, which also turned CI on. Cloudflare Pages: d258772's deploy had failed (confirmed in the deployment list), so the live site had stayed on 88576a4; e94551e and every push since deployed.
+
+CI's first runs found, all fixed and pushed:
+
+- The unit and browser jobs didn't install glm-worker's packages (e23834d, 8f3de1b). test-all now names the install a suite needs.
+- 16 browser suites gave Chrome a Windows download path, and forecast-m5 a Windows upload path: on Linux every check that saves or opens a file failed (8f3de1b, 8723cce).
+- forecast-m4's "left out of the image" check read one pixel at an area's average point, outside a curved area; it had failed since it was written. The app was right (28.7% of the map differs). Whole-map comparison now (8f3de1b).
+- forecast-m4's reference layers vanished in CI: a fresh Vite dev server found bz2 late and reloaded the page. bz2 is bundled at startup now (4ceee03); reproduced with an empty cache and passing after.
+
+CI run 47825252371: all six jobs pass.
+
+### December 7: Outbreak Replay export time (M9 finding)
+
+Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 301 frames, 502 s: radar scans 463 s, drawing 31 s, map imagery 6 s, encoding 1 s. 14,038 radar tiles, about 47 a frame, none failed or retried: about 30 tiles a second from IEM. Downloading ahead was tried and changed nothing. Shortening it means fewer tiles (a coarser level, or frames sharing a scan): a picture-quality decision for the owner.
+
 ## Owner decisions needed
 
-1. Push the commits (CI only runs once pushed) and turn on branch protection requiring ci.
+1. Turn on branch protection requiring ci (CI runs and is green).
 2. Deploy the notification Worker, then set ALLOW_LEGACY_ADMIN_PASSWORD=false once the admin panel signs in with sessions only, and rotate ADMIN_PASSWORD afterwards.
 3. Deploy the GLM Worker.
 4. The census lookup's future (it calls a free Census service limited to one request a second).
 5. Vite upgrade (docs/vite-upgrade.md: recommended as its own change, after the internet suites on the upgraded tree).
 6. Enforcing the Content-Security-Policy (docs/csp.md), after a period of report-only in production with a report endpoint.
 7. Whether a saved video or image should carry the provenance record too (today it's in the saved project only; docs/data-provenance.md).
+8. Outbreak Replay export time (about 8 minutes for 10 s): keep the sharpness, or accept a coarser radar level or shared scans for speed.
 
 ## Commits
 
-4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
+4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
