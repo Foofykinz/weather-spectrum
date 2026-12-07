@@ -15,7 +15,8 @@ Kept as the work goes, so it can resume after an interruption. Plan: docs/produc
 | 7 | GLM lightning | Worker (c158f63) and browser store (0d61840) done |
 | 6 | Scientific regression corpus | radar corpus against MetPy (ef1f611, docs/regression-corpus.md); ZDR readout fix it found (6d83850) |
 | 4 | Local Data Gateway | built and tested, not deployed (799905e, docs/data-gateway.md); the browser client falls back to direct requests and isn't wired into a feature until the gateway is deployed |
-| 9, 11, 12, 10, 13, 14, 15 | | not started |
+| 9 | Memory and performance | done (6b66f6b budgets, 27136a6 encoder, 68a810e GPU context loss; docs/memory-performance.md): budgets follow the device's memory (tile cache 153 -> 74 MB at 2 GB, measured), encoder stall deadline and cleanup, lost GPU context restored or drawn on the CPU |
+| 11, 12, 10, 13, 14, 15 | | not started |
 
 The December 6 src/ hold (another session's temporary archive.js) ended that evening; src/ work done meanwhile in a separate worktree was fast-forwarded onto main.
 
@@ -155,4 +156,4 @@ Measured (5588e8f, development and tests only): a 10 s replay of December 5-6, 3
 
 ## Commits
 
-4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 6d83850, ef1f611 (M6); 799905e (M4); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b, bc18f53 (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
+4821a56 (M2); 6faea30, 01d025e, f710e75 (M3); 3a676c4, 4fe4e20 (M1); 1f51c9f, 74ea6b7, ff2ea28, efadf77, 031adad (M8); c158f63, 0d61840 (M7); 335a3c5 (M5); 8780c28 (M5 provenance); 6d6a4d5 (M3 deadlines); aee8139 (export imagery wait); e23834d, 8f3de1b, 8723cce, 4ceee03 (CI on Linux); 5588e8f (export timing); 6d83850, ef1f611 (M6); 799905e (M4); 6b66f6b, 27136a6, 68a810e (M9); 26e0d34, 97e890b, 4843d08 (build); 157878d, 07e7a4b, bc18f53, 038ee6f (this document). e2e7436, 53f149a, d258772 and fcd111c are other sessions'.
