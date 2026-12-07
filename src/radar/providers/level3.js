@@ -257,5 +257,5 @@ export function probeLevel3(details, lat, lon) {
   const scaler = r.scaler || (r.scaler = makeScaler(r));
   const flag = scaler.flag(level);
   if (flag) return { ...base, status: flag };
-  return { ...base, status: 'value', value: scaler.value(level), topped: scaler.topped(level), level, radialStart: r.starts[rad], bin };
+  return { ...base, status: 'value', value: scaler.value(level), topped: scaler.topped(level), limit: scaler.limit(level), level, radialStart: r.starts[rad], bin };
 }

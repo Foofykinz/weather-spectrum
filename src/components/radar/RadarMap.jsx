@@ -553,7 +553,8 @@ function ValueProbe({ product, details }) {
         const where = `${r.groundKm.toFixed(1)} km at ${r.azimuth.toFixed(0)}° from radar`;
         let main;
         if (r.status === 'value') {
-          main = `<b>${product.probeFormat(r.value)}</b>`;
+          // (At the end of an 8-bit range: the value there or beyond.)
+          main = `<b>${product.probeFormat(r.value)}${r.limit === 'at-or-above' ? ' or more' : r.limit === 'at-or-below' ? ' or less' : ''}</b>`;
           if (r.topped) main += '<br>Topped: echo continues above the highest scanned tilt, so the true top may be higher';
         } else if (r.status === 'below-threshold') main = 'No data (below signal threshold)';
         else if (r.status === 'range-folded') main = 'Range folded (no reliable value)';
