@@ -20,6 +20,7 @@
 // are held (not let go for others) until the next frame starts (release()).
 
 import { deadline } from '../../utils/fetchTimeout.js';
+import { OUTBREAK_TILE_BUDGET, OUTBREAK_DECODED } from '../budget.js';
 import { backoff, retryAfterMs, retryable, sleep, raceSignal } from '../../utils/retry.js';
 
 const BASE = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-';
@@ -77,8 +78,8 @@ export const tileWorld = ({ z, x, y }) => {
 // cooldown: how long a failed tile counts as missing before it is asked for again.
 export function createRadar({
   scans,
-  blobBudget = 160e6,
-  decoded = 320,
+  blobBudget = OUTBREAK_TILE_BUDGET, // 160 MB on a computer, less on a phone (budget.js)
+  decoded = OUTBREAK_DECODED, // 320 on a computer, at least 128
   parallel = 8,
   fetcher = (u, o) => fetch(u, o),
   decode = (blob) => createImageBitmap(blob),

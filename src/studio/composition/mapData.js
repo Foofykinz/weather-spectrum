@@ -12,11 +12,11 @@
 //   .refresh() .status(key) .bytes()
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
-import { overBudget, referenceBytes } from '../budget.js';
+import { overBudget, referenceBytes, MAP_DATA_BUDGET } from '../budget.js';
 
 const RETRY_MS = [15e3, 60e3, 240e3];
 
-export function createMapData({ load, keyOf = (id) => id, onChange = () => {}, timeoutMs = 45e3, budget = 96e6, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms) }) {
+export function createMapData({ load, keyOf = (id) => id, onChange = () => {}, timeoutMs = 45e3, budget = MAP_DATA_BUDGET, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms) }) {
   const entries = new Map(); // key -> { status, data, error, tries, gen, nextTry }  (least recently used first)
   let gen = 0;
   const touch = (key) => {

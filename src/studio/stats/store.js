@@ -3,7 +3,7 @@
 //
 // Memory: the summaries (one per hazard, about 1 to 1.5 MB of text each) stay
 // once loaded; a year's records are kept least recently used first within a
-// budget (default 48 MB, estimated as 2.5 bytes per byte of text); outlines
+// budget (default 48 MB on a computer, less on a phone: budget.js; estimated as 2.5 bytes per byte of text); outlines
 // (states, counties) stay once loaded. Nothing is loaded until a statistic asks.
 // The budget bounds what this cache keeps between statistics. It is not a limit
 // on the page's memory: a statistic or map being computed holds what it reads
@@ -24,6 +24,7 @@ import { runQuery, normalizeQuery } from './query.js';
 import { AGG_FORMAT } from './agg.js';
 import { loadPrelimTornadoes, PRELIM_SOURCE } from './prelim.js';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
+import { STATS_BUDGET } from '../budget.js';
 
 // Preliminary tornado years are read again after this long (the surveys keep coming in).
 const PRELIM_TTL = 30 * 60e3;
@@ -33,7 +34,7 @@ export const UPDATING =
   'The statistics records are being updated (files of two versions were found). Try again in a few minutes.';
 
 // prelim: read the years after the final records from the NWS damage surveys (tornadoes; prelim.js).
-export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fetch(u, o), budget = 48e6, onLoad = null, prelim = true, now = () => Date.now() } = {}) {
+export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fetch(u, o), budget = STATS_BUDGET, onLoad = null, prelim = true, now = () => Date.now() } = {}) {
   let indexP = null;
   let cubes = new Map();
   let years = new Map(); // `${h}|${y}` -> { p, bytes }

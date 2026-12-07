@@ -26,7 +26,7 @@ import { createMapRenderer, FONT, loadCities } from '../canvas.js';
 import { camForBox, lonLatToFrame } from '../projection.js';
 import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
 import { hiddenSet } from './geometry.js';
-import { overBudget } from '../budget.js';
+import { overBudget, MAP_PANEL_BUDGET } from '../budget.js';
 import { windowAt, poseAt, posedBox } from './animate.js';
 import { drawStatElement, drawStatLegend } from '../stats/draw.js';
 
@@ -638,7 +638,7 @@ function drawLegacyText(ctx, text, b, st, family, sk) {
 // createMapPanels({ states: () => world state outlines, data: (el) => { layers, radar, outlines, points, tags } | null,
 //   accent, budget }) -> { ready(), draw(ctx, el, box, rc), sweep(usedIds, presentIds), bytes(), count(), dispose() }
 // ready(): what labels need (city names); wait for it before an export.
-export function createMapPanels({ states, data = () => null, accent = '#38bdf8', budget = 160e6 }) {
+export function createMapPanels({ states, data = () => null, accent = '#38bdf8', budget = MAP_PANEL_BUDGET }) {
   const panels = new Map(); // element id -> { key, draw, bytes }
   // backdrop: the panel's basemap, or what its data puts under it (a satellite picture).
   const keyOf = (el, backdrop) => `${backdrop}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}|${el.map.cityScale ?? 1}|${el.map.cityThin ?? 1}`;
