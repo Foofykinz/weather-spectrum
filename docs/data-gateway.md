@@ -70,7 +70,7 @@ Adding a source means adding an adapter (URL, parameter checks, freshness, shape
 | The current SPC outlooks everywhere `src/broadcast/spc.js` is used (broadcast screens, Studio outlook, forecast references): categorical days 1-3, tornado/wind/hail day 1 | `spc-outlook` |
 
 **Not through it, and why:**
-- Broadcast wind/winter alerts (`zoneAlerts.js`) ask the NWS for only those event types; the gateway's `nws-alerts` is every alert (2.2 MB against 0.27 MB for the filtered answer, measured December 7), so every viewer would download more.
+- The broadcast's alert lists (warnings, watches, and the wind/winter alerts in `zoneAlerts.js`) ask the NWS for only those event types; the gateway's `nws-alerts` is every alert (2.2 MB against 0.27 MB for the filtered answer, measured December 7), so every viewer would download more.
 - Live Level III radar (`latestKey`): the gateway keeps the current hour's listing for a minute, which would show a new scan up to a minute later. The S3 archive doesn't rate-limit like the NWS does, so the trade isn't worth it.
 - Warnings (`sbw.py`, `sbw_interval` with `ph=TO&only_new`) and archived outlooks use URLs or parameters the adapters don't accept. Adding them means new adapter parameters, with tests.
 
@@ -96,6 +96,8 @@ From developers.cloudflare.com, Workers pricing (updated 2026-12-03) and limits 
 ## Deploying
 
 Deployed December 7, 2026 (version 4cb194f9) with `npx wrangler deploy` from `gateway-worker/`. Every adapter, a bundle, a 404, a 400 and CORS (allowed for the site, not for another origin) were checked against the deployed address the same day. SPC answered the gateway's first day 1 categorical request with a 502 and the next one normally: the case the fallback is for. To redeploy after a change: `cd gateway-worker && npx wrangler deploy`. To stop the site using it without a redeploy of the gateway: build with `VITE_DATA_GATEWAY=off`.
+
+On the live site the same day, `/broadcast?outlook=1` took all six current outlook files (categorical days 1-3; tornado, wind, hail day 1) from the gateway and drew the outlook; the page could read the gateway (content policy and CORS both allow it).
 
 The original steps, for reference:
 
