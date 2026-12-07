@@ -31,8 +31,16 @@
 //
 // Usage: node scripts/build-stats.mjs <folder with the three csv files>
 // Optional: STATS_VERSION (default spc-<LAST>-<file date>).
+//
+// Tornadoes from Tornado Spectrum's database (the same SPC release), instead of the tornado CSV:
+//   TORNADO_EXPORT=<folder> node scripts/build-stats.mjs <folder with the hail and wind csv files>
+// The folder is written by tornado-spectrum/workers/tornado-data/scripts/export-studio.mjs
+// (manifest.json and ev/tornado/<year>.json). It is used only if its release equals VERSION and
+// every file matches the SHA-256 in its manifest; otherwise the build stops. Built December 7, 2026,
+// the export was byte-identical to the files this script writes from the CSV (all 76 years).
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, statSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { feature } from 'topojson-client';
 import { emptyAgg, addTornado, addHail, addWind, mergeAgg, encodeAgg, AGG_FORMAT } from '../src/studio/stats/agg.js';
@@ -71,9 +79,26 @@ const push = (h, y, row) => {
   byYear[h].get(y).push(row);
 };
 
+// ---- tornadoes from Tornado Spectrum's database export (TORNADO_EXPORT), checked before use
+const TORNADO_EXPORT = process.env.TORNADO_EXPORT;
+function readTornadoExport(dir) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  if (manifest.release !== VERSION) throw new Error(`Tornado export is release ${manifest.release}, this build is ${VERSION}`);
+  for (const [file, hash] of Object.entries(manifest.files)) {
+    const body = readFileSync(join(dir, file), 'utf8');
+    if (createHash('sha256').update(body).digest('hex') !== hash) throw new Error(`Tornado export file ${file} does not match its manifest`);
+    const { v, hazard, year, rows } = JSON.parse(body);
+    if (v !== VERSION || hazard !== 'tornado') throw new Error(`Tornado export file ${file} is ${v} ${hazard}`);
+    for (const row of rows) push('tornado', year, row);
+  }
+  Object.assign(notes.tornado, manifest.notes);
+  console.log(`tornadoes from ${dir}: ${manifest.records} records, release ${manifest.release}`);
+}
+
 // ---- tornadoes: whole-track records (sg 1), their per-state segments (sg 2, same year, number and date),
 // and continuation records (sg -9: counties past the fourth, for the segment of their state)
-{
+if (TORNADO_EXPORT) readTornadoExport(TORNADO_EXPORT);
+else {
   const whole = new Map(); // `${yr}|${om}` -> [tornado, ...] (numbers repeat in a few years)
   const list = [];
   let tzOther = 0;
@@ -302,6 +327,7 @@ writeFileSync(
         url: 'https://www.spc.noaa.gov/wcm/',
         files: Object.values(FILES),
         updated: SPC_DATE,
+        ...(TORNADO_EXPORT ? { tornadoes: `Tornado Spectrum's tornado database, release ${VERSION} (the same SPC file)` } : {}),
       },
       coverage,
       notes,

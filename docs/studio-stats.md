@@ -25,6 +25,8 @@ Dataset version: `spc-2025-2026-04-24` (in `index.json`; every statistic carries
 
 Field definitions follow SPC's `SPC_severe_database_description.pdf`.
 
+**Tornadoes from Tornado Spectrum's database.** Tornado Spectrum keeps the same SPC file in its tornado database (D1 `tornado-spectrum-db`; tornado-spectrum/docs/tornado-database-plan.md) and exports it in this format (tornado-spectrum/workers/tornado-data/scripts/export-studio.mjs). `TORNADO_EXPORT=<export folder> node scripts/build-stats.mjs <folder with the hail and wind csv files>` builds the tornado records from that export instead of the CSV: it refuses an export of another release or with a file that doesn't match its manifest's SHA-256, and `index.json` then names the database as the tornado source. Checked December 7, 2026 against the production database: the 76 exported year files were byte-identical to the ones built from the CSV, a full build with the export changed no file but `index.json` (its date and that source line), and test-stats passed 64 of 64. Without `TORNADO_EXPORT` the build reads the CSV as before.
+
 ## What's stored
 
 - `ev/<hazard>/<year>.json`: every record of a year, compact rows (fields in `agg.js`). Tornadoes keep their per-state segments with each state's rating, length, width, deaths, injuries and counties.

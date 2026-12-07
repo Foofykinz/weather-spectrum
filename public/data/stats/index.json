@@ -1,7 +1,7 @@
 {
  "version": "spc-2025-2026-04-24",
  "format": 2,
- "built": "2026-12-03",
+ "built": "2026-12-07",
  "source": {
   "name": "NOAA/NWS Storm Prediction Center Severe Weather Database",
   "url": "https://www.spc.noaa.gov/wcm/",
@@ -10,7 +10,8 @@
    "1955-2025_hail.csv",
    "1955-2025_wind.csv"
   ],
-  "updated": "2026-04-24"
+  "updated": "2026-04-24",
+  "tornadoes": "Tornado Spectrum's tornado database, release spc-2025-2026-04-24 (the same SPC file)"
  },
  "coverage": {
   "tornado": {
