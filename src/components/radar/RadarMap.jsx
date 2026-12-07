@@ -266,11 +266,15 @@ function RadarTiles({ spec, opacity, maxNativeZoom, attribution, onTileErrors })
   opacityRef.current = opacity;
   const errorCb = useRef(onTileErrors);
   errorCb.current = onTileErrors;
+  // Bumped when the GPU layer can't draw (its graphics context lost for good):
+  // the scan is then drawn again on the CPU.
+  const [glEpoch, setGlEpoch] = useState(0);
 
   useEffect(() => {
     if (!spec) return undefined;
     let errors = 0;
     const layer = createRadarLayer(spec, { opacity, maxNativeZoom, attribution });
+    if (layer instanceof GLRadarLayer) layer.once('glfailed', () => setGlEpoch((n) => n + 1));
     const previous = current.current;
     current.current = layer;
     mine.current.add(layer);
@@ -301,7 +305,7 @@ function RadarTiles({ spec, opacity, maxNativeZoom, attribution, onTileErrors })
       clearTimeout(t);
       sharpNow?.detach();
     };
-  }, [spec, map, maxNativeZoom, attribution]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [spec, map, maxNativeZoom, attribution, glEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (sharp.current) sharp.current.setOpacity(opacity);
@@ -365,6 +369,7 @@ function AnimationLayers({ specs, index, opacity, maxNativeZoom, attribution, on
   want.current = index;
   const opacityRef = useRef(opacity);
   opacityRef.current = opacity;
+  const [glEpoch, setGlEpoch] = useState(0); // as in RadarTiles: the GPU layer failed, draw on the CPU
   // Hold mode: show the wanted frame if it's whole, else keep the current one.
   const showWanted = () => {
     const l = layers.current[want.current];
@@ -384,6 +389,7 @@ function AnimationLayers({ specs, index, opacity, maxNativeZoom, attribution, on
   useEffect(() => {
     if (specs.every((s) => s.kind === 'canvas' && s.radial) && glRadarSupported()) {
       const l = new GLRadarLayer(specs.map((s) => s.radial), { pane: 'radar', opacity, attribution });
+      l.once('glfailed', () => setGlEpoch((n) => n + 1));
       l.once('load', () => {
         loadedCb.current?.(specs.length);
         shownCb.current?.(want.current);
@@ -441,7 +447,7 @@ function AnimationLayers({ specs, index, opacity, maxNativeZoom, attribution, on
       } else layers.current.forEach((l) => map.removeLayer(l));
       layers.current = [];
     };
-  }, [specs, map, maxNativeZoom, attribution]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [specs, map, maxNativeZoom, attribution, glEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (gpu.current) gpu.current.setIndex(index).setOpacity(opacity);

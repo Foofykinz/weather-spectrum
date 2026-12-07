@@ -48,7 +48,7 @@ const E2E = [
   ['group-layers', true],
   ['video-large', true],
   ['outbreak-replay', true], ['warnings-frame', true], ['tornado-replay', true],
-  ['admin-auth', false], ['radar-smoke', true], ['csp-report', true],
+  ['admin-auth', false], ['radar-smoke', true], ['radar-gl', true], ['csp-report', true],
 ];
 
 function runOne(name, argv, env = {}) {

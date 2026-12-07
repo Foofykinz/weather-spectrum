@@ -15,6 +15,7 @@
 
 import L from 'leaflet';
 import { buildLut } from '../level3/render';
+import { markGlUnavailable } from './support';
 
 const VERT = `#version 300 es
 void main() {
@@ -101,6 +102,9 @@ export { glRadarSupported } from './support';
 // (RadarMap showFrame); a blend shows two scans at once, which reads as ghost
 // echoes. A layer can still ask for one with the fadeMs option.
 const FADE_MS = 0;
+// How long a lost graphics context may take to come back before the radar is
+// drawn on the CPU instead.
+const RESTORE_MS = 5000;
 
 function compile(gl, type, src) {
   const s = gl.createShader(type);
@@ -123,6 +127,12 @@ export const GLRadarLayer = L.Layer.extend({
     return this.options.attribution;
   },
 
+  // The graphics context can be lost at any time (the GPU resets, a phone
+  // reclaims memory in the background, or the browser drops the oldest context
+  // when too many are open). Then: draw nothing, wait for it back and rebuild
+  // from the scans this layer holds; if it doesn't come back within
+  // RESTORE_MS, or can't be created at all, GPU drawing is marked unavailable
+  // and the layer fires 'glfailed' so its owner can redraw it on the CPU.
   onAdd(map) {
     const canvas = (this._canvas = L.DomUtil.create('canvas', 'ws-radar-gl'));
     canvas.style.position = 'absolute';
@@ -130,7 +140,64 @@ export const GLRadarLayer = L.Layer.extend({
     canvas.style.opacity = this.options.opacity;
     if (map._zoomAnimated) L.DomUtil.addClass(canvas, 'leaflet-zoom-animated');
     this.getPane().appendChild(canvas);
-    const gl = (this._gl = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false }));
+    this._onLost = (e) => {
+      e.preventDefault(); // allows the browser to restore it
+      this._lost = true;
+      cancelAnimationFrame(this._raf);
+      cancelAnimationFrame(this._fadeRaf);
+      this._raf = 0;
+      clearTimeout(this._lostTimer);
+      this._lostTimer = setTimeout(() => this._fail('the graphics context was lost and not restored'), RESTORE_MS);
+      this.fire('contextlost');
+    };
+    this._onRestored = () => {
+      clearTimeout(this._lostTimer);
+      this._lost = false;
+      try {
+        this._setup();
+      } catch (err) {
+        this._fail(err.message);
+        return;
+      }
+      this._redraw();
+      this.fire('contextrestored');
+      this._loadNow();
+    };
+    canvas.addEventListener('webglcontextlost', this._onLost);
+    canvas.addEventListener('webglcontextrestored', this._onRestored);
+    this._gl = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
+    if (!this._gl) return this._fail('no graphics context');
+    try {
+      this._setup();
+    } catch (err) {
+      // Lost while being set up: the restore rebuilds it (or the timer gives up).
+      if (!this._gl.isContextLost()) this._fail(err.message);
+      return undefined;
+    }
+    this._redraw();
+    setTimeout(() => this._loadNow(), 0);
+    return undefined;
+  },
+
+  _loadNow() {
+    if (this._loaded || !this._gl) return;
+    this._loaded = true;
+    this.fire('load');
+  },
+
+  _fail(reason) {
+    if (this._failed) return undefined;
+    this._failed = true;
+    clearTimeout(this._lostTimer);
+    markGlUnavailable(reason);
+    setTimeout(() => this.fire('glfailed', { reason }), 0);
+    return undefined;
+  },
+
+  // The program, its uniforms and every frame's textures: at the start, and
+  // again after a lost context comes back (everything on the GPU went with it).
+  _setup() {
+    const gl = this._gl;
     const prog = (this._prog = gl.createProgram());
     gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
     gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
@@ -142,13 +209,15 @@ export const GLRadarLayer = L.Layer.extend({
     }
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     this._frames = this._radials.map((r) => this._upload(r));
-    this._redraw();
-    setTimeout(() => this.fire('load'), 0);
   },
 
   onRemove() {
     cancelAnimationFrame(this._raf);
     cancelAnimationFrame(this._fadeRaf);
+    clearTimeout(this._lostTimer);
+    // Our own release below is not a loss to recover from.
+    this._canvas?.removeEventListener('webglcontextlost', this._onLost);
+    this._canvas?.removeEventListener('webglcontextrestored', this._onRestored);
     this._gl?.getExtension('WEBGL_lose_context')?.loseContext();
     this._canvas?.remove();
     this._canvas = this._gl = null;
@@ -174,7 +243,7 @@ export const GLRadarLayer = L.Layer.extend({
     this._fadeStart = performance.now();
     cancelAnimationFrame(this._fadeRaf);
     const tick = () => {
-      if (!this._gl) return;
+      if (!this._gl || this._lost) return;
       this._draw();
       if (this._mix() < 1) this._fadeRaf = requestAnimationFrame(tick);
     };
@@ -243,8 +312,8 @@ export const GLRadarLayer = L.Layer.extend({
 
   _draw() {
     const gl = this._gl;
-    const f = this._frames[this._index];
-    if (!gl || !f || !this._origin) return;
+    const f = this._frames?.[this._index];
+    if (!gl || this._lost || !f || !this._origin) return;
     const mix = this._mix();
     const p = mix < 1 ? this._frames[this._prev] || f : f;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
