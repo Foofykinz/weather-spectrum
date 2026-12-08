@@ -10,7 +10,7 @@ import { validateRemix } from '../src/studio/composition/remix/validate.js';
 import { viewIn, rectIn, weatherExtent, geoBounds } from '../src/studio/composition/remix/views.js';
 import { roleOf } from '../src/studio/composition/remix/roles.js';
 import { designWith, remixBatch, hasLibrary } from '../src/studio/composition/remix/remix.js';
-import { forecast, post } from './test-remix-fixtures.mjs';
+import { forecast, post, briefing } from './test-remix-fixtures.mjs';
 import { startsFor, applyStart, startOf, PLACEHOLDER } from '../src/studio/composition/library/starts.js';
 import { wireframe, wireDistance, DISTINCT } from '../src/studio/composition/remix/wireframe.js';
 import { startBatch, hasStarts } from '../src/studio/composition/remix/remix.js';
@@ -267,10 +267,14 @@ const WEATHER = { w: -101, e: -95, s: 34, n: 37.5 };
 const start = (doc, id, opts = {}) => applyStart(doc, SEV.find((d) => d.id === id), { weather: WEATHER, ...opts });
 const startEls = (doc) => ({ head: doc.elements.find((e) => e.startRole === 'headline'), desc: doc.elements.find((e) => e.startRole === 'description') });
 
-test('starting points: six for Severe risk, none for templates without them', () => {
+// (2026-12-08: the six approved for Severe risk were given to the other graphics; this test
+// checked that Rain totals had none, and now checks a template that still has none.)
+test('starting points: the six for every graphic made of template parts, none for templates without them', () => {
   assert.deepEqual(SEV.map((d) => d.id), ['clean', 'cinematic', 'contemporary', 'dramatic', 'minimalist', 'broadcast']);
-  assert.deepEqual(startsFor('pRain'), []);
-  assert.ok(hasStarts(post(), 'pSevere') && !hasStarts(post(), 'pRain') && !hasStarts(forecast(), 'pSevere'));
+  for (const t of ['pRain', 'pFlood', 'pSnow', 'pTemps', 'bAlerts', 'bThreat', 'bSat', 'bRadar', 'bTracks']) assert.equal(startsFor(t), SEV, t);
+  assert.deepEqual(startsFor('live'), []);
+  assert.deepEqual(startsFor('fSevere'), []);
+  assert.ok(hasStarts(post(), 'pSevere') && hasStarts(post(), 'pRain') && hasStarts(briefing(0), 'bAlerts') && !hasStarts(post(), 'live') && !hasStarts(forecast(), 'pSevere'));
 });
 
 test('starting points: placeholders added; the template words hidden (kept, bound), never deleted', () => {
@@ -374,11 +378,130 @@ test('starting points: Remix offers the others; Refine only after you moved thin
   assert.equal(remixBatch(doc, { template: 'pSevere', weather: WEATHER, source: 'recipes' }).source, 'recipes');
 });
 
-test('starting points: without the weather’s box the map keeps its own view', () => {
+// (2026-12-08: this test checked the map kept its view unchanged when the weather's box isn't
+// known. Now the map's own view is framed in the design's room for the weather (a full-frame
+// design would otherwise put it under the words), and stays put when designs are switched.)
+const contains = (a, b) => a.w <= b.w + 1e-6 && a.e >= b.e - 1e-6 && a.s <= b.s + 1e-6 && a.n >= b.n - 1e-6;
+test('starting points: without the weather’s box the map’s own view is framed in the room, and doesn’t drift', () => {
   const base = post();
+  const own = viewIn(base, base.elements.find((e) => e.type === 'map'), base.canvas.format);
+  for (const d of SEV) {
+    const { doc } = applyStart(base, d, {});
+    const map = doc.elements.find((e) => e.type === 'map');
+    assert.ok(contains(map.map.view, own), `${d.id}: the whole view still shows ${JSON.stringify(map.map.view)}`);
+    for (const f of shapesOf(doc)) {
+      const r = rectIn(viewIn(doc, map, f), own, boxIn(doc, map, f));
+      const L = d.shapes[f].map;
+      const room = L.room || L.box;
+      assert.ok(r && r.x >= room.x - 2 && r.y >= room.y - 2 && r.x + r.w <= room.x + room.w + 2 && r.y + r.h <= room.y + room.h + 2, `${d.id} ${f}: in the room ${JSON.stringify(r)}`);
+    }
+    // Switching away and back frames the same view.
+    const other = SEV.find((x) => x.id !== d.id);
+    const again = applyStart(applyStart(doc, other, {}).doc, d, {}).doc;
+    assert.deepEqual(again.elements.find((e) => e.type === 'map').map.view, map.map.view, `${d.id}: no drift`);
+  }
+  // A view you moved is the one framed next time.
   const { doc } = applyStart(base, SEV[0], {});
-  const map = doc.elements.find((e) => e.type === 'map');
-  assert.deepEqual(map.map.view, viewIn(base, base.elements.find((e) => e.type === 'map'), base.canvas.format));
+  const moved = { ...doc, elements: doc.elements.map((e) => (e.type === 'map' ? { ...e, map: { ...e.map, view: { w: -90, e: -80, s: 30, n: 36 } } } : e)) };
+  const next = applyStart(moved, SEV[1], {}).doc;
+  assert.ok(contains(next.elements.find((e) => e.type === 'map').map.view, { w: -90, e: -80, s: 30, n: 36 }));
+});
+
+// ---------- Starting points for the other graphics (2026-12-08)
+const shownKey = (doc) => doc.elements.find((e) => e.type === 'legend' && e.source?.template);
+test('starting points: a graphic read through its key (rain totals) shows it in every design, in every shape, on the frame', () => {
+  for (const d of SEV) {
+    const { doc, problems } = applyStart(post(), d, { template: 'pRain' });
+    assert.deepEqual(problems, []);
+    const key = shownKey(doc);
+    assert.ok(key && !key.hidden, `${d.id}: key shown`);
+    assert.equal(key.style.size, (d.styles.legend && d.styles.legend.size) || d.styles.key.size, d.id);
+    for (const f of shapesOf(doc)) {
+      const [W, H] = sizeIn(doc, f);
+      const b = boxIn(doc, key, f);
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= W && b.y + b.h <= H && b.h >= 36 && b.w >= 600, `${d.id} ${f} key ${JSON.stringify(b)}`);
+      // Not over the words.
+      for (const w of doc.elements.filter((e) => e.startRole)) {
+        const t = boxIn(doc, w, f);
+        const apart = b.x + b.w <= t.x || t.x + t.w <= b.x || b.y + b.h <= t.y || t.y + t.h <= b.y;
+        assert.ok(apart, `${d.id} ${f}: key clear of ${w.name}`);
+      }
+    }
+  }
+  // Severe risk keeps the approved designs: no key where the design has none.
+  assert.ok(shownKey(applyStart(post(), SEV[0], { template: 'pSevere' }).doc).hidden);
+});
+
+test('starting points: a briefing (a warning): title band hidden, key and facts in their keyed place, callouts on their map', () => {
+  const base = briefing(0);
+  for (const d of SEV) {
+    const { doc, problems } = applyStart(base, d, { template: 'bAlerts' });
+    assert.deepEqual(problems, []);
+    for (const e of doc.elements.filter((x) => ['Header band', 'Accent bar'].includes(x.name) || x.source?.template === 'subtitle')) assert.ok(e.hidden && e.startHidden, `${d.id} ${e.name}`);
+    // The warning's name is the headline, still bound to the alert.
+    const head = doc.elements.find((e) => e.startRole === 'headline');
+    assert.equal(head.source?.template, 'title', d.id);
+    assert.ok(!head.hidden && !doc.elements.some((e) => e.text === PLACEHOLDER.headline), d.id);
+    const key = shownKey(doc);
+    assert.ok(key && !key.hidden, `${d.id}: legend and facts shown`);
+    const map = doc.elements.find((e) => e.id === 'map');
+    const callout = doc.elements.find((e) => e.type === 'callout');
+    assert.ok(callout && !callout.hidden);
+    assert.ok(doc.elements.indexOf(callout) > doc.elements.indexOf(map), `${d.id}: callout drawn over its map`);
+    for (const f of shapesOf(doc)) {
+      const k = boxIn(doc, key, f);
+      assert.ok(k.h >= 90, `${d.id} ${f}: room for the facts (${k.h})`);
+      const m = boxIn(doc, map, f);
+      const c = boxIn(doc, callout, f);
+      assert.ok(c.x >= m.x - 0.5 && c.y >= m.y - 0.5 && c.x + c.w <= m.x + m.w + 0.5 && c.y + c.h <= m.y + m.h + 0.5, `${d.id} ${f}: callout on its map`);
+      // ...in the room the weather is framed in: clear of the key and its panel.
+      const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+      assert.ok(apart(c, k), `${d.id} ${f}: callout clear of the key`);
+      for (const w of doc.elements.filter((e) => e.startRole)) assert.ok(apart(c, boxIn(doc, w, f)), `${d.id} ${f}: callout clear of ${w.name}`);
+    }
+  }
+});
+
+test('starting points: graphics that aren’t a warning keep the placeholders', () => {
+  const { doc } = applyStart(briefing(0), SEV[0], { template: 'bTracks' });
+  assert.equal(doc.elements.find((e) => e.startRole === 'headline').text, PLACEHOLDER.headline);
+  assert.ok(doc.elements.find((e) => e.source?.template === 'title').hidden);
+});
+
+test('starting points: radar panels share the design’s map place; Satellite keeps its image', () => {
+  const { doc } = applyStart(briefing(2), SEV[0], { template: 'bRadar' });
+  const maps = doc.elements.filter((e) => e.type === 'map');
+  assert.equal(maps.length, 2);
+  for (const f of shapesOf(doc)) {
+    const box = SEV[0].shapes[f].keyed?.map || SEV[0].shapes[f].map.box;
+    const [a, b] = maps.map((m) => boxIn(doc, m, f));
+    const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+    assert.ok(apart, `${f}: panels side by side`);
+    for (const r of [a, b]) assert.ok(r.x >= box.x - 0.5 && r.y >= box.y - 0.5 && r.x + r.w <= box.x + box.w + 0.5 && r.y + r.h <= box.y + box.h + 0.5, `${f}: panel in the map place`);
+  }
+  const sat = briefing(0);
+  const basemap = sat.elements.find((e) => e.id === 'map').map.basemap;
+  const own = viewIn(sat, sat.elements.find((e) => e.id === 'map'), sat.canvas.format);
+  for (const d of SEV) {
+    const out = applyStart(sat, d, { template: 'bSat' }).doc;
+    const m = out.elements.find((e) => e.id === 'map');
+    assert.equal(m.map.basemap, basemap, d.id);
+    // The image fills the design's room: the room shows only what the template showed (no dark beyond its edge).
+    for (const f of shapesOf(out)) {
+      const L = d.styles.legend ? d.shapes[f].keyed : null; // (Satellite's facts show where the design has a key: its keyed place)
+      const room = (L && L.room) || d.shapes[f].map.room || d.shapes[f].map.box;
+      const r = rectIn(viewIn(out, m, f), own, boxIn(out, m, f));
+      assert.ok(r.x <= room.x + 1 && r.y <= room.y + 1 && r.x + r.w >= room.x + room.w - 1 && r.y + r.h >= room.y + room.h - 1, `${d.id} ${f}: room filled ${JSON.stringify(r)}`);
+    }
+  }
+});
+
+test('starting points: Remix passes the graphic’s needs on (a rain key in every alternative); the placeholders are the same parts in each', () => {
+  const { candidates } = startBatch(post(), { template: 'pRain' });
+  assert.equal(candidates.length, 6);
+  for (const c of candidates) assert.ok(!shownKey(c.doc).hidden, c.label);
+  const idsOf = (c) => c.doc.elements.filter((e) => !e.decor).map((e) => e.id).sort().join();
+  assert.equal(new Set(candidates.map(idsOf)).size, 1);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

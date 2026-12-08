@@ -2002,6 +2002,19 @@ function StudioEditor({ initial = null }) {
     return items;
   };
   // What a panel draws: areas, radar, and a satellite picture as its background.
+  // The band of a map left clear by what's drawn over it (a design's key panel, lower third,
+  // shades, words across it): the radar's label strip and color bar go there, not under them.
+  // Only covers across a good part of the map's width count; with none, the map's own box.
+  const clearBand = (box, covers) => {
+    let top = box.y;
+    let bot = box.y + box.h;
+    for (const o of covers || []) {
+      if (o.w < box.w * 0.3 || o.x >= box.x + box.w || o.x + o.w <= box.x) continue;
+      if (o.y + o.h / 2 > box.y + box.h / 2) bot = Math.min(bot, o.y);
+      else top = Math.max(top, o.y + o.h);
+    }
+    return bot - top >= Math.min(160, box.h) ? { x: box.x, y: top, w: box.w, h: bot - top } : box;
+  };
   const panelData = (el, rc, box) => {
     // An Outbreak Replay's map: radar, warnings and reports at this frame's moment.
     const rp = videoNow.current?.parts?.replay;
@@ -2017,7 +2030,7 @@ function StudioEditor({ initial = null }) {
         out.radar = { details: p.details };
         out.dim = 0.35;
         out.outlines = tp.outlines || [];
-        out.after = (ctx, cam, box) => p.after(ctx, box);
+        out.after = (ctx, cam, box) => p.after(ctx, clearBand(box, rc?.keepOut));
       }
     } else if (tp && (el.map.layers || []).some((l) => l.template)) {
       // The template's own weather areas (an outlook's rings): their opacity is the panel's to set.
@@ -6334,7 +6347,7 @@ function StudioEditor({ initial = null }) {
     } catch {
       return setMessage("The starting points couldn't load (a lost connection or a new version of the site). Reload the page and try again.");
     }
-    const { doc, problems } = applyStart(b.doc, design, { weather: b.weather });
+    const { doc, problems } = applyStart(b.doc, design, { weather: b.weather, template: b.template || template });
     if (!doc) return setMessage(problems[0]?.message || `${design.name} doesn't fit this piece.`);
     useRemix({ doc, label: design.name });
   };

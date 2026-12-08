@@ -126,7 +126,7 @@ Saving still **waits** in three cases, so the file isn't missing what you asked 
 
 ## S4: built into Studio (2026-12-08)
 
-The six approved designs are data in [library/severeStarts.js](../src/studio/composition/library/severeStarts.js), applied by [library/starts.js](../src/studio/composition/library/starts.js) (`applyStart`), which loads only when someone picks one.
+The six approved designs are data in [library/graphicStarts.js](../src/studio/composition/library/graphicStarts.js) (first named severeStarts.js), applied by [library/starts.js](../src/studio/composition/library/starts.js) (`applyStart`), which loads only when someone picks one.
 
 - **Where:** Graphics → Severe risk, in a "Starting points" section under Data (six buttons; the current one is highlighted), and in Remix, whose library option becomes "Starting points" for this graphic and shows the five others side by side.
 - **What a pick does:**
@@ -142,4 +142,36 @@ The six approved designs are data in [library/severeStarts.js](../src/studio/com
 - `scripts/e2e/composition-d.mjs`: the designs section starts from a clean browser profile (a crashed earlier run left saved designs behind).
 - `scripts/e2e/remix-proof.mjs`: the export check compares the PNG with the preview pixel for pixel at the export's size. It used to compare 240 px copies, which measured Chrome's resampler: the GPU-backed preview canvas and the decoded PNG downscale differently, and identical full-size pixels read 3.02% apart. Full size, they are identical; the threshold (2.5%) is unchanged.
 
-Next: the same approach for the other graphic types (prototype first), then S5 element library, S6 guided creation, S7 verification.
+## S4b: the six for the other graphics (2026-12-08)
+
+The owner approved the six and asked for them on the rest. They now apply to every graphic built from template parts: Rain totals, Flooding rain risk, Snow and ice chances, Highs and lows (posts), and Warnings & advisories, Severe threat, Satellite, Warning on radar, Tornado tracks (briefings). Same six looks, adapted where the data requires it ([startList.js](../src/studio/composition/library/startList.js) `PROFILES`):
+
+| Need | Graphics | What the designs do |
+|---|---|---|
+| The key is how the map is read | Rain, Flooding rain, Snow and ice, Warnings & advisories, Severe threat, Warning on radar, Tornado tracks | Every design shows the key (a briefing's key carries its facts: expiry, places, counts) in a designed **keyed place** per shape: a panel inset at the map's edge (Clean, Minimalist), in the foot shade (Dark Cinematic), a taller key card (Contemporary), a top shade (Dramatic), a taller key strip (Broadcast). The weather is framed in a room clear of it. A one-row key shrinks its panel to fit. Severe risk keeps the approved designs (a key only where the design has one). |
+| The alert's name is the headline | Warnings & advisories, Warning on radar | The template's title (the alert name, still bound) becomes the headline instead of "Headline here". |
+| The base map is the data | Satellite | The GOES image is never swapped, and it fills the design's room (cropped), with no dark beyond the image's edge. |
+
+Also, for every graphic:
+- A briefing's header band and accent bar are hidden the first time, like the title (still in Layers).
+- Callouts sit beside their place, in the room, clear of the key and the words (the first corner around the point that fits).
+- Radar panels share the design's map place (`paneRects`).
+- A map with no known weather box frames its own view in the design's room, recorded on the map (`startExtent`, `startView`) so switching designs never drifts. A view you moved, or the data reframed, is framed afresh.
+- Highs and lows now gives its cities' box as its weather extent (posts.js), and Satellite its region's box (briefing.js), so designs frame those rather than the template's whole view (a GOES picture's corners reach past the satellite's view: wide shapes showed the dark beyond it).
+- Remix's alternatives share the placeholders' ids (startBatch), so the headline and description are the same parts in every alternative (remix-proof's "same words and bindings" check found this).
+
+Fixes found while rendering:
+- **The radar's label strip and dBZ bar** were drawn at the map's edges, under a design's key panel or lower third. They now go in the band of the map left clear by what's drawn across it (Studio.jsx `clearBand`, from the renderer's `keepOut`). A map with nothing across it draws them where it always did (render parity 48/48, 0.000%).
+- **A post legend in a narrow box** (Broadcast 16:9's key panel with eight rainfall levels) ran past its box. drawPostLegend now also fits the widest row to the box's width. A legend that fits draws as before.
+
+Rendered and inspected (24 each: six designs in four shapes, picked through Studio's Starting points section, 1080 px): Rain totals, Snow and ice chances, Highs and lows, Warnings & advisories, Warning on radar, Tornado tracks, Satellite, Flooding rain risk (tomorrow: no areas today), Severe threat (SPC's archived Apr 27 2024 outlook: no tornado area today). No overflow, clipping or text under 16 px reported in any.
+
+Known limits:
+- Highs and lows: in narrow map places (9:16, Minimalist's block) the 24 badges crowd, as in the template's own 9:16.
+- Radar on Clean's light base map: the faint gray low returns read weakly.
+- Terrain imagery (Dramatic, Broadcast) has dark gaps along some coasts; that's the imagery, not the designs.
+- Custom forecasts, statistics graphics, Tornado warnings in a time frame and the videos don't have starting points yet (different documents: next).
+
+Test changes (reasons): `scripts/test-library.mjs` "six for Severe risk, none for templates without them" checked that Rain totals had none (now it has the six; a template without them is checked instead); "without the weather's box the map keeps its own view" now checks the view is framed in the design's room and doesn't drift (the behavior changed on purpose). Five new tests cover the keyed key, briefings and their callouts, warning headlines, radar panels and Satellite, and Remix (34 in all).
+
+Next: starting points for custom forecasts, statistics graphics and the videos; then S5 element library, S6 guided creation, S7 verification.

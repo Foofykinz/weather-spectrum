@@ -22,6 +22,7 @@ import { wireframe, wireDistance, DISTINCT } from './wireframe.js';
 import { validateRemix } from './validate.js';
 import { libraryFor, libraryDesign, applyLibraryDesign } from '../library/index.js';
 import { startsFor, startDesign, startOf, applyStart } from '../library/starts.js';
+import { newId } from '../document.js';
 
 export const LEVELS = [
   ['everything', 'Remix everything', 'A new layout and a new look'],
@@ -211,8 +212,10 @@ export function startBatch(doc, { level = 'everything', intensity = 'explore', l
   const list = intensity === 'refine' ? all.filter((d) => d.id === cur) : all.filter((d) => d.id !== cur);
   const candidates = [];
   const dropped = [];
+  // The placeholders a starting point adds are the same elements in every alternative.
+  const ids = { headline: newId('t'), description: newId('t') };
   for (const d of list) {
-    const { doc: next, problems } = applyStart(doc, d, { weather, locks: lk });
+    const { doc: next, problems } = applyStart(doc, d, { weather, locks: lk, template, ids });
     const key = `start:${d.id}:${level}`;
     if (!next || problems.length) {
       dropped.push({ key, problems });

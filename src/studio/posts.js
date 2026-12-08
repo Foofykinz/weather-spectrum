@@ -89,7 +89,8 @@ function postHeader(ctx, title, subtitle) {
 }
 
 // items: [{ color, label }] in one or two centered rows under the map.
-function legendRows(ctx, items, maxW = 1000) {
+// The legend's rows at maxW: how many, and the widest one's drawn width (as legend() lays them out).
+function legendLayout(ctx, items, maxW = 1000) {
   ctx.font = font(600, 28);
   const widths = items.map((it) => 36 + ctx.measureText(it.label).width + 26);
   const rows = [[]];
@@ -102,7 +103,7 @@ function legendRows(ctx, items, maxW = 1000) {
     rows[rows.length - 1].push(i);
     w += widths[i];
   });
-  return rows.length;
+  return { rows: rows.length, widest: Math.max(0, ...rows.map((row) => row.reduce((a, i) => a + widths[i], 0) - 26)) };
 }
 function legend(ctx, items, y = BELOW_Y + 46, maxW = 1000) {
   ctx.font = font(600, 28);
@@ -195,7 +196,12 @@ export function drawPostLegend(ctx, items, box, scale = 1) {
   // A key that wraps to more rows than its box holds comes down in size to fit (one row: as set).
   ctx.save();
   // The rows are as wide as the box: a smaller key fits more on each row.
-  const fits = (k) => (8 + legendRows(ctx, items, Math.max(1000, box.w / k)) * 44) * k <= box.h;
+  // ...and to the box's width: a row wider than a narrow box (a key panel beside the map) would run
+  // out of it (2026-12-08). A key that fits draws as it always has.
+  const fits = (k) => {
+    const L = legendLayout(ctx, items, Math.max(1000, box.w / k));
+    return (8 + L.rows * 44) * k <= box.h && L.widest * k <= box.w + 0.5;
+  };
   if (box.h > 0 && box.w > 0) while (scale > 0.3 && !fits(scale)) scale *= 0.95;
   ctx.restore();
   ctx.save();
@@ -485,7 +491,12 @@ export function buildTempsPost({ cities, asOf }, which, offset, opts) {
   const present = TEMP_COLORS.filter(([t], i) => picked.some((c) => c.temp >= t && (i === TEMP_COLORS.length - 1 || c.temp < TEMP_COLORS[i + 1][0])));
   const world = picked.map((c) => ({ ...c, at: toWorld([c.lon, c.lat]) }));
   const cam = usCam();
+  // The cities' own box, with room for their badges and names: what a design frames the map on.
+  const lons = picked.map((c) => c.lon);
+  const lats = picked.map((c) => c.lat);
+  const extent = { w: Math.min(...lons) - 1.5, e: Math.max(...lons) + 1.5, s: Math.min(...lats) - 1.5, n: Math.max(...lats) + 1.2 };
   return makePost({
+    extent,
     title: which === 'high' ? `Forecast highs ${/^(today|this afternoon)$/i.test(label) ? 'today' : label}` : `Forecast lows ${/tonight/i.test(label) ? 'tonight' : label.replace(/ Night$/, ' night')}`,
     subtitle: new Date(`${target}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' }),
     cityLabels: false,

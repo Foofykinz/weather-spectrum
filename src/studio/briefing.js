@@ -245,7 +245,7 @@ const areaBox = (cam, rings) => {
   return { x0, y0, x1, y1 };
 };
 
-// spec: { title, subtitle, color, layers, rings (lon/lat, the area), cam, callouts, legend, lines, credit, fileBase }
+// spec: { title, subtitle, color, layers, rings (lon/lat, the area), cam, callouts, legend, lines, credit, fileBase, extent (lon/lat box, optional) }
 function makeBriefing(spec, opts) {
   const drawMap = createMapRenderer(worldStates(opts.states), opts.accent || '#38bdf8', spec.backdrop || opts.backdrop);
   const callouts = spec.callouts || [];
@@ -282,7 +282,7 @@ function makeBriefing(spec, opts) {
     fileBase: spec.fileBase,
     preload: () => preloadBackdrop(spec.backdrop || opts.backdrop, [spec.cam]),
     // The same parts, for "Customize layout" (composition/convert.js briefingParts).
-    parts: { kind: 'briefing', title: spec.title, subtitle: spec.subtitle, color: spec.color, layers: spec.layers || [], paths: spec.paths || [], cam: spec.cam, callouts, legend: spec.legend || [], factLines: (spec.lines || []).filter(Boolean), credit: spec.credit, backdrop: spec.backdrop || null, postLines: spec.postLines || [] },
+    parts: { kind: 'briefing', title: spec.title, subtitle: spec.subtitle, color: spec.color, layers: spec.layers || [], paths: spec.paths || [], cam: spec.cam, callouts, legend: spec.legend || [], factLines: (spec.lines || []).filter(Boolean), credit: spec.credit, backdrop: spec.backdrop || null, postLines: spec.postLines || [], extent: spec.extent || null },
   };
 }
 // The legend chips and facts under the map, drawn in a box (canvas pixels): for a customized layout.
@@ -722,6 +722,8 @@ export function buildSatelliteBriefing({ region, layer, time }, opts) {
       subtitle: time.toLocaleString('en-US', { timeZone: zone, weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }),
       color: '#38bdf8',
       cam,
+      // The region the picture is of (lon/lat): what a starting point frames, inside the satellite's view.
+      extent: region.box,
       rings: [],
       backdrop: key,
       callouts: [],
