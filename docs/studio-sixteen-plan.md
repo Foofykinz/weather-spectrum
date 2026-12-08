@@ -46,6 +46,46 @@ The owner's brief, 2026-12-08. Progress: docs/studio-sixteen-progress.md.
 | L7 | **Misleading-export warnings.** Non-blocking. A piece without its time, without a legend for colored data, or with a placeholder still in it says so before saving. | A warning, never a block. A test covers each case. |
 | L8 | **Verification.** Contact sheets, full browser run, parity, bundle budget, docs. | Everything is reported honestly. Pre-existing failures are named separately. |
 
+## L5a: the state map, with your choice of data (owner, 2026-12-08)
+
+The owner sent a preliminary damage-survey graphic as an example, then widened it: "it doesn't have to be damage survey, could just be a state on the canvas and the user can choose the data." Its mechanisms are the target, not its look:
+
+- the counties of one state, shaded by the data;
+- short paths drawn on top;
+- a hatched "pending" pattern;
+- a ranked table beside the map;
+- a status banner.
+
+The pieces:
+
+1. **A state on the canvas.** Insert "State map", pick any state or DC, and it's framed on that state.
+   - **Showing only that state** is a layering option: the other states are hidden, so the state floats on whatever is behind it.
+   - **A neighbor's county can be added** when the data reaches across the border (the example's Lincoln, Tenn.).
+   - County lines, labels for chosen counties and a few anchor cities use the layering label controls.
+2. **Choose the data.** A picker on the map offers county shading from:
+   - **NWS warnings in a time frame**: counties warned, or how many times. From the IEM VTEC archive, by county code.
+   - **Local storm reports**: counts by county and type, labeled preliminary.
+   - **NWS damage surveys**: the highest rating per county, with paths as strokes. This is the current-year survey data Studio's statistics already read, labeled preliminary until final.
+   - **SPC outlook category**: the highest category per county.
+   - **Your own values**: you set each county's category and the legend yourself. It's labeled as yours, never as an official product.
+
+   Official colors and categories come from the product. "Pending", "no data" and zero are drawn differently: hatched, plain and the lowest color.
+3. **Parts bound to the same data** (in the element library):
+   - a ranked table (badge, place, county, value);
+   - a legend;
+   - a count banner ("Preliminary: 2 EF-2 · 4 EF-1 · 6 EF-0");
+   - a findings card.
+   
+   They update when the data or the date changes.
+4. **Time and source are explicit.** The credit names the product and its issue or valid times. Kept data says when it was kept.
+
+Accepted when:
+- each data choice shades a state correctly against a fixture (node tests);
+- the table and banner match the map;
+- pending, no data and zero render differently;
+- the preview and exports agree;
+- a browser test inserts a state, switches data and saves.
+
 ## The ten new starting points
 
 These are intents only. Structure comes first: wireframes, then the distance check. The ten:
