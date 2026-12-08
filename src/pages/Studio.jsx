@@ -1073,7 +1073,12 @@ function StudioEditor({ initial = null }) {
       const info = frameInfo(replay);
       const next = marked(frameDocument(preset, gFormat, info));
       const mine = kept(next);
-      if (mine) return setComp(mine);
+      if (mine) {
+        setComp(mine);
+        // A starting point frames the new data's warnings (your edits, words and brand stay).
+        if (startOf(mine)) restart(mine, info.box);
+        return;
+      }
       // Another preset keeps the colors you chose (and the kept copy of the data).
       if (!fresh && compRef.current.replay?.date === info.date) next.replay = { ...next.replay, ...compRef.current.replay, preset, look: { ...compRef.current.replay.look, warnings: { ...(compRef.current.replay.look?.warnings || {}), colorBy: next.replay.look.warnings.colorBy } } };
       setComp(next);
@@ -6290,7 +6295,7 @@ function StudioEditor({ initial = null }) {
       drawingDoc.current = doc;
       try {
         // template, weather: a template's starting points, framed on the weather it shows.
-        return { doc, empty: doc.elements.filter((e) => e.type === 'text' && e.source && !e.hidden && boundText(e) === '').map((e) => e.id), extents: remixExtents(doc), template, weather: video?.parts?.extent || null };
+        return { doc, empty: doc.elements.filter((e) => e.type === 'text' && e.source && !e.hidden && boundText(e) === '').map((e) => e.id), extents: remixExtents(doc), template, weather: video?.parts?.extent || (isFrame && replay?.still ? boxWeather(replay.event?.box) : null) };
       } finally {
         drawingDoc.current = was;
       }
@@ -6338,6 +6343,19 @@ function StudioEditor({ initial = null }) {
     requestAnimationFrame(() => redrawNow.current?.());
   };
   // A starting point (library/starts.js) for this graphic: your words, brand and additions kept.
+  // The weather a time frame's starting point frames: every warning it counts (its box).
+  const boxWeather = (box) => (Array.isArray(box) ? { w: box[0], s: box[1], e: box[2], n: box[3] } : null);
+  // A piece in a starting point, after new data (another day or time frame): the same starting
+  // point again, framed on the new warnings. (Skipped if you've moved on to something else.)
+  const restart = async (doc, box) => {
+    try {
+      const { reframeStart } = await import('../studio/composition/library/starts');
+      const out = compRef.current === doc ? reframeStart(doc, { weather: boxWeather(box), template }) : null;
+      if (out && compRef.current === doc) setComp(out);
+    } catch {
+      // (The piece keeps its layout; only the map's framing is the old data's.)
+    }
+  };
   const pickStart = async (design) => {
     const b = remixBase();
     if (!b.doc) return setMessage(b.why || 'Load the graphic first, then pick a starting point.');

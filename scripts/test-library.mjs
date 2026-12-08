@@ -10,8 +10,8 @@ import { validateRemix, layoutProblems } from '../src/studio/composition/remix/v
 import { viewIn, rectIn, weatherExtent, geoBounds } from '../src/studio/composition/remix/views.js';
 import { roleOf } from '../src/studio/composition/remix/roles.js';
 import { designWith, remixBatch, hasLibrary } from '../src/studio/composition/remix/remix.js';
-import { forecast, post, briefing } from './test-remix-fixtures.mjs';
-import { startsFor, applyStart, startOf, PLACEHOLDER } from '../src/studio/composition/library/starts.js';
+import { forecast, post, briefing, frame, FRAME_INFO } from './test-remix-fixtures.mjs';
+import { startsFor, applyStart, startOf, PLACEHOLDER, reframeStart } from '../src/studio/composition/library/starts.js';
 import { wireframe, wireDistance, DISTINCT } from '../src/studio/composition/remix/wireframe.js';
 import { startBatch, hasStarts } from '../src/studio/composition/remix/remix.js';
 import { FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
@@ -571,6 +571,66 @@ test('starting points: a forecast switches between its starting points and its a
   const round = fcStart(applyLibraryDesign(typed, libraryDesign('ladder')).doc, 'minimalist').doc;
   assert.equal(fcEls(round).desc.text, 'Storms after 3 PM.');
   assert.ok(!fcEls(round).desc.hidden);
+});
+
+// ---------- Tornado warnings in a time frame: its date, note, total and time frame; the rest in Layers.
+const FRAME_BOX = { w: FRAME_INFO.box[0], s: FRAME_INFO.box[1], e: FRAME_INFO.box[2], n: FRAME_INFO.box[3] };
+const wfStart = (doc, id, weather = FRAME_BOX) => applyStart(doc, SEV.find((d) => d.id === id), { template: 'warnFrame', weather });
+const bySource = (doc, k) => doc.elements.find((e) => e.source?.replay === k);
+test('starting points: Tornado warnings in a time frame, every preset, design and shape: its date, note, total and time frame, clear of the warnings', () => {
+  assert.equal(startsFor('warnFrame'), SEV);
+  for (const preset of ['clean', 'numbers', 'breakdown']) {
+    const base = frame(preset);
+    assert.ok(hasStarts(base, 'warnFrame') && !hasStarts(base, 'pSevere'));
+    for (const d of SEV) {
+      const { doc, problems } = wfStart(base, d.id);
+      assert.deepEqual(problems, [], `${preset} ${d.id}`);
+      const head = doc.elements.find((e) => e.startRole === 'headline');
+      const desc = doc.elements.find((e) => e.startRole === 'description');
+      // The date its template wrote is the headline; the note (how to read the map) the description.
+      assert.equal(head.text, FRAME_INFO.title);
+      if (bySource(base, 'note')) assert.equal(desc, bySource(doc, 'note'));
+      else assert.equal(desc.text, PLACEHOLDER.description);
+      const shown = (e) => e && !e.hidden;
+      for (const k of ['total', 'totalWords', 'frameLine']) assert.ok(shown(bySource(doc, k)), `${preset} ${d.id} ${k}`);
+      assert.ok(shown(doc.elements.find((e) => e.type === 'replay' && e.replay.kind === 'legend')));
+      assert.ok(shown(doc.elements.find((e) => e.type === 'credit')) && shown(doc.elements.find((e) => e.source?.brand)));
+      // The template's other parts: hidden, kept, still bound (Layers).
+      for (const e of base.elements.filter((x) => ['peak', 'observed', 'pds', 'emergencies', 'busiest'].includes(x.source?.replay) || (x.type === 'replay' && x.replay.kind !== 'legend') || x.name === 'Kicker')) {
+        const now = doc.elements.find((x) => x.id === e.id);
+        assert.ok(now && now.hidden && now.startHidden, `${preset} ${d.id} ${e.name}`);
+        assert.deepEqual(now.source || null, e.source || null);
+      }
+      assert.ok(doc.replayTemplate && doc.replay, 'the frame and its template stay');
+      assert.deepEqual(layoutProblems(doc, { extentOf: () => FRAME_BOX }), [], `${preset} ${d.id}`);
+      const map = doc.elements.find((e) => e.type === 'map');
+      for (const f of [doc.canvas.format, ...Object.keys(doc.variants)]) {
+        const mb = boxIn(doc, map, f);
+        const view = f === doc.canvas.format ? map.map.view : doc.variants[f].views[map.id];
+        const wx = rectIn(view, FRAME_BOX, mb);
+        // Every warning counted stays in view, and the number and time frame never sit on them.
+        assert.ok(wx.x >= mb.x - 2 && wx.y >= mb.y - 2 && wx.x + wx.w <= mb.x + mb.w + 2 && wx.y + wx.h <= mb.y + mb.h + 2, `${preset} ${d.id} ${f} whole`);
+        for (const k of ['total', 'totalWords', 'frameLine']) {
+          const b = boxIn(doc, bySource(doc, k), f);
+          assert.ok(!(b.x < wx.x + wx.w && wx.x < b.x + b.w && b.y < wx.y + wx.h && wx.y < b.y + b.h), `${preset} ${d.id} ${f}: ${k} on the warnings`);
+        }
+      }
+    }
+  }
+});
+test('starting points: a time frame in a starting point, given new data, frames the new warnings and keeps your edits', () => {
+  const s = wfStart(frame('numbers'), 'broadcast').doc;
+  const mine = { ...s, elements: s.elements.map((e) => (e.source?.replay === 'note' ? { ...e, text: 'mine', style: { ...e.style, color: '#123456' } } : e)) };
+  const far = { w: -90, s: 40, e: -80, n: 46 };
+  const again = reframeStart(mine, { weather: far, template: 'warnFrame' });
+  const map = again.elements.find((e) => e.type === 'map');
+  const wx = rectIn(map.map.view, far, map.box);
+  assert.ok(wx.x >= map.box.x - 2 && wx.x + wx.w <= map.box.x + map.box.w + 2 && wx.y >= map.box.y - 2 && wx.y + wx.h <= map.box.y + map.box.h + 2);
+  // Only the map's framing changed (in every shape): your words, styles and places stay.
+  const strip = (d) => JSON.stringify({ ...d, elements: d.elements.map((e) => (e.type === 'map' ? { ...e, map: { ...e.map, view: null }, startExtent: null, startView: null } : e)), variants: Object.fromEntries(Object.entries(d.variants).map(([f, v]) => [f, { ...v, views: null }])) });
+  assert.equal(strip(again), strip(mine));
+  for (const f of Object.keys(again.variants)) assert.notDeepEqual(again.variants[f].views[map.id], mine.variants[f].views[map.id], f);
+  assert.equal(reframeStart(frame('numbers'), { weather: far, template: 'warnFrame' }), null);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

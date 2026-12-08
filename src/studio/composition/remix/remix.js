@@ -175,11 +175,13 @@ export function remixBatch(doc, { level = 'everything', intensity = 'explore', l
 }
 
 // ---------- The library: approved designs, made as designs first (library/), not arranged by rule.
-// (A custom forecast's starting points need its forecast map; a graphic's, the template's map.)
+// (A custom forecast's starting points need its forecast map; a time frame's, its warnings map; a
+// graphic's, the template's map.)
 export const hasStarts = (doc, template) => {
   if (!template || !startsFor(template).length) return false;
-  const fc = !!startProfile(template).forecast;
-  return (doc?.elements || []).some((e) => e.type === 'map' && (e.map?.layers || []).some((l) => (fc ? l.forecast : l.template)));
+  const p = startProfile(template);
+  const fits = (e) => (p.timeFrame ? !!e.map?.replay : (e.map?.layers || []).some((l) => (p.forecast ? l.forecast : l.template)));
+  return (doc?.elements || []).some((e) => e.type === 'map' && fits(e));
 };
 // opts.template: the piece's template, for its starting points.
 export const hasLibrary = (doc, { template = null } = {}) => hasStarts(doc, template) || libraryFor(doc).some((x) => x.ok);

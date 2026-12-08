@@ -16,6 +16,10 @@ import { FORECAST_TEMPLATES } from '../../forecast/model.js';
 //   forecast: true -- a custom forecast (your own drawing): its title is yours, bound to the
 //        forecast (the headline); its designation and times are placed in each design's own spots
 //        (graphicStarts.js fc), and its key (heading and categories) gets the keyed place.
+//   timeFrame: true -- Tornado warnings in a time frame (outbreak/frameDocument.js): its date is the
+//        headline, its note (how to read the map) the description, its total the piece's number
+//        (graphicStarts.js wf), its time frame in the times' place. Its other counts, chart and
+//        states are hidden the first time (kept in Layers, bound); its presets stay as they are.
 const FORECAST = { key: 'always', headline: 'template', forecast: true };
 export const PROFILES = {
   pSevere: {},
@@ -28,6 +32,7 @@ export const PROFILES = {
   bSat: { basemap: 'keep', frame: 'fill' },
   bRadar: { key: 'always', headline: 'template' },
   bTracks: { key: 'always' },
+  warnFrame: { key: 'always', timeFrame: true },
   // Custom forecasts (forecast/model.js FORECAST_TEMPLATES).
   ...Object.fromEntries(FORECAST_TEMPLATES.map((t) => [t.id, FORECAST])),
 };

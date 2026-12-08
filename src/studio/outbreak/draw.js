@@ -295,15 +295,34 @@ export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   const sw = size * 1.4;
+  // Where each row goes: left to right, wrapping, from the box's top left.
   let x = b.x;
   let y = b.y + size * 0.8;
+  const at = [];
   for (const row of rows) {
-    const label = row.label;
-    const w = sw + 10 * k + ctx.measureText(label).width + 26 * k;
+    const w = sw + 10 * k + ctx.measureText(row.label).width + 26 * k;
     if (x + w > b.x + b.w && x > b.x) {
       x = b.x;
       y += size * 1.7;
     }
+    at.push({ row, x, y, w });
+    x += w;
+  }
+  // center (set by a starting point: library/starts.js): each line centred, the lines in the middle
+  // of the box. (Without it, as it always was: from the top left.)
+  if (st.center && at.length && !stops?.length) {
+    const lines = [...new Set(at.map((p) => p.y))];
+    const tall = (lines.length - 1) * size * 1.7 + size * 1.6;
+    const dy = Math.max(0, (b.h - tall) / 2);
+    for (const ly of lines) {
+      const on = at.filter((p) => p.y === ly);
+      const wide = on.reduce((t, p) => t + p.w, 0) - 26 * k;
+      const dx = Math.max(0, (b.w - wide) / 2);
+      for (const p of on) Object.assign(p, { x: p.x + dx, y: p.y + dy });
+    }
+  }
+  for (const { row, x, y } of at) {
+    const label = row.label;
     if (row.kind === 'report') {
       const z = size * 0.45;
       const cx = x + sw / 2;
@@ -335,7 +354,6 @@ export function paintLegend(ctx, b, r, st = {}, k = 1, { stops = null, look = {}
     }
     ctx.fillStyle = color;
     ctx.fillText(label, x + sw + 10 * k, y);
-    x += w;
   }
   if (stops?.length) {
     // Reflectivity: a bar of the table's colors with a few values under it.
@@ -571,8 +589,10 @@ export function paintTimeLegend(ctx, b, r, st = {}, k = 1, { look = {} } = {}) {
   ctx.textBaseline = 'top';
   ctx.fillStyle = color;
   ctx.textAlign = 'left';
-  ctx.fillText(st.title || 'When each warning was issued', b.x, b.y);
-  const y = b.y + size * 1.5;
+  // center (a starting point's): the title and bar in the middle of the box, as tall as they are.
+  const top = st.center ? b.y + Math.max(0, (b.h - size * 3.1) / 2) : b.y;
+  ctx.fillText(st.title || 'When each warning was issued', b.x, top);
+  const y = top + size * 1.5;
   const bh = size * 0.7;
   const g = ctx.createLinearGradient(b.x, 0, b.x + b.w, 0);
   ramp.forEach((c, i) => g.addColorStop(i / (ramp.length - 1), c));

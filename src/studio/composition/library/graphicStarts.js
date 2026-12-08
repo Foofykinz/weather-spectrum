@@ -242,4 +242,80 @@ fc(
   }
 );
 
+// ---------- Tornado warnings in a time frame (startList.js PROFILES warnFrame). The frame's date is
+// the headline and its note (how to read the map) the description; its total is the piece's number,
+// with its words ("tornado warnings") under it, and the time frame goes where a forecast's times go.
+// Each design gives the number a place in every shape (wf.total, wf.words) and a look
+// (styles.total, styles.totalWords), and may move the headline, the description and the time frame
+// to make room (wf.headline, wf.description, wf.times; wf.credit for the frame's longer credit). The weather's room is kept clear of them.
+const wf = (d, styles, shapes) => {
+  Object.assign(d.styles, styles);
+  for (const [f, v] of Object.entries(shapes)) d.shapes[f].wf = v;
+};
+wf(
+  clean,
+  { total: words('inter', 800, 120, C.ink, { align: 'right', lineHeight: 1, letterSpacing: -2, valign: 'bottom' }), totalWords: words('inter', 700, 18, C.muted, { align: 'right', case: 'upper', letterSpacing: 1.5 }) },
+  {
+    '4x5': { headline: T(60, 856, 600, 68, 2, 1.05), total: { x: 700, y: 846, w: 320, h: 124 }, words: T(700, 972, 320, 18, 1) },
+    '1x1': { headline: T(60, 648, 620, 60, 2, 1.05), total: { x: 700, y: 640, w: 320, h: 104 }, words: T(700, 748, 320, 18, 1) },
+    '9x16': { headline: T(60, 1320, 600, 80, 2, 1.05), total: { x: 660, y: 1310, w: 360, h: 150 }, words: T(660, 1462, 360, 18, 1) },
+    '16x9': { headline: T(60, 756, 1000, 64, 1, 1.05), description: T(60, 842, 1000, 24, 2, 1.3), times: T(60, 920, 1000, 20, 2, 1.25), total: { x: 1300, y: 744, w: 560, h: 150 }, words: T(1300, 900, 560, 18, 1) },
+  }
+);
+// (Cinematic: the number centred under the times, at the top of the room; a soft shadow over the night map.)
+wf(
+  cinematic,
+  { total: words('raleway', 700, 96, D.ink, { align: 'center', lineHeight: 1, shadow: true, valign: 'middle' }), totalWords: words('raleway', 600, 16, D.ink, { align: 'center', case: 'upper', letterSpacing: 4, shadow: true }) },
+  {
+    '4x5': { description: T(120, 292, 840, 22, 3, 1.4), times: T(120, 396, 840, 18, 2, 1.3), total: { x: 340, y: 452, w: 400, h: 90 }, words: T(240, 544, 600, 16, 1) },
+    '1x1': { description: T(120, 246, 840, 22, 2, 1.4), times: T(120, 318, 840, 18, 2, 1.3), total: { x: 340, y: 374, w: 400, h: 78 }, words: T(240, 454, 600, 16, 1) },
+    '9x16': { description: T(100, 470, 880, 26, 4, 1.4), times: T(100, 628, 880, 20, 2, 1.3), total: { x: 290, y: 684, w: 500, h: 120 }, words: T(240, 806, 600, 20, 1) },
+    '16x9': { total: { x: 760, y: 330, w: 400, h: 90 }, words: T(660, 420, 600, 16, 1) },
+  }
+);
+// (Contemporary: the number at the head's right, the title beside it.)
+wf(
+  contemporary,
+  { total: words('poppins', 600, 110, K.accent, { align: 'right', lineHeight: 1, valign: 'bottom' }), totalWords: words('plex', 500, 16, K.muted, { align: 'right', case: 'upper', letterSpacing: 1.5 }) },
+  {
+    '4x5': { headline: T(60, 80, 640, 56, 2, 1.1), total: { x: 720, y: 70, w: 300, h: 124 }, words: T(720, 196, 300, 16, 1) },
+    '1x1': { headline: T(60, 56, 640, 48, 2, 1.1), total: { x: 720, y: 46, w: 300, h: 104 }, words: T(720, 152, 300, 16, 1) },
+    '9x16': { headline: T(60, 200, 640, 64, 2, 1.1), total: { x: 720, y: 190, w: 300, h: 132 }, words: T(720, 324, 300, 18, 1) },
+    '16x9': { total: { x: 60, y: 650, w: 520, h: 120 }, words: T(60, 772, 520, 16, 1) },
+  }
+);
+// (Dramatic: the number as big as the title, opposite the times.)
+wf(
+  dramatic,
+  { total: words('anton', 400, 150, R.ink, { align: 'right', lineHeight: 0.92, valign: 'top' }), totalWords: words('inter', 800, 16, R.ink, { align: 'right', case: 'upper', letterSpacing: 3 }) },
+  {
+    '4x5': { times: T(200, 1050, 540, 18, 2, 1.25), description: T(60, 1110, 680, 26, 2, 1.3), total: { x: 780, y: 1046, w: 240, h: 140 }, words: T(780, 1188, 240, 16, 1) },
+    '1x1': { times: T(200, 802, 560, 18, 2, 1.25), description: T(60, 860, 700, 22, 2, 1.3), total: { x: 780, y: 800, w: 240, h: 118 }, words: T(780, 920, 240, 16, 1) },
+    '9x16': { times: T(200, 1432, 540, 20, 2, 1.25), description: T(60, 1500, 680, 30, 3, 1.3), total: { x: 760, y: 1430, w: 260, h: 168 }, words: T(760, 1600, 260, 18, 1) },
+    '16x9': { total: { x: 1440, y: 740, w: 420, h: 168 }, words: T(1440, 910, 420, 20, 1) },
+  }
+);
+// (Minimalist: the number at the top of the open column, the time frame under it.)
+wf(
+  minimalist,
+  { total: words('inter', 600, 88, M.ink, { lineHeight: 1, letterSpacing: -2, valign: 'top' }), totalWords: words('inter', 600, 16, M.muted, { case: 'upper', letterSpacing: 1.5 }) },
+  {
+    '4x5': { total: { x: 80, y: 296, w: 260, h: 90 }, words: T(80, 388, 260, 16, 1), times: T(80, 430, 260, 18, 5, 1.4), credit: T(500, 1236, 500, 16, 4, 1.3) },
+    '1x1': { total: { x: 80, y: 210, w: 340, h: 84 }, words: T(80, 298, 340, 16, 1), times: T(80, 340, 340, 18, 4, 1.4), credit: T(480, 994, 520, 16, 3, 1.3) },
+    '9x16': { total: { x: 80, y: 660, w: 400, h: 92 }, words: T(80, 756, 400, 16, 1), times: T(80, 800, 880, 18, 2, 1.4) },
+    '16x9': { total: { x: 100, y: 300, w: 400, h: 92 }, words: T(100, 396, 400, 16, 1), times: T(100, 440, 640, 20, 3, 1.4) },
+  }
+);
+// (Broadcast: the number in the lower third's right end, the title beside it.)
+wf(
+  broadcast,
+  { total: words('barlow', 700, 110, B.ink, { align: 'right', lineHeight: 0.95, valign: 'middle' }), totalWords: words('barlow', 700, 18, B.accent, { align: 'right', case: 'upper', letterSpacing: 1.5 }) },
+  {
+    '4x5': { headline: { x: 50, y: 1022, w: 690, h: 168 }, total: { x: 760, y: 1022, w: 280, h: 116 }, words: T(760, 1140, 280, 18, 1) },
+    '1x1': { headline: { x: 50, y: 772, w: 690, h: 136 }, total: { x: 760, y: 770, w: 280, h: 104 }, words: T(760, 876, 280, 16, 1) },
+    '9x16': { headline: { x: 50, y: 1342, w: 690, h: 196 }, total: { x: 760, y: 1342, w: 280, h: 150 }, words: T(760, 1500, 280, 20, 1) },
+    '16x9': { headline: { x: 90, y: 830, w: 1300, h: 130 }, total: { x: 1440, y: 826, w: 430, h: 108 }, words: T(1440, 938, 430, 18, 1) },
+  }
+);
+
 export const GRAPHIC_STARTS = [clean, cinematic, contemporary, dramatic, minimalist, broadcast];

@@ -200,3 +200,40 @@ Tests: `scripts/test-library.mjs` "six for every graphic made of template parts"
 Browser: composition-d 98/98, remix-proof 94/94, forecast-m1..m6 all pass except forecast-m4's "satellite imagery shows under the forecast" (47 of 100 points; needs 60): it fails identically on the last commit, as live GOES imagery is dark at this hour.
 
 Next: statistics graphics, Tornado warnings in a time frame, the videos.
+
+## S4d: the six for Tornado warnings in a time frame (2026-12-08)
+
+Profile (startList.js): `warnFrame: { key: 'always', timeFrame: true }`. Its three presets (Map and total, Map and numbers, Full breakdown) are unchanged; the starting points are added beside them, and Remix's automatic layouts stay under "Automatic layouts".
+
+- **What a starting point shows**:
+  - The frame's date is the headline. It's the title its template wrote, and it still follows new data.
+  - The note is the description. It's bound and says how to read the map: areas warned, not tornado paths, each warning counted once.
+  - The total is the piece's number, with its words ("tornado warnings") under it.
+  - The time frame goes in the times' place.
+  - The key, the credit and your brand.
+  - "Map and total" has no note, so its description is "Description here".
+- **What's hidden the first time**: the kicker, the other counts, the busiest hour, the chart and the states. They stay in Layers, still bound, for you to show again.
+- **Places**: each design gives the number a place in every shape, as `wf.total` and `wf.words` (graphicStarts.js), and a look (`styles.total`, `styles.totalWords`). Where needed it moves the headline, the description, the time frame or the credit (`wf.headline`, `wf.description`, `wf.times`, `wf.credit`). The warnings are framed clear of the number and the time frame. The frame's box (every warning counted) is the weather framed.
+- **New data** (another day, time frame or state) for a piece in a starting point: the piece stays as you made it (relayout.js `rebind`), and only its map is framed afresh on the new warnings (starts.js `reframeStart`, Studio `restart`). Before this, the starting point's framing would have looked like an edit of yours and stayed on the old warnings. Checked in the browser: picking Oklahoma only re-framed Broadcast's map on Oklahoma's warnings.
+- **The warnings key centred**: paintLegend and paintTimeLegend take an opt-in `center` (outbreak/draw.js). Starting points set it, so the key sits in the middle of its panel like the designs' other keys. Without it the key draws as it always has; render parity was re-run.
+- The flag is `timeFrame`, not `frame`: Satellite's profile already uses `frame: 'fill'` (the first name broke Satellite's framing; test-library caught it).
+
+Rendered and inspected (Dec 5, 2026, 72 warnings, from the archive):
+- Map and numbers: six designs in four shapes.
+- Map and total: six designs, 4:5.
+- Full breakdown: six designs, 16:9.
+
+No overflow, clipping or text under 16 px, after giving Minimalist's credit more room in 4:5 and 1:1 (it had shrunk to 13 px).
+
+Tests: two new in test-library (40 in all):
+- every preset, design and shape: what shows, what's hidden and still bound, the frame checks, every warning in view, the number and time frame off the warnings;
+- new data re-frames only the map.
+
+Bundle: the time-frame places add 5.7 KB to the lazy `starts` chunk (72.4 KB). Budgets raised to match: starts 70 -> 76 KB, all JavaScript 3960 -> 3970 KB.
+
+Browser: warnings-frame 33/33, composition-d 98/98, remix-proof 94/94, render parity 48/48 (0.000
+Bundle: the time-frame places add 5.7 KB to the lazy `starts` chunk (72.4 KB). Budgets raised to match: starts 70 -> 76 KB, all JavaScript 3960 -> 3970 KB.
+
+Browser: warnings-frame 33/33, composition-d 98/98, remix-proof 94/94, render parity 48/48 (0.000%). Two suites fail identically on the last pushed commit (54830ae), so not from this work; still to look into:
+- outbreak-replay: video frame vs preview at 6.5 s, 3.95%;
+- tornado-replay: event page link timeout.
