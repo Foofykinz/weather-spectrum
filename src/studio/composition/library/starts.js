@@ -40,7 +40,8 @@ export const PLACEHOLDER = { headline: 'Headline here', description: 'Descriptio
 const round = (b) => ({ x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.w * 10) / 10, h: Math.round(b.h * 10) / 10 });
 const shapesOf = (doc) => [doc.canvas.format, ...Object.keys(doc.variants || {}).filter((f) => f !== doc.canvas.format)];
 // (A graphic's map shows its template's data; a custom forecast's, your drawing.)
-const templateMap = (e) => e.type === 'map' && !e.parent && ((e.map?.layers || []).some((l) => l.template || l.forecast) || !!e.map?.replay);
+// (A design's closer view, a second map of the same data, is never the piece's own map: startInset.)
+const templateMap = (e) => e.type === 'map' && !e.parent && !e.startInset && ((e.map?.layers || []).some((l) => l.template || l.forecast) || !!e.map?.replay);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const TEMPLATE_WORDS = ['title', 'subtitle', 'fact'];
 const TEMPLATE_BANDS = ['Header band', 'Accent bar']; // a briefing's title band (briefingParts)
@@ -208,7 +209,11 @@ export function applyStart(doc, picked, { weather = null, locks = {}, template =
   if (!keepMap)
     for (const m of maps) {
       m.style = { ...m.style, ...styled(S.map.style) };
-      if (!locks.colors && profile.basemap !== 'keep') m.map = { ...m.map, ...S.map.map };
+      // (A design's own layering replaces the last one's; a design without one draws the map as always.)
+      if (!locks.colors && profile.basemap !== 'keep') {
+        const { layering: _was, ...rest } = m.map; // eslint-disable-line no-unused-vars
+        m.map = { ...rest, ...S.map.map };
+      }
     }
   for (const [el, key] of [[headline, 'headline'], [description, 'description'], [credit, 'credit']]) if (el && !el.locked) el.style = { ...el.style, ...styled(S[key]) };
   // (A forecast's key across its place: its own heading and categories in a row, whatever layout
@@ -231,12 +236,36 @@ export function applyStart(doc, picked, { weather = null, locks = {}, template =
   const [W0, H0] = sizeIn(doc, main);
   const names = [];
   for (const f of shapes) for (const d of layoutIn(f).decor) if (!names.some((n) => n.name === d.name)) names.push(d);
-  const decor = names.map((d) => ({
-    d,
-    el: d.line
-      ? newElement('line', { name: d.name, decor: true, box: { x: 0, y: 0, w: 0, h: 0 }, points: [[0, 0], [1, 0]], style: { stroke: '#ffffff', strokeW: 2, head: 'none', tail: 'none', shadow: false, dash: null, ...d.style } })
-      : newElement('rect', { name: d.name, decor: true, box: { x: 0, y: 0, w: 0, h: 0 }, style: { fill: null, gradient: null, stroke: null, strokeW: 0, radius: 0, shadow: false, ...d.style } }),
-  }));
+  // A design's picture slot and closer view are the same elements from one design to the next (your
+  // picture stays in it; a closer view keeps its id, so new data frames it afresh: reframeStart).
+  const zero = { x: 0, y: 0, w: 0, h: 0 };
+  const reuse = { photo: els.find((e) => e.startPhoto && !e.locked) || null, inset: els.find((e) => e.startInset && !e.locked) || null };
+  const decorEl = (d) => {
+    if (d.photo) return reuse.photo ? Object.assign(reuse.photo, { hidden: false, startHidden: false }) : newElement('image', { name: d.name, decor: true, startPhoto: true, box: zero });
+    if (d.inset) {
+      const map = { ...mapEl.map, link: null };
+      // (A real map, not decor: yours to edit, listed in Layers; it goes with a design that has none.)
+      return reuse.inset ? Object.assign(reuse.inset, { map, style: { ...mapEl.style }, hidden: false }) : newElement('map', { name: d.name, startInset: true, box: zero, map, style: { ...mapEl.style } });
+    }
+    if (d.label) return newElement('text', { name: d.name, decor: true, text: d.label, box: zero, style: { ...d.style } });
+    if (d.line) return newElement('line', { name: d.name, decor: true, box: zero, points: [[0, 0], [1, 0]], style: { stroke: '#ffffff', strokeW: 2, head: 'none', tail: 'none', shadow: false, dash: null, ...d.style } });
+    return newElement('rect', { name: d.name, decor: true, box: zero, style: { fill: null, gradient: null, stroke: null, strokeW: 0, radius: 0, shadow: false, ...d.style } });
+  };
+  const decor = names.map((d) => ({ d, el: decorEl(d) }));
+  const reused = new Set(decor.map((x) => x.el.id));
+  // Your picture, in a design without a slot for it: put away (in Layers), back with the next that has one.
+  if (reuse.photo?.asset && !reused.has(reuse.photo.id)) Object.assign(reuse.photo, { hidden: true, startHidden: true });
+  // The weather's heart, for a closer view: the callout's place when there is one, else the middle.
+  const insetExtent = (ext, zoom) => {
+    if (!ext) return null;
+    const at = callouts.find((c) => Array.isArray(c.at))?.at;
+    const inside = at && at[0] > ext.w && at[0] < ext.e && at[1] > ext.s && at[1] < ext.n;
+    const hw = (ext.e - ext.w) / 2 / zoom;
+    const hh = (ext.n - ext.s) / 2 / zoom;
+    const cx = clamp(inside ? at[0] : (ext.w + ext.e) / 2, ext.w + hw, ext.e - hw);
+    const cy = clamp(inside ? at[1] : (ext.s + ext.n) / 2, ext.s + hh, ext.n - hh);
+    return { w: cx - hw, e: cx + hw, s: cy - hh, n: cy + hh };
+  };
   for (const f of shapes) {
     const { L, decor: dec } = layoutIn(f);
     const F = ((forecast || frame) && L.fc) || {};
@@ -296,22 +325,33 @@ export function applyStart(doc, picked, { weather = null, locks = {}, template =
     if (!keepBrand) set(brand, L.brand);
     set(credit, X.credit || L.credit);
     for (const { d, el } of decor) set(el, dec.find((x) => x.name === d.name)?.box || { x: 0, y: 0, w: 0, h: 0 });
+    // A closer view: framed on the weather's heart in its own box (the same data as the overview).
+    for (const { d, el } of decor) {
+      const b = d.inset && dec.find((x) => x.name === d.name)?.box;
+      const ext = b && !keepMap ? insetExtent(extentOf(mapEl), d.inset.zoom || 2.5) : null;
+      if (!ext) continue;
+      const pad = Math.min(b.w, b.h) * 0.06;
+      const view = roomView(ext, b, { x: b.x + pad, y: b.y + pad, w: b.w - pad * 2, h: b.h - pad * 2 }, 0.96);
+      if (f === main) el.map = { ...el.map, view };
+      else variants[f].views[el.id] = view;
+    }
   }
   if (legendIn) Object.assign(legend, { startPlaced: true });
   // Drawing order: background, cards, the maps and their callouts, shades over them, rules, the
   // design's words, then the rest of yours as it was (earlier decor that isn't locked goes: this
   // design's replaces it).
   // (An approved design's second part of the times goes too, unless the times are locked whole.)
-  const gone = new Set(els.filter((e) => !e.locked && (e.decor || (e.libraryPart && times && !times.locked))).map((e) => e.id));
-  const under = decor.filter(({ d }) => !d.over && !d.line).map((x) => x.el);
-  const over = decor.filter(({ d }) => d.over && !d.line).map((x) => x.el);
-  const lines = decor.filter(({ d }) => d.line).map((x) => x.el);
-  const head = [bg, ...under, ...maps, ...over, ...callouts, ...lines, legendIn ? legend : null, headline, description, times, badge, total, totalWords, keepBrand ? null : brand, credit].filter(Boolean);
+  // (Your picture is never decor to clear away; a slot or closer view this design reuses stays.)
+  const gone = new Set(els.filter((e) => !e.locked && !reused.has(e.id) && !(e.startPhoto && e.asset) && (e.decor || e.startInset || (e.libraryPart && times && !times.locked))).map((e) => e.id));
+  const kind = (d) => (d.inset ? 'inset' : d.label ? 'label' : d.line ? 'line' : d.over ? 'over' : 'under');
+  const of = (k) => decor.filter(({ d }) => kind(d) === k).map((x) => x.el);
+  const head = [bg, ...of('under'), ...maps, ...of('inset'), ...of('over'), ...callouts, ...of('line'), ...of('label'), legendIn ? legend : null, headline, description, times, badge, total, totalWords, keepBrand ? null : brand, credit].filter(Boolean);
   const used = new Set(head.map((e) => e.id));
   const rest = [...els, ...added].filter((e) => !used.has(e.id) && !gone.has(e.id));
   for (const f of Object.keys(variants)) if (variants[f]?.boxes) for (const id of gone) delete variants[f].boxes[id];
   // (A time frame has no background element: its page is the canvas's.)
-  const canvas = (bg || frame) && !locks.colors ? { ...doc.canvas, background: { type: 'solid', color: S.background.fill } } : doc.canvas;
+  const page = S.background.gradient ? { type: 'gradient', ...S.background.gradient } : { type: 'solid', color: S.background.fill };
+  const canvas = (bg || frame) && !locks.colors ? { ...doc.canvas, background: page } : doc.canvas;
   const next = { ...doc, canvas, elements: [...head, ...rest], variants, remix: { ...(doc.remix || {}), library: `start:${design.id}`, recipe: null, family: null, params: {}, treatments: {} } };
   return { doc: next, problems: [] };
 }

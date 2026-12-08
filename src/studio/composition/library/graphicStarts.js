@@ -14,17 +14,8 @@
 // stay the template's own. Sizes are composition pixels at 1080 on the short side.
 
 
-import { START_NAMES } from './startNames.js';
-
-const named = (id) => START_NAMES.find((d) => d.id === id);
-// A text box of `lines` lines at `size` (top at y).
-const T = (x, y, w, size, lines = 1, lh = 1.15) => ({ x, y, w, h: Math.ceil(size * lh * lines) + 4 });
-const grad = (stops, angle = 90) => ({ angle, stops });
-const words = (font, weight, size, color, extra = {}) => ({ font, weight, size, color, align: 'left', valign: 'top', padding: 0, fill: null, shadow: false, letterSpacing: 0, case: 'none', lineHeight: 1.15, fit: 'shrink', radius: 0, stroke: null, strokeW: 0, ...extra });
-const rect = (name, box, style, over = true) => ({ name, over, box, style });
-const panel = (name, box, style, over = true) => ({ ...rect(name, box, style, over), panel: true });
-const line = (name, box, stroke, strokeW = 2) => ({ name, line: true, box: { ...box, h: 0 }, style: { stroke, strokeW } });
-const plain = (land, water, boundary, labelColor) => ({ basemap: 'plain', look: { land, water, boundary, labelColor, states: true, counties: false, towns: false, interstates: false, highways: false } });
+import { named, T, grad, words, rect, panel, line, plain } from './startKit.js';
+import { MORE_STARTS } from './graphicStarts2.js';
 
 // ---------- 1. Clean: light and sharp; the map leads in a framed card, the words beneath.
 const C = { bg: '#f4f6f9', ink: '#0b1424', muted: '#4a5668', hair: '#d3d9e2' };
@@ -318,4 +309,4 @@ wf(
   }
 );
 
-export const GRAPHIC_STARTS = [clean, cinematic, contemporary, dramatic, minimalist, broadcast];
+export const GRAPHIC_STARTS = [clean, cinematic, contemporary, dramatic, minimalist, broadcast, ...MORE_STARTS];

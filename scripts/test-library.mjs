@@ -270,8 +270,11 @@ const startEls = (doc) => ({ head: doc.elements.find((e) => e.startRole === 'hea
 
 // (2026-12-08: the six approved for Severe risk were given to the other graphics; this test
 // checked that Rain totals had none, and now checks a template that still has none.)
-test('starting points: the six for every graphic made of template parts and every custom forecast, none for templates without them', () => {
-  assert.deepEqual(SEV.map((d) => d.id), ['clean', 'cinematic', 'contemporary', 'dramatic', 'minimalist', 'broadcast']);
+// The approved six first, unchanged and in their order; then the ten added with them (library/graphicStarts2.js).
+const SIX = ['clean', 'cinematic', 'contemporary', 'dramatic', 'minimalist', 'broadcast'];
+const TEN = ['editorial', 'technical', 'infographic', 'photographic', 'retro', 'highImpact', 'geographic', 'luxury', 'split', 'documentary'];
+test('starting points: the sixteen for every graphic made of template parts and every custom forecast, none for templates without them', () => {
+  assert.deepEqual(SEV.map((d) => d.id), [...SIX, ...TEN]);
   for (const t of ['pRain', 'pFlood', 'pSnow', 'pTemps', 'bAlerts', 'bThreat', 'bSat', 'bRadar', 'bTracks']) assert.equal(startsFor(t), SEV, t);
   for (const t of FORECAST_TEMPLATES.map((x) => x.id)) assert.equal(startsFor(t), SEV, t);
   assert.deepEqual(startsFor('live'), []);
@@ -369,7 +372,7 @@ test('starting points: locks honored (branding, maps, colors)', () => {
 test('starting points: Remix offers the others; Refine only after you moved things', () => {
   const { doc } = start(post(), 'clean');
   const ex = startBatch(doc, { template: 'pSevere', weather: WEATHER, intensity: 'explore' });
-  assert.deepEqual(ex.candidates.map((c) => c.library), ['start:cinematic', 'start:contemporary', 'start:dramatic', 'start:minimalist', 'start:broadcast']);
+  assert.deepEqual(ex.candidates.map((c) => c.library), [...SIX, ...TEN].filter((id) => id !== 'clean').map((id) => `start:${id}`));
   const r0 = startBatch(doc, { template: 'pSevere', weather: WEATHER, intensity: 'refine' });
   assert.equal(r0.candidates.length, 0);
   const { head } = startEls(doc);
@@ -501,9 +504,10 @@ test('starting points: radar panels share the design’s map place; Satellite ke
 
 test('starting points: Remix passes the graphic’s needs on (a rain key in every alternative); the placeholders are the same parts in each', () => {
   const { candidates } = startBatch(post(), { template: 'pRain' });
-  assert.equal(candidates.length, 6);
+  assert.equal(candidates.length, SIX.length + TEN.length);
   for (const c of candidates) assert.ok(!shownKey(c.doc).hidden, c.label);
-  const idsOf = (c) => c.doc.elements.filter((e) => !e.decor).map((e) => e.id).sort().join();
+  // (A design's own parts aren't placeholders: its decor, and Split's closer view, a real map you can edit.)
+  const idsOf = (c) => c.doc.elements.filter((e) => !e.decor && !e.startInset).map((e) => e.id).sort().join();
   assert.equal(new Set(candidates.map(idsOf)).size, 1);
 });
 

@@ -23,5 +23,7 @@ export const MORE_FONTS = [
   { id: 'orbitron', label: 'Orbitron', head: '"Orbitron"', body: '"Orbitron"', css: 'Orbitron:wght@400;500;600;700;800;900', headWeight: 700 },
   { id: 'merriweather', label: 'Merriweather', head: '"Merriweather"', body: '"Merriweather"', css: 'Merriweather:wght@400;700;900', headWeight: 700 },
   { id: 'lora', label: 'Lora', head: '"Lora"', body: '"Lora"', css: 'Lora:wght@400;500;600;700', headWeight: 700 },
+  { id: 'plexmono', label: 'IBM Plex Mono', head: '"IBM Plex Mono"', body: '"IBM Plex Mono"', css: 'IBM+Plex+Mono:wght@400;500;600', headWeight: 600 },
+  { id: 'cormorant', label: 'Cormorant Garamond', head: '"Cormorant Garamond"', body: '"Cormorant Garamond"', css: 'Cormorant+Garamond:wght@400;500;600;700', headWeight: 700 },
   { id: 'marker', label: 'Permanent Marker', head: '"Permanent Marker"', body: '"Permanent Marker"', css: 'Permanent+Marker', headWeight: 400 },
 ];

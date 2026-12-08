@@ -112,8 +112,9 @@ export function layoutProblems(doc, { extentOf = () => null } = {}) {
       const ext = extentOf(m, f);
       const vr = viewRect(doc, m, f, m.box, ext);
       if (!vr) continue;
-      // The weather stays whole: inside the map and the frame (a pixel or two's give).
-      if (ext) {
+      // The weather stays whole: inside the map and the frame (a pixel or two's give). (A starting
+      // point's closer view shows part of it by design, captioned as such: its overview shows it whole.)
+      if (ext && !m.startInset) {
         const full = rectIn(viewIn(doc, m, f), ext, m.box);
         const tol = 2 + 0.004 * Math.max(w, h);
         if (full && (full.x < Math.max(m.box.x, 0) - tol || full.y < Math.max(m.box.y, 0) - tol || full.x + full.w > Math.min(m.box.x + m.box.w, w) + tol || full.y + full.h > Math.min(m.box.y + m.box.h, h) + tol)) out.push({ check: 'crop', message: `${m.name || 'The map'} crops its weather in ${f}.`, id: m.id, shape: f });
