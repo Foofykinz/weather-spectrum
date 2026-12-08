@@ -8,6 +8,7 @@ import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } fr
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
 import { EventLayers } from './EventLayers';
+import { MapLayersSection } from './MapLayers';
 import { StatDataSection, StatWordsSection, StatFormSection, StatLookSection, StatLegendSection } from './StatsSection';
 import { DAYS, fetchOutlookText, quoteOf, quoteWords } from '../../../studio/spcText';
 
@@ -404,6 +405,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
       )}
       {el.type === 'group' && <GroupGeometry el={el} editor={editor} other={format !== doc.canvas.format} />}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
+      {el.type === 'map' && map && <MapLayersSection el={el} set={set} />}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
       {(el.type === 'chart' || el.type === 'statmap' || el.type === 'stat') && stats && (
         <>

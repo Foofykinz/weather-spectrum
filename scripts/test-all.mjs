@@ -50,7 +50,7 @@ const E2E = [
   ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true],
   ['hires-export', true],
   ['render-overlap', false],
-  ['group-layers', true],
+  ['group-layers', true], ['map-layers', true],
   ['video-large', true],
   ['outbreak-replay', true], ['warnings-frame', true], ['tornado-replay', true],
   ['admin-auth', false], ['radar-smoke', true], ['radar-gl', true], ['csp-report', true],
