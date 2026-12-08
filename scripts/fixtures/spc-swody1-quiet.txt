@@ -1,0 +1,45 @@
+
+406 
+ACUS01 KWNS 081255
+SWODY1
+SPC AC 081253
+
+Day 1 Convective Outlook  
+NWS Storm Prediction Center Norman OK
+0653 AM CST Tue Dec 08 2026
+
+Valid 081300Z - 091200Z
+
+...NO SEVERE THUNDERSTORM AREAS FORECAST...
+
+...SUMMARY...
+No severe threat is expected across the U.S. today and tonight.
+
+...Synopsis...
+Early-morning satellite imagery shows upper troughing from the
+central High Plains to well off the coast of the central Baja
+Peninsula. Several shortwave troughs are embedded within this upper
+troughing, including a slow-moving shortwave over southern AZ and a
+more progressive wave across WY. Gradual eastward/southeastward
+progression is anticipated for the parent upper trough as well as
+the embedded shortwaves, with a more consolidated trough structure
+expected from MO into northern Mexico by early Wednesday morning.
+Dry and stable conditions are anticipated east of this troughing
+across the central and eastern CONUS. The only exception is across
+the FL Peninsula, where a more tropical airmass persists amid a
+weakening cold front. A few lightning flashes are possible south of
+this front across south FL, but most of the sparse convection across
+the peninsula will be too shallow to produce lightning.
+
+Farther northwest, a strong and fast-moving shortwave trough is
+forecast to move through British Columbia and WA this afternoon
+before continuing across the northern Rockies and into the northern
+High Plains by tomorrow morning. Cold mid-level temperatures and
+strong forcing for ascent could result in isolated thunderstorms
+across WA and northern ID this afternoon and evening.
+
+..Mosier/Wendt.. 12/08/2026
+
+$$
+
+

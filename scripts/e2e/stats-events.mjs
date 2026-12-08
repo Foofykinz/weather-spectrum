@@ -91,7 +91,7 @@ try {
   await b.sleep(900);
   st = await status();
   ok('too many years at once: says so', /up to 30 years/.test(st[0]), st[0]);
-  ok('...and the piece is not saved like that', /storm records can't be shown/.test(await issues()), (await issues()).slice(0, 200));
+  ok('...and it is listed before saving (said, not blocking: 2026-12-08)', /storm records can't be shown/.test(await issues()), (await issues()).slice(0, 200));
   await b.eval(`__studio.undo()`);
   await b.sleep(400);
   await waitStatus();

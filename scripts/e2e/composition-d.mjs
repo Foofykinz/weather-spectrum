@@ -114,20 +114,19 @@ try {
   await b.eval(`__fx.setDoc({ ...__fx.getDoc(), title: 'Storms Wednesday' })`);
   await b.sleep(400);
   ok("the title element shows the forecast's own title", await b.eval(`(() => { const t = __studio.comp().elements.find(e => e.source?.forecast === 'title'); return !!t; })()`));
-  // The designation can be moved but not deleted.
+  // The designation is yours (owner, 2026-12-08): deleted, and back with Undo; placed anywhere, unflagged.
   const des = await b.eval(`__studio.comp().elements.find(e => e.type === 'designation').id`);
   await b.eval(`__studio.compEditor.actions.select(['${des}'])`);
   await b.key('Delete');
   await b.sleep(300);
-  ok('the designation stays required', await b.eval(`__studio.comp().elements.some(e => e.id === '${des}')`));
-  // Moved onto the times line: refused (required pieces can't cover each other).
+  ok('the designation can be deleted', await b.eval(`!__studio.comp().elements.some(e => e.id === '${des}')`));
+  await b.eval(`__studio.undo(), 1`);
+  await b.sleep(300);
+  ok('and Undo brings it back', await b.eval(`__studio.comp().elements.some(e => e.id === '${des}')`));
   await b.eval(`__studio.compEditor.actions.setBox('${des}', { x: 40, y: 1220 })`);
   await b.sleep(400);
-  ok('the designation moved onto the times is flagged', await b.eval(`/overlaps/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
-  // Somewhere free: fine.
-  await b.eval(`__studio.compEditor.actions.setBox('${des}', { x: 40, y: 30 })`);
-  await b.sleep(400);
-  // Saving works (times set, everything readable).
+  ok('the designation over the times is not flagged', await b.eval(`!/overlaps/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
+  // Saving works.
   await clickText('button', 'Save image');
   for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
   const msg = await b.eval(`document.body.innerText.match(/Not saved[^\\n]*/)?.[0] || ''`);
@@ -145,6 +144,8 @@ console.log(results.join('\n'));
 
 // ---------- Your designs and components.
 {
+  // A clean profile: designs saved by an earlier (crashed) run would otherwise stay in its store (2026-12-08).
+  rmSync(`${OUT}/profile-comp-dd`, { recursive: true, force: true });
   const g = await launch({ profile: `${OUT}/profile-comp-dd`, port: 9417 });
   const res = [];
   const ok2 = (name, cond, detail = '') => res.push(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);

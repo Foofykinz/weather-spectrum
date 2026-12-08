@@ -2,7 +2,7 @@ import { hatchFor } from '../studio/hatch';
 import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Home } from 'lucide-react';
 import { FIRST_YEAR, STATES, loadTornadoWarnings } from '../warnings/history';
-import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending, pixelRatio } from '../studio/canvas';
+import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, cityList, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending, pixelRatio, S as drawStyle } from '../studio/canvas';
 import { FONTS as POST_FONTS, loadFont } from '../radar/post';
 import { buildLiveNow, buildLiveOne, warningTime } from '../studio/live';
 import { fetchLiveWarnings, loadShapes } from '../radar/providers/warnings';
@@ -38,6 +38,8 @@ import { createCompositionEditor } from '../studio/composition/editor';
 import { windowAt, poseAt, posedBox } from '../studio/composition/animate';
 import { hitTest } from '../studio/composition/geometry';
 import { createRenderContext, renderComposition, createMapPanels } from '../studio/composition/render';
+import { geoBounds } from '../studio/composition/remix/views';
+import { startsFor, startOf } from '../studio/composition/library/startList'; // (the applier loads when one is picked)
 import { drawEditorOverlay } from '../studio/composition/overlay';
 import { toSnapshotV3, elementFromLayer } from '../studio/composition/migrate';
 import { forecastParts, postParts, briefingParts, calloutSig } from '../studio/composition/convert';
@@ -96,8 +98,13 @@ import ForecastGuide from '../components/studio/forecast/ForecastGuide';
 import { toolOf } from '../studio/forecast/editor.js';
 import { nextEdition, editionMessage } from '../studio/series';
 import { ModeBar, Hint, btnClass, SectionJump } from '../components/studio/ui';
+import { quoteWords } from '../studio/spcText';
+const RemixPanel = lazy(() => import('../components/studio/remix/RemixPanel'));
 import { relayout } from '../studio/stats/relayout';
-import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, hasLegend } from '../studio/forecast/render';
+import { buildForecastGraphic, forecastCredit, paintForecastAreas, drawForecastMarks, drawForecastLegend, drawLegendColumns, drawLegendRows, marksKeepOut, hasLegend } from '../studio/forecast/render';
+import { byOrder } from '../studio/forecast/categories';
+import { placesByCategory, placeLabel, PLACES_SOURCE } from '../studio/forecast/places';
+import { withAreaOpacity, areaOpacityIn } from '../studio/forecast/shapes';
 import { designation as forecastDesignation } from '../studio/forecast/integrity';
 import { validText, issuedText } from '../studio/forecast/times';
 import { forNewPeriod, migrateForecast } from '../studio/forecast/model';
@@ -105,10 +112,8 @@ import { referenceOf, loadReference, radarSiteFor, satelliteBackdrop, REFERENCES
 import { createMapData } from '../studio/composition/mapData';
 import { applyCommand } from '../studio/composition/commands';
 import { textStylePatches } from '../studio/composition/restyle';
-import { frameProblems } from '../studio/composition/integrity';
 import { resolveBinding, tableRows, pinNow, BINDABLE } from '../studio/composition/bindings';
-import { wordingProblem, impersonationProblem } from '../studio/forecast/integrity';
-import { camForBox, boxOfCam, frameToWorld } from '../studio/projection';
+import { camForBox, boxOfCam, frameToWorld, lonLatToWorld } from '../studio/projection';
 import { loadEvent, loadFrame, frameKey, frameRange, FRAME_ZONES, FRAME_MAX_DAYS, packEvent, unpackEvent, focusStorm } from '../studio/outbreak/archive';
 import { sameWarning } from '../studio/outbreak/vtec.js';
 import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
@@ -138,6 +143,36 @@ import { LEGENDS } from '../radar/legends';
 const FONTS = [...POST_FONTS, ...STAT_FONTS, ...MORE_FONTS];
 
 const NO_ITEMS = [];
+// The places in each area of a forecast (for a legend that lists them), worded, per forecast and
+// count. Cached by the forecast object (an edit makes a new one) and the place list.
+let measuring = null; // a canvas for measuring words (the forecast marks' label boxes)
+const measureCtx = () => (measuring ||= document.createElement('canvas').getContext('2d'));
+// A forecast map's places to name (most severe area first, then the largest others), in world
+// coordinates; cached by the forecast object, the place list and the count.
+const picksCache = new WeakMap();
+function pickList(doc, cities, n) {
+  let m = picksCache.get(doc);
+  if (!m || m.cities !== cities) picksCache.set(doc, (m = { cities, by: new Map() }));
+  if (!m.by.has(n)) {
+    const by = placesByCategory(doc, cities, { n });
+    // (The map labels a place by its name alone: one name once, so Kansas City, MO and Kansas
+    // City, KS never read as the same place twice. Key places first, highest level first; then
+    // cities by size. The legend names both, with their states.)
+    const named = new Set();
+    const key = byOrder(doc.categories || []).reverse().flatMap((c) => by.get(c.id) || []).filter((p) => !named.has(p.name) && (named.add(p.name), true));
+    const context = cities.slice(0, 80).filter(([nm]) => !named.has(nm) && (named.add(nm), true));
+    m.by.set(n, [...key.map((p) => ({ at: lonLatToWorld([p.lon, p.lat]), name: p.name, key: true })), ...context.map(([nm, , lon, lat]) => ({ at: lonLatToWorld([lon, lat]), name: nm, key: false }))]);
+  }
+  return m.by.get(n);
+}
+const placesCache = new WeakMap();
+function placesFor(doc, cities, n, withState = true) {
+  let m = placesCache.get(doc);
+  if (!m || m.cities !== cities) placesCache.set(doc, (m = { cities, by: new Map() }));
+  const key = `${n}|${withState}`;
+  if (!m.by.has(key)) m.by.set(key, new Map([...placesByCategory(doc, cities, { n })].map(([id, list]) => [id, list.map((p) => (withState ? placeLabel(p) : p.name))])));
+  return m.by.get(key);
+}
 // A saved project's warning that can't be found: shown as unavailable, never replaced by another.
 const MISSING_WARNING = "The warning you picked (here, on the radar or in a saved project) isn't available any more: it has ended, or isn't in the record for this date. Nothing has been put in its place: pick a warning from the list to continue.";
 // Starting points (docs/studio-creative-experience-plan.md, "one way to start something").
@@ -1862,6 +1897,19 @@ function StudioEditor({ initial = null }) {
   const compMaps = useRef(null);
   const statesFor = useRef({ src: null, world: {} });
   const fontsLoading = useRef(new Map()); // font id -> promise
+  // The places a forecast map names (map.places 'forecast'): see drawPicks in canvas.js.
+  const forecastPicks = (doc, el, k, markLook) => {
+    const m = el.map;
+    const n = Math.max(1, Math.min(6, m.placeCount ?? 2));
+    return {
+      list: pickList(doc, cityList(), n),
+      keyPx: (m.labelSize || 24) * k,
+      ctxPx: (m.contextSize || Math.round((m.labelSize || 24) * 0.8)) * k,
+      ctxMax: m.contextCount ?? 4,
+      font: m.labelFont ? fontFamilyOf(m.labelFont) : null,
+      avoid: (cam, M) => marksKeepOut(measureCtx(), doc, cam, M, markLook),
+    };
+  };
   const fontFamilyOf = (id) => {
     const own = kits.find((k) => k.font && kitFontId(k) === id);
     const def = FONTS.find((f) => f.id === id) || (own ? kitFontDef(own) : null);
@@ -1871,7 +1919,9 @@ function StudioEditor({ initial = null }) {
       fontsLoading.current.set(id, p);
       p.then(() => requestAnimationFrame(() => redrawNow.current?.())); // drawn again once it's in
     }
-    return `${def.body}, ${FONT}`;
+    // The face itself (a display-only face such as Bebas Neue lists the system font as its "body"
+    // for the radar Post maker's small print; an element set to Bebas is drawn in Bebas).
+    return `${def.head || def.body}, ${FONT}`;
   };
   // Every font your elements use, loaded at the weights they're drawn in, before
   // any file is made (an element's font loads on its own after you pick it, and
@@ -1982,8 +2032,17 @@ function StudioEditor({ initial = null }) {
     // This project's custom forecast, when the panel shows it: its areas, then its lines, points and labels.
     const doc = fxNow.current?.doc;
     if (doc && (el.map.layers || []).some((l) => l.forecast)) {
-      out.layers.push({ id: 'fc-areas', key: `${idOfData(doc.features)}|${idOfData(doc.categories)}`, paint: (c, px) => paintForecastAreas(c, px, doc) });
-      out.after = (ctx, cam, box) => drawForecastMarks(ctx, doc, cam, box);
+      // (A design may set the areas' fill opacity on the map: the legend reads the same.)
+      const shownDoc = withAreaOpacity(doc, el.map.areaOpacity);
+      out.layers.push({ id: 'fc-areas', key: `${idOfData(doc.features)}|${idOfData(doc.categories)}|${el.map.areaOpacity ?? ''}`, paint: (c, px) => paintForecastAreas(c, px, shownDoc) });
+      // A design's look for the labels on its arrows and lines (sizes follow the shape's scale).
+      const k = rc?.k || 1;
+      const mk = el.map.marks;
+      const markLook = mk ? { font: mk.font ? fontFamilyOf(mk.font) : null, label: mk.label ? { ...mk.label, size: (mk.label.size || 26) * k, borderW: (mk.label.borderW || 0) * k } : null } : null;
+      out.after = (ctx, cam, box) => drawForecastMarks(ctx, doc, cam, box, markLook);
+      // A map naming the forecast's own places: those in its areas first (most severe first), then
+      // the largest others for bearings; clear of the forecast's marks.
+      if (el.map.places === 'forecast' && cityList()) out.picks = forecastPicks(doc, el, k, markLook);
     }
     for (const p of panelProducts(el)) {
       if (p.status !== 'ready' || !p.data) continue;
@@ -2283,13 +2342,29 @@ function StudioEditor({ initial = null }) {
   }, [video]); // eslint-disable-line react-hooks/exhaustive-deps
   const videoNow = useRef(null);
   videoNow.current = video;
+  // The piece being drawn (an alternative in Remix, or a thumbnail's), else the project's: bound
+  // words look up their map panel and values in the piece they're drawn in.
+  const drawingDoc = useRef(null);
+  const drawnDoc = () => drawingDoc.current || compRef.current;
+  // Official wording you inserted (Insert official text: studio/spcText.js) is credited on the piece's
+  // first shown source credit, once, while that text is shown.
   const boundText = (el) => {
+    const t = boundWords(el);
+    if (el.type !== 'credit') return t;
+    const d = drawnDoc();
+    const firstCredit = d.elements.find((e) => e.type === 'credit' && !e.hidden);
+    if (!firstCredit || firstCredit.id !== el.id) return t;
+    const quotes = [...new Set(d.elements.filter((e) => e.type === 'text' && e.quote && !e.hidden && String(e.text || '').trim()).map((e) => quoteWords(e.quote)))];
+    if (!quotes.length) return t;
+    return `${t ? `${t} ` : ''}Wording from ${quotes.join('; ')}.`;
+  };
+  const boundWords = (el) => {
     // An Outbreak Replay's words: its clock, counts and closing lines at the moment drawn; its credit.
     if (el.source?.replay) {
       const rp = videoNow.current?.parts?.replay;
       if (!rp) return null;
       if (el.type === 'credit') {
-        const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+        const panel = drawnDoc().elements.find((e) => e.id === el.source.map);
         const imagery = panel ? BACKDROPS[panel.map.basemap]?.credit : null;
         return `${rp.credit()}${imagery ? ` Imagery: ${imagery}.` : ''}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
       }
@@ -2303,10 +2378,10 @@ function StudioEditor({ initial = null }) {
       if (!tp) return null;
       // (A briefing's title and second line: yours when you've typed them, as in the template.)
       if (el.source.template === 'title') return briefRef.current.title || tp.title || null;
-      if (el.source.template === 'subtitle') return briefRef.current.subtitle || tp.subtitle || null;
+      if (el.source.template === 'subtitle') return briefRef.current.subtitle || tp.subtitle || ''; // (none: blank, not "Your text")
       if (el.source.template === 'fact') return factsOf(tp)[el.source.i] || ''; // (none for this data: blank, not "Your text")
       if (el.source.template === 'credit') {
-        const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+        const panel = drawnDoc().elements.find((e) => e.id === el.source.map);
         return `${withImagery(tp.credit, panel ? panel.map.basemap : backdrop)}${addedCredit(panel)}${panel?.map.roads ? ' Roads and places: US Census.' : ''}`;
       }
     }
@@ -2318,11 +2393,13 @@ function StudioEditor({ initial = null }) {
       const doc = fxNow.current?.doc;
       if (!doc) return null;
       if (el.source.forecast === 'title') return String(doc.title || '').trim() || 'Forecast';
-      if (el.source.forecast === 'subtitle') return String(doc.subtitle || '').trim() || null;
-      const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+      if (el.source.forecast === 'subtitle') return String(doc.subtitle || '').trim(); // (none: blank, not "Your text")
+      const panel = drawnDoc().elements.find((e) => e.id === el.source.map);
       const shown = panel ? panelProducts(panel).filter((p) => p.status === 'ready' && p.data?.credit) : [];
       const bd = panel ? (shown.find((p) => p.data.satellite) ? null : panel.map.basemap) : backdrop;
-      return [forecastCredit(doc, bd, kit?.brandName || ''), shown.length ? `Official products shown for reference: ${shown.map((p) => p.data.cite || p.data.credit).join('; ')}.` : ''].filter(Boolean).join(' ');
+      // Places listed or labeled from the forecast's areas: where the place list comes from.
+      const placesShown = drawnDoc().elements.some((e) => !e.hidden && ((e.type === 'legend' && e.source?.forecast && ['columns', 'rows'].includes(e.style?.layout) && e.style?.places > 0) || (e.type === 'map' && e.map?.places === 'forecast')));
+      return [forecastCredit(doc, bd, kit?.brandName || ''), shown.length ? `Official products shown for reference: ${shown.map((p) => p.data.cite || p.data.credit).join('; ')}.` : '', placesShown ? `${PLACES_SOURCE}.` : ''].filter(Boolean).join(' ');
     }
     // A custom forecast's own required pieces: its designation, times and legend.
     if (el.source?.forecast) {
@@ -2332,26 +2409,30 @@ function StudioEditor({ initial = null }) {
         const d = forecastDesignation(doc, kit?.brandName || '');
         return d.sub ? `${d.main} · ${d.sub}` : d.main;
       }
-      if (el.type === 'validity') return [issuedText(doc.times || {}), validText(doc.times || {})].filter(Boolean).join(' · ') || null;
+      // (A design may show the two apart: part 'valid' or 'issued'; the save check wants both shown.)
+      if (el.type === 'validity') {
+        const part = el.style?.part;
+        return [part !== 'valid' ? issuedText(doc.times || {}) : '', part !== 'issued' ? validText(doc.times || {}) : ''].filter(Boolean).join(' · ') || null;
+      }
       if (el.type === 'legend') return hasLegend(doc) ? 'legend' : null;
     }
     if (el.type === 'value') {
       const s0 = bindingState(el);
       return s0.status === 'ready' ? s0.resolved.text : s0.status === 'loading' ? '…' : 'Unavailable';
     }
-    if (isStatLegend(el)) return compRef.current.elements.some((e) => e.id === el.source.map) ? 'legend' : null;
+    if (isStatLegend(el)) return drawnDoc().elements.some((e) => e.id === el.source.map) ? 'legend' : null;
     if (el.type === 'credit' && el.source?.data) {
       // Every weather value and table in this piece, with its source and time; every statistic's source, once, with its data version.
-      const stats = statCredit(compRef.current.elements.filter((x) => isStat(x) && !x.hidden).map((x) => ({ el: x, state: statState(x) })));
+      const stats = statCredit(drawnDoc().elements.filter((x) => isStat(x) && !x.hidden).map((x) => ({ el: x, state: statState(x) })));
       const credits = [];
-      for (const e of compRef.current.elements.filter((x) => (x.type === 'value' || x.type === 'table') && !x.hidden)) {
+      for (const e of drawnDoc().elements.filter((x) => (x.type === 'value' || x.type === 'table') && !x.hidden)) {
         const s0 = bindingState(e);
         if (s0.status === 'ready' && s0.resolved.credit) credits.push(`${s0.resolved.credit}${e.bind.mode === 'pinned' ? ` (kept from ${new Date(s0.resolved.pinnedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })})` : ''}`);
       }
       return credits.length || stats.length ? `Data: ${[...new Set([...credits, ...stats])].join('; ')}.` : null;
     }
     if (el.type !== 'credit' || !el.source?.map) return el.text ?? null;
-    const panel = compRef.current.elements.find((e) => e.id === el.source.map);
+    const panel = drawnDoc().elements.find((e) => e.id === el.source.map);
     if (!panel) return null;
     const ready = panelProducts(panel).filter((p) => p.status === 'ready' && p.data?.credit);
     const imagery = BACKDROPS[panel.map.basemap]?.credit;
@@ -2364,17 +2445,13 @@ function StudioEditor({ initial = null }) {
     if (evs.length) parts.push(`${evs.map(({ l, s }) => eventWords(l.events, s.data).credit).join('; ')}. Source: NOAA/NWS Storm Prediction Center Severe Weather Database (final${statIndex.current?.source?.updated ? `, updated ${statIndex.current.source.updated}` : ''}).`);
     return parts.join(' ') || null;
   };
-  const behindProtected = useRef(new Map());
   // Problems on the frame just drawn (call right after drawing it): required information covered, off the edge, too small or faint.
-  const frameIssues = (withContrast) =>
-    frameProblems({
-      doc: compRef.current,
-      size: [canvas.current.width, canvas.current.height],
-      format: shapeNow.current,
-      elements: compEditor.view(compRef.current),
-      hasWords: (el) => !!boundText(el),
-      background: (el) => (withContrast ? behindProtected.current.get(el.id) || null : null),
-    }).concat(wordingIssues(), dataIssues());
+  // (Times, legends and the designation no longer stop a save: placed, sized, hidden or deleted as
+  // you choose. Owner, 2026-12-08: "we don't need to babysit people". What still stops one: official
+  // alert wording on your own forecast, and weather values that are loading or unavailable.)
+  // (Nothing you choose stops a save: owner, 2026-12-08, "no blocks to saving". What's still
+  // loading is waited for, so the file isn't missing what you asked for.)
+  const frameIssues = () => dataIssues().filter((p) => p.loading);
   // A save refused for a reason that can go away (QA ST-008): the message says
   // why, and is taken down as soon as that reason is gone, so an old "Not saved"
   // never sits beside a ready piece. still(): is the reason still there?
@@ -2459,30 +2536,27 @@ function StudioEditor({ initial = null }) {
               })
           )
       );
-  const wordingIssues = () => {
-    const texts = [];
-    const add = (where, text, id = null) => text && texts.push({ where, text: String(text), id });
-    for (const el of compRef.current.elements) if (el.type === 'text') add(el.name || 'A text element', el.text, el.id);
-    add('Your hook', hook);
-    add('Your title', brief.title);
-    add('Your second line', brief.subtitle);
-    for (const v of Object.values(edits || {})) add('Your script', v);
-    for (const c of Object.values(capEdits || {})) add('A caption you edited', c?.text);
-    for (const c of capExtra || []) add('A caption you added', c?.text);
-    for (const it of sceneItems || []) if (it.type === 'card') (add('A title card', it.title), add('A title card', it.sub));
-    if (thumbMode && thumb) (add('The thumbnail headline', thumb.headline), add('The thumbnail', thumb.stat), add('The thumbnail', thumb.sub));
-    const out = [];
-    for (const t of texts) {
-      const p = isForecast ? wordingProblem(t.text, false) : impersonationProblem(t.text);
-      if (p) out.push({ id: t.id, message: `${t.where}: ${p}` });
-    }
-    return out;
-  };
   // onlyScene: a scene of yours (drawn by the scene list, inside its transitions); otherwise what belongs to no scene.
+  // Remix: an alternative shown on the canvas in place of the piece (a preview; the project is unchanged),
+  // drawn with map panels of its own (let go when Remix closes).
+  const remixShown = useRef(null);
+  const remixMaps = useRef(null);
+  const remixPanels = () => (remixMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el, rc, box) => panelData(el, rc, box), budget: 96 * 1024 * 1024 }));
   const drawMode = useRef('preview');
   const sceneReport = useRef(null);
-  const drawElements = (ctx, t, mode, onlyScene = null) => {
-    const doc = compRef.current;
+  // over: { doc, maps } to draw another composition (a Remix candidate) with its own map panels.
+  const drawElements = (ctx, t, mode, onlyScene = null, over = null) => {
+    const doc = over?.doc || remixShown.current?.doc || compRef.current;
+    const was = drawingDoc.current;
+    drawingDoc.current = doc === compRef.current ? null : doc;
+    try {
+      return drawElementsIn(ctx, t, mode, onlyScene, over, doc);
+    } finally {
+      drawingDoc.current = was;
+    }
+  };
+  const drawElementsIn = (ctx, t, mode, onlyScene, over, doc) => {
+    const panels = over?.maps || (remixShown.current ? remixPanels() : null);
     replayT.current = t ?? 0;
     const main = ctx.canvas === canvas.current;
     if (!doc.elements.some((e) => e.type !== 'template')) {
@@ -2491,6 +2565,7 @@ function StudioEditor({ initial = null }) {
     }
     if (statesFor.current.src !== data.states && data.states) statesFor.current = { src: data.states, world: worldStates(data.states) };
     compMaps.current ||= createMapPanels({ states: () => statesFor.current.world, data: (el, rc, box) => panelData(el, rc, box) });
+    const maps = panels || compMaps.current;
     const rc = createRenderContext({
       ctx,
       mode,
@@ -2503,7 +2578,7 @@ function StudioEditor({ initial = null }) {
         transparent: transparentNow.current,
         images: (id) => (id === 'brand:logo' ? T.logo || (T.branded ? null : siteLogoImage()) : layerImgs[id] || null),
         videos: (id) => (exportEls.current || clipEls.current).get(id) || null,
-        maps: compMaps.current,
+        maps,
         fontFamily: fontFamilyOf,
         text: boundText,
         table: tableOf,
@@ -2514,11 +2589,11 @@ function StudioEditor({ initial = null }) {
         replay: (c, el, b, rc) => {
           const rp = videoNow.current?.parts?.replay;
           if (!rp) return false;
-          const wl = compRef.current.replay?.look?.warnings || {};
+          const wl = doc.replay?.look?.warnings || {};
           if (el.replay?.kind === 'legend' && rp.still && wl.colorBy === 'time') paintTimeLegend(c, b, rp, el.style || {}, rc?.k || 1, { look: wl });
           else if (el.replay?.kind === 'legend' && rp.site && el.replay.map) {
             // A tornado replay: the color bar of what its map shows at this moment.
-            const m = compRef.current.elements.find((x) => x.id === el.replay.map);
+            const m = doc.elements.find((x) => x.id === el.replay.map);
             const p = rp.productAt(m?.map?.replay, rc?.time ?? 0);
             const bar = p === 'vel' ? { stops: LEGENDS['nws-vel'].stops, max: 100, ticks: [-50, 0, 50], units: 'kt' } : p === 'cc' ? { stops: LEGENDS['nws-cc'].stops, max: 1.05, ticks: [0.4, 0.8, 1], units: 'CC' } : { stops: LEGENDS['iem-n0q-dbz'].stops.filter(([v]) => v >= 5), ticks: [20, 40, 60], units: 'dBZ' };
             paintLegend(c, b, rp, el.style || {}, rc?.k || 1, { ...bar, look: wl });
@@ -2531,20 +2606,32 @@ function StudioEditor({ initial = null }) {
         // A forecast's legend: its categories and fronts, laid out in the element's box.
         legend: (c, el, b, rc) => {
           if (el.source?.template) {
-            // A customized post's legend: the template's own swatches, in this box.
+            // A customized post's legend: the template's own swatches, in this box, its words in the
+            // element's own color (the swatches keep the data's colors).
             const tp = videoNow.current?.parts;
-            if (tp?.kind === 'briefing') {
-              drawBriefingFacts(c, withAdded(tp.legend), factsOf(tp), b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1));
+            const was = { text: drawStyle.text, sub: drawStyle.sub, body: drawStyle.body };
+            // Only when the color was chosen on purpose (Remix sets ownColor): older projects stored a
+            // fixed color the drawing never used, and must keep rendering as they did.
+            if (el.style?.ownColor && el.style?.color) Object.assign(drawStyle, { text: el.style.color, sub: el.style.sub || el.style.color });
+            if (el.style?.ownColor && el.style?.font) drawStyle.body = fontFamilyOf(el.style.font);
+            try {
+              if (tp?.kind === 'briefing') {
+                drawBriefingFacts(c, withAdded(tp.legend), factsOf(tp), b, ((el.style?.scale || 1) * (el.style?.size || 27)) / 27 * (rc?.k || 1), el.style?.align || 'center');
+                return true;
+              }
+              // The template's swatches and those of the official products added on its maps.
+              const items = withAdded(tp?.legendItems);
+              if (!items.length) return true;
+              drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
               return true;
+            } finally {
+              Object.assign(drawStyle, was);
             }
-            // The template's swatches and those of the official products added on its maps.
-            const items = withAdded(tp?.legendItems);
-            if (!items.length) return true;
-            drawPostLegend(c, items, b, ((el.style?.scale || 1) * (el.style?.size || 28)) / 28 * (rc?.k || 1));
-            return true;
           }
-          const doc = fxNow.current?.doc;
-          if (!el.source?.forecast || !doc) return false;
+          const doc0 = fxNow.current?.doc;
+          if (!el.source?.forecast || !doc0) return false;
+          // Its swatches as the map shows the areas (a design's area opacity, when it sets one).
+          const doc = withAreaOpacity(doc0, areaOpacityIn(drawnDoc()));
           const st = el.style || {};
           if (st.fill) {
             c.save();
@@ -2554,6 +2641,29 @@ function StudioEditor({ initial = null }) {
             c.fill();
             c.restore();
           }
+          // Columns or rows (a design's): each category with its bar, name and the places in its areas.
+          if (st.layout === 'columns' || st.layout === 'rows') {
+            const k = rc?.k || 1;
+            const pad = (st.padding ?? 0) * k;
+            const rows = st.layout === 'rows';
+            const n = Math.max(0, Math.min(6, Math.round(st.places || 0)));
+            const cl = n ? cityList() : null;
+            const places = n && cl ? placesFor(doc0, cl, n, st.placeState ?? !rows) : null;
+            const size = st.size || 24;
+            const box = { x: b.x + pad, y: b.y + pad, w: b.w - pad * 2, h: b.h - pad * 2 };
+            const common = {
+              order: st.order || 'desc',
+              heading: st.heading,
+              places,
+              sizes: { label: size * k, place: (st.placeSize || Math.round(size * (rows ? 0.84 : 0.88))) * k, head: (st.headSize || Math.round(size * (rows ? 0.64 : 0.66))) * k },
+              colors: { text: st.ownColor && st.color ? st.color : drawStyle.text, muted: st.sub || drawStyle.muted, place: st.placeColor || (st.ownColor && st.color) || drawStyle.text },
+              font: st.font ? fontFamilyOf(st.font) : null,
+            };
+            const r = rows
+              ? drawLegendRows(c, doc, box, { ...common, rowH: (st.rowH || 76) * k, inline: st.placesInline !== false, nameW: (st.nameW || 260) * k, tick: st.tick || 'bar', rule: st.rule === undefined ? 'rgba(148,170,205,0.18)' : st.rule, sep: st.sep })
+              : drawLegendColumns(c, doc, box, { ...common, gap: (st.gap ?? 24) * k, bar: st.bar || 'graded', barH: (st.barH ?? 14) * k, align: st.align === 'center' ? 'center' : 'left' });
+            return { overflow: r.overflow, missing: n && !cl ? 'places' : null };
+          }
           const pad = st.padding ?? 12;
           // scale: how big the legend's type is drawn (1 = as the forecast template draws it at 1080 wide).
           // (The inspector's Size sets st.size: 24 is the template's own.)
@@ -2561,36 +2671,18 @@ function StudioEditor({ initial = null }) {
           c.save();
           c.translate(b.x + pad, b.y + pad);
           c.scale(sc, sc);
-          drawForecastLegend(c, doc, { x: 0, y: 0, w: (b.w - pad * 2) / sc, h: (b.h - pad * 2) / sc }, { vertical: st.layout === 'vertical', align: st.align === 'left' ? 'left' : 'center' });
-          c.restore();
-          return true;
-        },
-        beforeProtected: (c, items) => {
-          // The average color behind each piece of required information (for the contrast check).
-          if (c.canvas !== canvas.current) return; // a scene's small picture, a crossfade's other frame
-          const out = behindProtected.current;
-          const pr = c.canvas.width / compRef.current.canvas.w || 1; // (a large image: more pixels for each unit)
-          for (const { el, box: b } of items) {
-            const x = Math.max(0, Math.floor(b.x * pr));
-            const y = Math.max(0, Math.floor(b.y * pr));
-            const bw = Math.min(c.canvas.width - x, Math.ceil(b.w * pr));
-            const bh = Math.min(c.canvas.height - y, Math.ceil(b.h * pr));
-            if (bw < 1 || bh < 1) continue;
-            const d = c.getImageData(x, y, bw, bh).data;
-            const step = Math.max(1, Math.floor((bw * bh) / 4000)) * 4;
-            let r = 0;
-            let g = 0;
-            let bl = 0;
-            let n = 0;
-            for (let i = 0; i < d.length; i += step) {
-              r += d[i];
-              g += d[i + 1];
-              bl += d[i + 2];
-              n++;
-            }
-            if (n) out.set(el.id, [r / n, g / n, bl / n]);
+          // Its words in the element's own color (the swatches keep the categories' colors).
+          // (Its heading too: on a light page the default pale gray heading can't be read.)
+          const was = { text: drawStyle.text, muted: drawStyle.muted, body: drawStyle.body };
+          if (st.ownColor && st.color) Object.assign(drawStyle, { text: st.color, muted: st.sub || st.color });
+          if (st.ownColor && st.font) drawStyle.body = fontFamilyOf(st.font);
+          try {
+            drawForecastLegend(c, doc, { x: 0, y: 0, w: (b.w - pad * 2) / sc, h: (b.h - pad * 2) / sc }, { vertical: st.layout === 'vertical', align: st.align === 'left' ? 'left' : 'center', valign: st.valign === 'top' ? 'top' : 'middle', order: st.order, heading: st.heading, swatch: st.swatch });
+          } finally {
+            Object.assign(drawStyle, was);
+            c.restore();
           }
-          behindProtected.current = out;
+          return true;
         },
       },
     });
@@ -2605,6 +2697,7 @@ function StudioEditor({ initial = null }) {
       const r = renderComposition(rc, { ...doc, elements: shown });
       if (main && onlyScene) sceneReport.current = r;
       else if (main) compReport.current = sceneReport.current ? { overflow: [...sceneReport.current.overflow, ...r.overflow], missing: [...sceneReport.current.missing, ...r.missing], clipped: [...(sceneReport.current.clipped || []), ...(r.clipped || [])] } : r;
+      return r; // (what was drawn: Remix's quality gate reads it)
     } finally {
       ctx.restore();
     }
@@ -2617,15 +2710,15 @@ function StudioEditor({ initial = null }) {
     clock.current = t;
     drawMode.current = clean ? 'export' : 'preview';
     sceneReport.current = null;
-    behindProtected.current = new Map();
     setFrame(video.frame || (video.briefing ? 'briefing' : video.still ? 'post' : 'video'));
     setStyle(style, fontDef, captions && !video.still ? capY : null, T.accentSolid);
     const ctx = c.getContext('2d');
     if (video.forecast) video.mode = clean ? 'export' : 'preview'; // reference layers you keep out of the file
     setCamAdjust(video.still && postView ? (cam) => adjustCam(cam, postView) : null);
+    const showing = remixShown.current; // a Remix alternative shown in place of the piece (nothing in the project changes)
     try {
       // The template draws itself, unless you've customized its layout (then your elements are the whole piece).
-      if (templateShown()) drawVideo(ctx, t);
+      if (templateShown() && !showing) drawVideo(ctx, t);
       else ctx.clearRect(0, 0, c.width, c.height);
     } finally {
       setCamAdjust(null);
@@ -2634,13 +2727,13 @@ function StudioEditor({ initial = null }) {
     drawWatermark(ctx, watermarkImg, kit?.watermark);
     drawElements(ctx, t, clean ? 'export' : 'preview');
     // What has to stay readable (a forecast's designation, times and credit) goes over your layers.
-    if (video.overlay && templateShown()) {
+    if (video.overlay && templateShown() && !showing) {
       video.overlay(ctx);
       toFrame(ctx);
     }
     if (captions && !video.still) drawCaptions(ctx, cues, t, capY, capStyle, capAt);
-    if (!clean && video.forecast) fx.editor.drawOverlay(ctx);
-    if (!clean) drawEditorOverlay(ctx, compEditor.overlay(), compPx());
+    if (!clean && video.forecast && !showing) fx.editor.drawOverlay(ctx);
+    if (!clean && !showing) drawEditorOverlay(ctx, compEditor.overlay(), compPx());
     if (!clean && mapMode && mapEl(mapMode)) {
       // Moving a map: its edge in amber (preview only).
       const b = panelBox(mapEl(mapMode));
@@ -2695,7 +2788,7 @@ function StudioEditor({ initial = null }) {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id) => { const c = compRef.current.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); return c ? boundText(c) : null; } }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id, over = null) => { const d = over || remixShown.current?.doc || compRef.current; const c = d.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); if (!c) return null; drawingDoc.current = d === compRef.current ? null : d; try { return boundText(c); } finally { drawingDoc.current = null; } }, remixBaseDoc: () => remixBase().doc }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -2903,8 +2996,6 @@ function StudioEditor({ initial = null }) {
     };
   }, [thumb, time, video, style, fontReady, imageryReady, T.logo, T.footName, thumbPhoto]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveThumb = async () => {
-    const words = wordingIssues();
-    if (words.length) return setMessage(`Not saved: ${words[0].message}`);
     if (pixelRatio() !== 1) {
       setMessage('The thumbnail is saved as soon as the video being made is done.');
       await largeExportDone();
@@ -3490,7 +3581,7 @@ function StudioEditor({ initial = null }) {
   const undo = () => step('past', 'future');
   const redo = () => step('future', 'past');
   if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined')
-    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, setThumb, bufs: () => bufs, clipEls: () => clipEls.current, exportEls: () => exportEls.current, thumbUrl: () => thumbUrl, layerImgs: () => layerImgs, setUserLayers, markUser };
+    window.__studio = { ...window.__studio, hist: () => hist.current, undo, redo, setAudio, setThumb, bufs: () => bufs, clipEls: () => clipEls.current, exportEls: () => exportEls.current, thumbUrl: () => thumbUrl, layerImgs: () => layerImgs, setUserLayers, markUser, remixDoc: () => remixShown.current?.doc || null, report: () => compReport.current };
   const canUndo = hist.current.past.length > 0 || hist.current.base != null;
   const canRedo = hist.current.future.length > 0;
   const keys = useRef(null);
@@ -6090,11 +6181,13 @@ function StudioEditor({ initial = null }) {
   // "Customize layout": your forecast's graphic broken into editable elements
   // (convert.js), placed as the template draws them in this shape; the data
   // stays bound and the required pieces stay required. Undo puts it back.
-  const customizeLayout = () => {
-    if (!isForecast && video?.parts?.kind === 'post') return customizePost();
-    if (!isForecast && video?.parts?.kind === 'briefing') return customizeBriefing();
+  // partsDoc(): the piece as parts (a new composition; nothing is changed), or null when this
+  // template can't be taken apart. Remix starts from it too (studio/composition/remix).
+  const partsDoc = () => {
+    if (!isForecast && video?.parts?.kind === 'post') return postPartsDoc();
+    if (!isForecast && video?.parts?.kind === 'briefing') return briefingPartsDoc();
     const doc = fx.getDoc();
-    if (!isForecast || !doc) return;
+    if (!isForecast || !doc) return null;
     const L = graphicLayout('forecast', gFormat);
     const des = forecastDesignation(doc, kit?.brandName || '');
     // Your logo where your brand kit has one; otherwise the name, as the template shows it.
@@ -6111,10 +6204,15 @@ function StudioEditor({ initial = null }) {
       const pf = forecastParts({ doc, layout: Lf, style, accent: style.accent || T.accentSolid, backdrop, refs: doc.refs || [], logo: !!T.logo, badgeText: des.sub ? `${des.main} · ${des.sub}` : des.main });
       variants[f] = { size: [Lf.fw, Lf.fh], k: Lf.col.s / L.col.s, boxes: Object.fromEntries(parts.map((e, i) => [e.id, pf[i].box])) };
     }
+    return { doc: { ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] }, message: 'Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation and times stay required. Undo (Ctrl+Z) puts the template back.' };
+  };
+  const customizeLayout = () => {
+    const next = partsDoc();
+    if (!next) return;
     markUser();
-    setComp({ ...cur, kind: 'forecast', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
+    setComp(next.doc);
     compEditor.actions.clear();
-    setMessage('Every part of your forecast is now an element: move, resize or restyle any of them. The legend, designation and times stay required. Undo (Ctrl+Z) puts the template back.');
+    setMessage(next.message);
   };
   // ---------- Your designs and components (designs.js), kept in this browser.
   const saveDesign = async (kind) => {
@@ -6160,8 +6258,116 @@ function StudioEditor({ initial = null }) {
     await deleteDesign(d.id);
     reloadDesigns();
   };
+  // ---------- Remix (studio/composition/remix): alternatives from rules, drawn by Studio itself.
+  const [remixOpen, setRemixOpen] = useState(false);
+  // What Remix starts from: the piece's own composition, or (a template not yet taken apart) its parts.
+  // The weather each map shows, where Studio knows its bounds (a custom forecast's areas, lines and
+  // arrows): Remix frames the map on it. Other maps keep to their own view (views.js weatherExtent).
+  const remixExtents = (doc) => {
+    const fx = fxNow.current?.doc;
+    const b = fx ? geoBounds(fx.features) : null;
+    if (!b) return {};
+    return Object.fromEntries(doc.elements.filter((e) => e.type === 'map' && (e.map?.layers || []).some((l) => l.forecast)).map((e) => [e.id, b]));
+  };
+  const remixBase = () => {
+    if (thumbMode || !video?.draw) return { doc: null, why: 'Open a graphic, a custom forecast, a statistics piece or an Outbreak Replay to remix it.' };
+    // Bound words that read nothing now (no second line): Remix gives them almost no room.
+    const withEmpty = (doc) => {
+      const was = drawingDoc.current;
+      drawingDoc.current = doc;
+      try {
+        // template, weather: a template's starting points, framed on the weather it shows.
+        return { doc, empty: doc.elements.filter((e) => e.type === 'text' && e.source && !e.hidden && boundText(e) === '').map((e) => e.id), extents: remixExtents(doc), template, weather: video?.parts?.extent || null };
+      } finally {
+        drawingDoc.current = was;
+      }
+    };
+    if (templateShown()) {
+      const p = video?.parts || isForecast ? partsDoc() : null;
+      if (p) return withEmpty(p.doc);
+      return { doc: null, why: "This template draws itself as one picture, so Remix can't rearrange it yet. Graphics with Edit full design, custom forecasts, statistics and Outbreak Replay can be remixed." };
+    }
+    return withEmpty(compRef.current);
+  };
+  // A video's alternative is shown at a moment of the replay itself (not its opening card).
+  const remixTime = (doc) => {
+    const pb = doc.replay?.playback;
+    if (pb && video && !video.still) return Math.min(durNow.current || 1, (pb.open || 0) + (pb.replay || 0) * 0.6);
+    return clock.current || 0;
+  };
+  // An alternative drawn by Studio's own renderer, with the renderer's report of what it drew
+  // (Remix's quality gate reads it: remix/quality.js): { img, report, format }. Drawn 720 px wide:
+  // at 360 the type is a few pixels tall and whole-pixel font sizes skew what the gate measures
+  // (a 17 px pill read as 11); it's shown at half that, sharp on high-density screens.
+  const remixThumb = (doc) => {
+    const f = shapeNow.current;
+    const [w, h] = doc.canvas.format === f ? [doc.canvas.w, doc.canvas.h] : doc.variants?.[f]?.size || [doc.canvas.w, doc.canvas.h];
+    const c = document.createElement('canvas');
+    c.width = 720;
+    c.height = Math.round((h / w) * 720);
+    try {
+      const report = drawElements(c.getContext('2d'), remixTime(doc), 'export', null, { doc, maps: remixPanels() });
+      return { img: c.toDataURL('image/jpeg', 0.86), report: report || null, format: f };
+    } catch {
+      return { img: null, report: null, format: f };
+    }
+  };
+  const remixShow = (c) => {
+    remixShown.current = c ? { doc: c.doc } : null;
+    requestAnimationFrame(() => redrawNow.current?.());
+  };
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, remixShowDoc: (doc) => remixShow(doc ? { doc } : null), remixThumb: (doc) => remixThumb(doc), remixExtents: () => remixBase().extents }; // the end-to-end tests: any design in the preview
+  const closeRemix = () => {
+    remixShown.current = null;
+    remixMaps.current?.dispose();
+    remixMaps.current = null;
+    setRemixOpen(false);
+    requestAnimationFrame(() => redrawNow.current?.());
+  };
+  // A starting point (library/starts.js) for this graphic: your words, brand and additions kept.
+  const pickStart = async (design) => {
+    const b = remixBase();
+    if (!b.doc) return setMessage(b.why || 'Load the graphic first, then pick a starting point.');
+    let applyStart;
+    try {
+      ({ applyStart } = await import('../studio/composition/library/starts'));
+    } catch {
+      return setMessage("The starting points couldn't load (a lost connection or a new version of the site). Reload the page and try again.");
+    }
+    const { doc, problems } = applyStart(b.doc, design, { weather: b.weather });
+    if (!doc) return setMessage(problems[0]?.message || `${design.name} doesn't fit this piece.`);
+    useRemix({ doc, label: design.name });
+  };
+  const useRemix = (c) => {
+    remixShown.current = null;
+    markUser();
+    setComp(c.doc);
+    compEditor.actions.clear();
+    closeRemix();
+    setMessage(`Using "${c.label}". Every part is still yours to edit, and the weather is the same. Undo (Ctrl+Z) puts your piece back as it was.`);
+  };
+  // A new project with this alternative: this project (saved or not) stays exactly as it is.
+  const saveRemixCopy = async (c) => {
+    const st = decodeSnapshot(snapNow);
+    const img = document.createElement('canvas');
+    const f = shapeNow.current;
+    const [w, h] = c.doc.canvas.format === f ? [c.doc.canvas.w, c.doc.canvas.h] : c.doc.variants?.[f]?.size || [c.doc.canvas.w, c.doc.canvas.h];
+    img.width = 240;
+    img.height = Math.round((h / w) * 240);
+    drawElements(img.getContext('2d'), remixTime(c.doc), 'export', null, { doc: c.doc, maps: remixPanels() });
+    const name = `${project?.name || labelNow} (remix: ${c.label})`.slice(0, 80);
+    return putProject({ id: newProjectId(), name, created: Date.now(), updated: Date.now(), template, label: labelNow, state: { ...st, composition: c.doc }, preview: previewOf(img), ...(replay?.provenance ? { provenance: replay.provenance() } : {}) });
+  };
+  const openRemixCopy = (rec) => {
+    closeRemix();
+    beforeReplacing(() => openProject(rec).then(() => setMessage(`Opened "${rec.name}". The project you remixed is unchanged.`)), 'open the remixed copy');
+  };
+  const saveRemixDesign = async (c) => {
+    await putDesign(designFrom(c.doc, { name: `${activeInfo.label}: ${c.label}`, kind: 'layout', where: { studio, parts: video?.parts?.kind || null } }));
+    await reloadDesigns();
+  };
   // A forecast post as parts, in every shape (each as the template lays it out there).
-  const customizePost = () => {
+  const postPartsDoc = () => {
     const tp = video.parts;
     const L = graphicLayout('post', gFormat);
     // The template frames its map for each shape: its camera there becomes that shape's map view.
@@ -6189,13 +6395,10 @@ function StudioEditor({ initial = null }) {
     }
     const cur = compRef.current;
     const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
-    markUser();
-    setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
-    compEditor.actions.clear();
-    setMessage("Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data. Undo (Ctrl+Z) puts the template back.");
+    return { doc: { ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] }, message: 'Every part of this graphic is now an element: move, resize or restyle any of them. Its words, map, legend and facts still follow the data. Undo (Ctrl+Z) puts the template back.' };
   };
   // A briefing as parts, in every shape; its callouts become callout elements on their places.
-  const customizeBriefing = () => {
+  const briefingPartsDoc = () => {
     const tp = video.parts;
     const L = graphicLayout('briefing', gFormat);
     const partsIn = (f) => {
@@ -6230,10 +6433,7 @@ function StudioEditor({ initial = null }) {
     }
     const cur = compRef.current;
     const mine = cur.elements.filter((e) => e.type !== 'template').map((e) => ({ ...e, box: boxIn(cur, e, gFormat) }));
-    markUser();
-    setComp({ ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] });
-    compEditor.actions.clear();
-    setMessage('Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves. Undo (Ctrl+Z) puts the template back.');
+    return { doc: { ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] }, message: 'Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves. Undo (Ctrl+Z) puts the template back.' };
   };
   // A library design piece, sized for this canvas, in your accent color.
   const addPreset = (id) => {
@@ -6485,7 +6685,9 @@ function StudioEditor({ initial = null }) {
   // and while editing an element, so picking a problem never hides the list.
   // One list for everything that reads "ready" or "not ready": the export runs
   // the same checks (plus contrast, measured on the frame it saves).
-  const saveIssues = video?.draw && !thumbMode ? frameIssues(false) : [];
+  const saveIssues = video?.draw && !thumbMode ? frameIssues(false) : []; // (only what's still loading: saving waits for it)
+  // What the data says before saving (a value or records that can't be had, said, never blocking).
+  const dataNotes = video?.draw && !thumbMode ? dataIssues() : [];
   const dataLoading = saveIssues.some((p) => p.loading); // the Save button says so before it's pressed
   // A customized forecast's reference layers are its maps' (what the image has): the
   // forecast's reference controls show and set those, on every map with the forecast on
@@ -6519,16 +6721,14 @@ function StudioEditor({ initial = null }) {
         if (d?.empty) out.push(`Not in the image: ${referenceOf(r.id)?.label || r.id}. ${d.empty}`);
       }
     for (const el of compRef.current.elements.filter((e) => e.type === 'map' && !e.hidden)) for (const p of panelProducts(el).filter((x) => x.status === 'empty')) out.push(`Not in the image: ${p.label} (${el.name || 'map'}). ${p.why}`);
-    // A customized forecast without its source credit: optional, and said plainly (QA ST-005).
-    if (isForecast && fx.doc && !templateShown() && !compEditor.view(compRef.current).some((e) => e.type === 'credit' && e.source?.forecast === 'credit' && !e.hidden))
-      out.push("The source credit is hidden, so this image won't say it is not a National Weather Service product or name the map imagery's source. The \"Independent forecast\" label stays.");
+    // (A hidden or deleted credit is yours to choose, and isn't remarked on: owner, 2026-12-08.)
     return out;
   })();
   const issuesList =
     video?.draw &&
     !thumbMode &&
     (() => {
-      const issues = saveIssues;
+      const issues = dataNotes;
       return issues.length ? (
         <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200" role="status" aria-label="Before saving">
           {issues.map((p) => (
@@ -6830,7 +7030,7 @@ function StudioEditor({ initial = null }) {
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
-      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [...new Set([...fx.problems.errors, ...saveIssues.map((p) => p.message)])], warnings: [...fx.problems.warnings, ...refNotes] }} />}
+      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [], warnings: [...new Set([...fx.problems.warnings, ...dataNotes.map((p) => p.message), ...refNotes])] }} />}
       {!isForecast && refNotes.length > 0 && (
         <div className="space-y-1" role="status" aria-label="Not in the saved file">
           {refNotes.map((n) => (
@@ -6843,7 +7043,7 @@ function StudioEditor({ initial = null }) {
       {!isForecast && saveIssues.length > 0 && (
         <p className="text-xs leading-snug text-amber-200" role="status" aria-label="Not ready to save">
           {saveIssues[0].message}
-          {saveIssues.length > 1 ? ` (${saveIssues.length - 1} more to fix)` : ''}
+          {saveIssues.length > 1 ? ` (${saveIssues.length - 1} more loading)` : ''}
         </p>
       )}
       {video?.draw && video.still && (
@@ -7101,6 +7301,9 @@ function StudioEditor({ initial = null }) {
           </button>
           <button type="button" className={chip(false)} onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
             Redo
+          </button>
+          <button type="button" className={`${btnClass('accent', 'sm')} font-bold`} onClick={() => (setMapModeState(null), setRemixOpen(remixBase()))} title="Alternative designs of this piece, from the same weather information" aria-label="Remix" data-remix-open>
+            Remix
           </button>
           <button type="button" className={chip(showLearn)} onClick={() => setShowLearn(true)} title="Lessons, the intro, the editor tour and keyboard shortcuts" aria-label="Learn">
             Learn
@@ -7535,6 +7738,21 @@ function StudioEditor({ initial = null }) {
                 {contentControls}
               </Section>
             )}
+            {!thumbMode && startsFor(template).length > 0 && (
+              <Section id="starts" title="Starting points" aside={startOf(compRef.current) ? startsFor(template).find((d) => d.id === startOf(compRef.current))?.name : null}>
+                <p className="mb-2 text-xs text-slate-400">Designed layouts with your headline and description to fill in. Your words and brand come along when you switch; Undo goes back.</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {startsFor(template).map((d) => (
+                    <button key={d.id} type="button" className={`${btnClass(startOf(compRef.current) === d.id ? 'accent' : 'secondary', 'sm')} justify-start text-left`} onClick={() => pickStart(d)} title={d.blurb} data-start={d.id} disabled={!video?.draw}>
+                      {d.name}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className={`${btnClass('quiet', 'sm')} mt-2 w-full`} onClick={() => (setMapModeState(null), setRemixOpen(remixBase()))} disabled={!video?.draw}>
+                  See them side by side in Remix
+                </button>
+              </Section>
+            )}
             {thumbMode ? (
               <Section id="thumbtext" title="Thumbnail text">
                 {thumbWords}
@@ -7797,6 +8015,23 @@ function StudioEditor({ initial = null }) {
       {showHome && (
         <Suspense fallback={null}>
           <StudioHome overlay onStart={applyRecipe} onClose={() => setShowHome(false)} />
+        </Suspense>
+      )}
+      {remixOpen && (
+        <Suspense fallback={null}>
+          <RemixPanel
+            base={remixOpen}
+            thumb={remixThumb}
+            show={remixShow}
+            use={useRemix}
+            saveCopy={saveRemixCopy}
+            openCopy={openRemixCopy}
+            saveDesign={saveRemixDesign}
+            onClose={closeRemix}
+            video={!!video && !video.still}
+            selection={templateShown() ? [] : compEditor.state.sel}
+            selectionNames={compEditor.state.sel.map((id) => cdoc.elements.find((e) => e.id === id)?.name || 'element').join(', ')}
+          />
         </Suspense>
       )}
       {showLearn && (

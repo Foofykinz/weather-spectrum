@@ -29,19 +29,22 @@ import { hiddenSet } from './geometry.js';
 import { overBudget, MAP_PANEL_BUDGET } from '../budget.js';
 import { windowAt, poseAt, posedBox } from './animate.js';
 import { drawStatElement, drawStatLegend } from '../stats/draw.js';
+import { veils, veilBox } from './veils.js';
 
 export function createRenderContext({ ctx, mode = 'preview', time = null, format = null, resources = {} }) {
   return { ctx, mode, time, format, resources, width: ctx.canvas.width, height: ctx.canvas.height };
 }
 
 const RAD = Math.PI / 180;
+// Elements a mask can apply to (pictures, maps, charts, boxes).
+const MASKABLE = new Set(['map', 'statmap', 'image', 'clip', 'chart', 'rect']);
 
 // Draws doc into rc.ctx, scaled from the composition's canvas to the context's size.
 export function renderComposition(rc, doc) {
   const { ctx } = rc;
   const format = rc.format || doc.canvas.format;
   const size = sizeIn(doc, format);
-  const report = { overflow: [], missing: [], clipped: [] };
+  const report = { overflow: [], missing: [], clipped: [], drawn: [] };
   // Sizes in styles (text size, line widths, corners) follow the shape's width
   // against the composition's own, as the whole layout does; shadows follow
   // the frame's width against 1080 (as Studio's layers always have).
@@ -98,6 +101,12 @@ export function renderComposition(rc, doc) {
     const box = pose.box;
     if (pose.p.rotation && el.type !== 'map') rotateAbout(ctx, box, pose.p.rotation);
     ctx.globalAlpha = alpha * (el.opacity ?? 1) * pose.p.opacity;
+    // A mask (style.mask): the element seen through a circle (an ellipse in a box that isn't square).
+    if (el.style?.mask === 'circle' && MASKABLE.has(el.type)) {
+      ctx.beginPath();
+      ctx.ellipse(box.x + box.w / 2, box.y + box.h / 2, Math.abs(box.w / 2), Math.abs(box.h / 2), 0, 0, Math.PI * 2);
+      ctx.clip();
+    }
     try {
       drawElement(rc, pose.view ? { ...el, map: { ...el.map, view: pose.view }, keyedView: true } : el, box, report, used);
     } finally {
@@ -133,6 +142,25 @@ function gradientOf(ctx, b, g) {
   const lg = ctx.createLinearGradient(cx - Math.cos(a) * r, cy - Math.sin(a) * r, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
   for (const [at, color] of g.stops || [[0, '#0b1220'], [1, '#1e293b']]) lg.addColorStop(Math.max(0, Math.min(1, at)), color);
   return lg;
+}
+
+// The boxes (drawing units) of the words, panels and shades drawn over a map: visible elements after
+// it in the drawing order whose boxes meet it. A map's city and state names aren't drawn under them.
+const WORD_TYPES = new Set(['text', 'credit', 'validity', 'designation', 'legend', 'value', 'table']);
+function wordsOver(rc, mapEl, b) {
+  const els = rc.doc?.elements || [];
+  const i = els.findIndex((e) => e.id === mapEl.id);
+  if (i < 0 || !rc.posed) return [];
+  const out = [];
+  for (const e of els.slice(i + 1)) {
+    if (e.hidden || (e.opacity ?? 1) < 0.35 || !(WORD_TYPES.has(e.type) || veils(e))) continue;
+    const o = rc.posed.get(e.id)?.box;
+    if (!o || !(o.x < b.x + b.w && b.x < o.x + o.w && o.y < b.y + b.h && b.y < o.y + o.h)) continue;
+    if (veils(e) && o.w * o.h >= 0.85 * b.w * b.h) continue; // (a tint over the whole map)
+    const v = veils(e) && !WORD_TYPES.has(e.type) ? veilBox(e, o) : o;
+    if (v) out.push(v);
+  }
+  return out;
 }
 
 function drawElement(rc, el, b, report, used) {
@@ -268,13 +296,19 @@ function drawElement(rc, el, b, report, used) {
       const out = drawText(ctx, String(el.text || ''), { x: b.x + 22 * k, y: b.y, w: b.w - 22 * k, h: b.h }, { size: st.size || 34, weight: st.weight || 800, color: st.color || '#ffffff', align: 'left', valign: 'middle', lineHeight: 1.24, padding: 10, fit: 'shrink', font: st.font }, R.fontFamily, k, sk);
       if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
       if (out.cut) report.clipped.push({ id: el.id });
+      // The size the words were drawn at (after shrinking to fit), in the composition's units:
+      // what a reader sees, for checks that a style's size alone can't answer.
+      report.drawn.push({ id: el.id, size: out.size / (k || 1), lines: out.lines.length, text: out.lines, widths: (out.widths || []).map((w) => w / (k || 1)), box: { w: b.w / (k || 1), h: b.h / (k || 1) } });
       return;
     }
     case 'map': {
       used.add(el.id);
       // A shape can have its own view of a map (a customized layout's: the template frames each shape).
       const v = !el.keyedView && rc.doc?.variants?.[rc.format]?.views?.[el.id];
+      // Words laid over this map (drawn after it): its place names keep out from under them.
+      rc.keepOut = wordsOver(rc, el, b);
       R.maps?.draw(ctx, v ? { ...el, map: { ...el.map, view: v } } : el, b, rc);
+      rc.keepOut = null;
       return;
     }
     case 'table': {
@@ -302,7 +336,15 @@ function drawElement(rc, el, b, report, used) {
         return;
       }
       // A legend bound to data draws itself (a forecast's categories and fronts); otherwise as text.
-      if (R.legend?.(ctx, el, b, rc)) return;
+      // (It may say what didn't fit or hasn't loaded: { overflow, missing }.)
+      {
+        const lg = R.legend?.(ctx, el, b, rc);
+        if (lg) {
+          if (lg.overflow) report.overflow.push({ id: el.id, lines: [] });
+          if (lg.missing) report.missing.push({ id: el.id, what: lg.missing });
+          return;
+        }
+      }
     // falls through
     case 'value':
     case 'text':
@@ -313,9 +355,15 @@ function drawElement(rc, el, b, report, used) {
       // Text bound to a source (a forecast's own title, say) shows the source's words.
       const words = el.type === 'text' && !el.source ? el.text : R.text?.(el) ?? el.text ?? '';
       if (words == null || words === '') return;
-      const out = drawText(ctx, String(words), b, st, R.fontFamily, k, sk);
+      // (Forecast times run "Issued … · Valid …": when they wrap, they break at the dot first.)
+      // A clock time stays whole ("4:45 AM CST"): no-break spaces inside it.
+      const said = el.type === 'validity' ? String(words).replace(/(\d) (AM|PM)\b/g, '$1\u00a0$2').replace(/\b(AM|PM) ([A-Z]{2,5})\b/g, '$1\u00a0$2').replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun), ([A-Z][a-z]{2}) (\d{1,2})\b/g, '$1,\u00a0$2\u00a0$3') : String(words);
+      const out = drawText(ctx, said, b, el.type === 'validity' ? { breakAt: ' · ', ...st } : st, R.fontFamily, k, sk);
       if (out.overflow) report.overflow.push({ id: el.id, lines: out.lines });
       if (out.cut) report.clipped.push({ id: el.id });
+      // The size the words were drawn at (after shrinking to fit), in the composition's units:
+      // what a reader sees, for checks that a style's size alone can't answer.
+      report.drawn.push({ id: el.id, size: out.size / (k || 1), lines: out.lines.length, text: out.lines, widths: (out.widths || []).map((w) => w / (k || 1)), box: { w: b.w / (k || 1), h: b.h / (k || 1) } });
       return;
     }
     default:
@@ -434,7 +482,7 @@ export function wrapLines(ctx, text, maxW) {
   const out = [];
   for (const para of String(text).split('\n')) {
     let line = '';
-    for (const word of para.split(/\s+/).filter(Boolean)) {
+    for (const word of para.split(/[^\S\u00a0]+/).filter(Boolean)) { // (a no-break space joins)
       const next = line ? `${line} ${word}` : word;
       if (ctx.measureText(next).width <= maxW || !line) {
         if (!line && ctx.measureText(word).width > maxW) {
@@ -468,6 +516,14 @@ export function wrapLines(ctx, text, maxW) {
 // k: this shape's scale against the composition's own (sizes follow it);
 // sk: the frame's width against 1080 (shadows, and the inset of text from
 // older projects' layers, follow it).
+// Lines for words in a width; with breakAt (a separator such as " · "), words too long for one line
+// break at the separator first, so a phrase like "4:45 AM" isn't split across lines.
+function wrapAt(ctx, words, maxW, breakAt) {
+  if (!breakAt || !words.includes(breakAt) || ctx.measureText(words).width <= maxW) return wrapLines(ctx, words, maxW);
+  const parts = words.split(breakAt);
+  return parts.flatMap((p) => wrapLines(ctx, p, maxW)); // (the line break stands for the dot)
+}
+
 export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   const st = k === 1 ? st0 : { ...st0, size: (st0.size || 48) * k, padding: (st0.padding ?? 0) * k, radius: (st0.radius || 0) * k, strokeW: (st0.strokeW || 0) * k, letterSpacing: (st0.letterSpacing || 0) * k };
   const family = fontFamily?.(st.font) || FONT;
@@ -485,10 +541,12 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   let lines;
   for (;;) {
     setFont(size);
-    lines = st.fit === 'none' ? words.split('\n') : wrapLines(ctx, words, maxW);
+    lines = st.fit === 'none' ? words.split('\n') : wrapAt(ctx, words, maxW, st.breakAt);
     const tall = lines.length * size * lh;
     const wide = Math.max(...lines.map((l) => ctx.measureText(l).width));
-    if (st.fit !== 'shrink' || (tall <= maxH && wide <= maxW) || size <= (st.size || 48) / 2) break;
+    // noBreak (set by Remix): a word wider than the box shrinks rather than breaking mid-word (to a third).
+    const broke = st.noBreak && words.split(/\s+/).some((w) => ctx.measureText(w).width > maxW);
+    if (st.fit !== 'shrink' || (tall <= maxH && wide <= maxW && !broke) || size <= (st.size || 48) / (st.noBreak ? 3 : 2)) break;
     size *= 0.94;
   }
   const tall = lines.length * size * lh;
@@ -523,8 +581,10 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
   let cut = false;
+  const widths = [];
   lines.forEach((line, i) => {
     const y = top + (i + 0.5) * size * lh;
+    widths.push(ctx.measureText(line).width);
     if (!cut && line.trim()) {
       const t = ctx.measureText(line);
       const sw = st.stroke && st.strokeW ? st.strokeW : 0;
@@ -546,7 +606,7 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   });
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   ctx.restore();
-  return { lines, size, overflow, cut };
+  return { lines, size, overflow, cut, widths };
 }
 
 // A table of rows from a product: a header line, then one row per item
@@ -642,7 +702,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
   const panels = new Map(); // element id -> { key, draw, bytes }
   // backdrop: the panel's basemap, or what its data puts under it (a satellite picture).
   const keyOf = (el, backdrop) => `${backdrop}|${JSON.stringify(el.map.look || null)}|${el.map.labels !== false}|${!!el.map.roads}|${el.map.cityScale ?? 1}|${el.map.cityThin ?? 1}`;
-  function rendererFor(el, box, backdrop) {
+  function rendererFor(el, box, backdrop, rc = null) {
     const key = keyOf(el, backdrop);
     let p = panels.get(el.id);
     if (p && p.key !== key) {
@@ -653,6 +713,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
       const area = { ...box };
       const draw = createMapRenderer(states(), accent, backdrop, el.map.look || null, {
         area: () => area,
+        keepOut: () => area.keepOut || [],
         labels: el.map.labels !== false,
         stateLabels: el.map.stateLabels !== false,
         roads: !!el.map.roads,
@@ -666,6 +727,7 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     panels.delete(el.id); // most recently used last
     panels.set(el.id, p);
     Object.assign(p.area, box);
+    p.area.keepOut = rc?.keepOut || [];
     p.bytes = Math.trunc(box.w) * Math.trunc(box.h) * 4 * 3; // base, lines and imagery canvases
     return p;
   }
@@ -673,13 +735,13 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     ready: () => loadCities(),
     draw(ctx, el, box, rc) {
       const d = data(el, rc, box) || {};
-      const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain');
+      const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain', rc);
       const cam = camForBox(d.view || el.map.view, box, 1); // (a replay's automatic camera gives its own view)
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
       ctx.clip();
-      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, dim: d.dim || 0, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [] });
+      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, dim: d.dim || 0, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [], picks: d.picks || null });
       // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the panel.
       d.after?.(ctx, cam, box);
       ctx.restore();

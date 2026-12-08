@@ -381,34 +381,22 @@ try {
   const credit = await b.eval(`__studio.comp().elements.find(e => e.type === 'credit')?.id || null`);
   await b.eval(`(() => { __studio.compEditor.actions.select([${JSON.stringify(credit)}]); __studio.markUser(); __studio.compEditor.actions.hide(true); __studio.compEditor.actions.select([]); return 1; })()`);
   await b.sleep(600);
-  ok('ST-005: with the credit hidden, the ready line never claims a credit', (await bodyHas('/Ready to save: valid times, designation and legend are in place/')) && !(await bodyHas('/credit are all in place/')));
-  ok('ST-005: and it says what hiding the credit leaves out (the "Independent forecast" label stays)', await bodyHas(`/The source credit is hidden, so this image won't say it is not a National Weather Service product/`));
+  // (Changed 2026-12-08, owner: "we don't need to babysit people". A hidden credit isn't remarked
+  // on, and the designation placed anywhere, even off the image, doesn't stop a save.)
+  ok('ST-005: with the credit hidden, it is ready and says nothing about the credit', (await bodyHas('/Ready to save/')) && !(await bodyHas('/credit is hidden/')) && !(await bodyHas('/credit are all in place/')));
   ok('ST-005: the forecast panel no longer promises a disclaimer that can be hidden', !(await bodyHas(`/not a National Weather Service product; that can't be turned off/`)));
   const desig = await b.eval(`__studio.comp().elements.find(e => e.type === 'designation')?.id || null`);
   await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.setBox(${JSON.stringify(desig)}, { x: 2400 }); return 1; })()`);
   await b.sleep(800);
-  const readyNow = await bodyHas('/Ready to save/');
-  const offEdge = await bodyHas('/runs off the edge of the image/');
-  ok('ST-008: designation off the image: the problem shows and "Ready to save" does not', offEdge && !readyNow, `ready ${readyNow}, offEdge ${offEdge}`);
+  ok('ST-008: designation off the image: still "Ready to save", nothing flagged', (await bodyHas('/Ready to save/')) && !(await bodyHas('/runs off the edge of the image/')));
   const n0 = files().length;
   const before0 = files();
   await clickText('button', 'Save image').catch(() => {});
-  await b.sleep(2500);
-  ok('ST-008: Save reports the same problem and saves nothing', files().length === n0 && (await bodyHas('/Not saved: .*runs off the edge/')));
-  // The way past it is one tap: "Fix it and save" moves it inside and saves (the checks run again).
-  ok('Fix it: offered with the refusal, saying what it will change', await bodyHas('/Fix it and save/') && (await bodyHas('/moved inside the image/')));
-  await clickText('button', 'Fix it and save');
   for (let i = 0; i < 40 && files().length === n0; i++) await b.sleep(250);
-  const fixedBox = await b.eval(`(() => { const e = __studio.compEditor.view(__studio.comp()).find((x) => x.id === ${JSON.stringify(desig)}); const c = document.querySelector('[aria-label=Preview] canvas'); return e.box.x >= 0 && e.box.x + e.box.w <= c.width; })()`);
-  ok('Fix it: the designation is moved inside and the image saves, saying what was fixed', files().length === n0 + 1 && fixedBox && (await bodyHas('/Fixed: .*moved inside the image/')), `${files().length - n0} files, inside ${fixedBox}`);
-  // (The next save has the same name: this file is cleared so that one is seen as new.)
+  ok('ST-008: and it saves', files().length === n0 + 1 && !(await bodyHas('/Not saved: /')));
   for (const f of files().filter((x) => !before0.includes(x))) rmSync(`${DL}/${f}`, { force: true });
-  await b.eval(`__studio.undo(), 1`);
-  await b.sleep(600);
-  ok('Fix it: Undo puts it back where it was', await bodyHas('/runs off the edge of the image/'), await b.eval(`JSON.stringify(__studio.compEditor.view(__studio.comp()).find((x) => x.id === ${JSON.stringify(desig)})?.box)`));
   await b.eval(`(() => { __studio.markUser(); __studio.compEditor.actions.setBox(${JSON.stringify(desig)}, { x: 760 }); return 1; })()`);
   await b.sleep(900);
-  ok('ST-008: put back, "Ready to save" returns and the old "Not saved" goes', (await bodyHas('/Ready to save/')) && !(await bodyHas('/Not saved: .*runs off the edge/')));
 
   // ================= ST-117: reference layers: the panel, the maps and readiness agree.
   // WPC answers with no risk areas (as on a quiet day).
@@ -436,7 +424,7 @@ try {
   await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, times: { issued: '2026-03-08T02:30', validFrom: '2026-03-08T02:30', validTo: '2026-03-08T14:30', tz: 'America/New_York' } }); return 1; })()`);
   await b.sleep(600);
   ok(`ST-116: 2:30 AM on the spring-forward night is named as a time that doesn't exist`, await bodyHas(`/2:30 AM doesn't exist on Sun, Mar 8 in Eastern time/`));
-  ok('ST-116: and the forecast cannot be saved with it', await b.eval(`[...document.querySelectorAll('button')].some(x => /Finish the forecast to save/.test(x.textContent) && x.disabled)`));
+  ok('ST-116: said, not blocking: Save stays on and the image prints no invented time (2026-12-08)', await b.eval(`[...document.querySelectorAll('button')].some(x => /^Save image$/.test(x.textContent.trim()) && !x.disabled)`));
   await b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, times: { issued: '2026-11-01T01:30', validFrom: '2026-11-01T01:30', validTo: '2026-11-01T12:30', tz: 'America/New_York' } }); return 1; })()`);
   await b.sleep(600);
   ok('ST-116: 1:30 AM on the fall-back night says it happens twice and which one is used', await bodyHas('/This time happens twice that night. Using the first one \\(EDT\\)/'));

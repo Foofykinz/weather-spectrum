@@ -336,11 +336,12 @@ test('statistics elements: new ones are valid, every library piece in every shap
     }
 });
 
-test("a statistics map's legend is required, goes with its map, and follows a copy", () => {
+// (Changed 2026-12-08, owner: a legend is yours to hide or delete, like any element.)
+test("a statistics map's legend is yours to hide or delete, goes with its map, and follows a copy", () => {
   const [map, legend] = statPresetElements('statMap', { w: 1080, h: 1350 });
   let d = applyCommand(newComposition(), { type: 'add', elements: [map, legend] });
-  assert.throws(() => applyCommand(d, { type: 'remove', ids: [legend.id] }), CommandRefused);
-  assert.throws(() => applyCommand(d, { type: 'update', id: legend.id, patch: { hidden: true } }), CommandRefused);
+  assert.deepEqual(applyCommand(d, { type: 'remove', ids: [legend.id] }).elements.map((e) => e.id), [map.id]);
+  assert.equal(applyCommand(d, { type: 'update', id: legend.id, patch: { hidden: true } }).elements.find((e) => e.id === legend.id).hidden, true);
   const gone = applyCommand(d, { type: 'remove', ids: [map.id] });
   assert.equal(gone.elements.length, 0);
   // A copy of the map brings its own legend, bound to the copy (still required).

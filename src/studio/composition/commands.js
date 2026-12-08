@@ -11,7 +11,11 @@
 //
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
-import { newId, PROTECTED_TYPES, REQUIRED_TYPES } from './document.js';
+import { newId, PROTECTED_TYPES } from './document.js';
+// Times, legends and the designation are yours like any element (owner, 2026-12-08: "we don't
+// need to babysit people"): hidden, faded, deleted or animated as you choose. (Remix's own
+// designs still keep them whole: remix/validate.js.)
+const NO_TYPES = new Set();
 import { selectionBounds } from './geometry.js';
 import { animatable, withKey, KEY_SNAP } from './animate.js';
 
@@ -50,8 +54,6 @@ const mapEls = (doc, fn) => {
 const samePatch = (e, patch) => Object.entries(patch).every(([k, v]) => (k === 'style' || k === 'box' ? Object.entries(v || {}).every(([kk, vv]) => e[k]?.[kk] === vv) : e[k] === v));
 function patched(e, patch) {
   if (samePatch(e, patch)) return e;
-  if (REQUIRED_TYPES.has(e.type) && patch.hidden) throw new CommandRefused(`${e.name || 'This information'} is required and can't be hidden.`);
-  if (REQUIRED_TYPES.has(e.type) && patch.opacity != null && patch.opacity < 0.6) throw new CommandRefused(`${e.name || 'This information'} has to stay readable (at least 60% opacity).`);
   const n = { ...e, ...patch };
   if (patch.style) n.style = { ...e.style, ...patch.style };
   if (patch.box) n.box = { ...e.box, ...patch.box };
@@ -76,8 +78,6 @@ export function applyCommand(doc, cmd) {
       const ids = withDescendants(doc, cmd.ids);
       // A map's own credit goes with the map (it has nothing left to credit).
       for (const e of doc.elements) if (PROTECTED_TYPES.has(e.type) && e.source?.map && ids.has(e.source.map)) ids.add(e.id);
-      const prot = doc.elements.find((e) => ids.has(e.id) && REQUIRED_TYPES.has(e.type) && !(e.source?.map && ids.has(e.source.map)));
-      if (prot) throw new CommandRefused(`${prot.name || 'This information'} is required and can't be deleted. You can move it or restyle it.`);
       if (!doc.elements.some((e) => ids.has(e.id))) return doc;
       const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !ids.has(id))) }]));
       return { ...doc, elements: doc.elements.filter((e) => !ids.has(e.id)), variants };
@@ -180,7 +180,7 @@ export function applyCommand(doc, cmd) {
     case 'removeKey':
       return mapEls(doc, (e) => {
         if (e.id !== cmd.id) return e;
-        if (!animatable(e, PROTECTED_TYPES)) throw new CommandRefused(PROTECTED_TYPES.has(e.type) ? `${e.name || 'This information'} is required, so it stays in place for the whole video.` : "This can't be animated.");
+        if (!animatable(e, NO_TYPES)) throw new CommandRefused("This can't be animated.");
         const anim = { ...(e.anim || {}) };
         if (cmd.type === 'setAnim') Object.assign(anim, cmd.patch);
         else if (cmd.type === 'setKey') anim.keys = withKey(e, cmd.t, cmd.patch);

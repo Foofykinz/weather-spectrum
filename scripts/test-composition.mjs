@@ -11,6 +11,7 @@ import { migrateSnapshot } from '../src/studio/projects.js';
 import { createCompositionEditor } from '../src/studio/composition/editor.js';
 import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
 import { createMapData } from '../src/studio/composition/mapData.js';
+import { alphaOf, veils, veilBox } from '../src/studio/composition/veils.js';
 import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integrity.js';
 import { impersonationProblem, wordingProblem } from '../src/studio/forecast/integrity.js';
 import { forecastParts } from '../src/studio/composition/convert.js';
@@ -91,14 +92,16 @@ test('a command that changes nothing returns the same document', () => {
   assert.equal(applyCommand(d, { type: 'move', ids: ['a'], dx: 0, dy: 0 }), d);
   assert.equal(applyCommand(d, { type: 'order', ids: ['cr'], to: 'front' }), d);
 });
-test('required information can be moved and restyled, never deleted, hidden or faded out', () => {
+// (Changed 2026-12-08, owner: "we don't need to babysit people". Times, legends and the
+// designation are yours like any element.)
+test('times are yours: moved, restyled, hidden, faded or deleted', () => {
   const d = applyCommand(doc0(), { type: 'add', elements: [newElement('validity', { id: 'v', text: 'Valid Tue' })] });
   const moved = applyCommand(d, { type: 'move', ids: ['v'], dx: 10, dy: -20 });
   assert.equal(moved.elements.find((e) => e.id === 'v').box.x, d.elements.find((e) => e.id === 'v').box.x + 10);
   assert.ok(applyCommand(d, { type: 'update', id: 'v', patch: { style: { color: '#000000' } } }));
-  assert.throws(() => applyCommand(d, { type: 'remove', ids: ['v'] }), CommandRefused);
-  assert.throws(() => applyCommand(d, { type: 'update', id: 'v', patch: { hidden: true } }), CommandRefused);
-  assert.throws(() => applyCommand(d, { type: 'update', id: 'v', patch: { opacity: 0.1 } }), CommandRefused);
+  assert.ok(!applyCommand(d, { type: 'remove', ids: ['v'] }).elements.some((e) => e.id === 'v'));
+  assert.equal(applyCommand(d, { type: 'update', id: 'v', patch: { hidden: true } }).elements.find((e) => e.id === 'v').hidden, true);
+  assert.equal(applyCommand(d, { type: 'update', id: 'v', patch: { opacity: 0.1 } }).elements.find((e) => e.id === 'v').opacity, 0.1);
 });
 test('a source credit is yours to hide, fade or delete', () => {
   const d = doc0();
@@ -574,13 +577,14 @@ test("a map's credit can be deleted on its own, and goes with its map", () => {
   assert.ok(!r.elements.some((e) => e.id === m1.id || e.id === c1.id));
   assert.ok(r.elements.some((e) => e.id === m2.id) && r.elements.some((e) => e.source?.map === m2.id));
 });
-test('a forecast map comes with its own legend: required, and gone with its map', () => {
+test('a forecast map comes with its own legend: yours to delete, and gone with its map', () => {
   let d = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: presetElements('forecastMap', { w: 1080, h: 1350, view: { w: -105, e: -90, s: 30, n: 42 } }) });
   const map = d.elements.find((e) => e.type === 'map');
   const legend = d.elements.find((e) => e.type === 'legend');
   assert.ok(map.map.layers.some((l) => l.forecast) && legend.source.map === map.id);
   assert.deepEqual(map.map.view, { w: -105, e: -90, s: 30, n: 42 }); // starts on your forecast's own view
-  assert.throws(() => applyCommand(d, { type: 'remove', ids: [legend.id] }), CommandRefused);
+  const noLegend = applyCommand(d, { type: 'remove', ids: [legend.id] });
+  assert.ok(!noLegend.elements.some((e) => e.id === legend.id) && noLegend.elements.some((e) => e.id === map.id), 'the legend alone goes');
   assert.ok(!applyCommand(d, { type: 'remove', ids: [map.id] }).elements.some((e) => e.id === legend.id));
 });
 test('customize layout: a forecast becomes editable parts, inside the canvas in every shape, required pieces included', () => {
@@ -631,6 +635,20 @@ test('frame checks: required times off the edge, too small, too faint or too low
   assert.match(probs(timed({ style: { size: 24, color: '#1e293b' } }))[0].message, /contrast/);
   // A background of its own fixes the contrast.
   assert.deepEqual(probs(timed({ style: { size: 24, color: '#1e293b', fill: '#ffffff' } })), []);
+});
+test('frame checks: times shown in two parts need both parts; one part alone is refused with a one-tap fix', () => {
+  const v = (id, part, y) => newElement('validity', { id, text: 'x', box: { x: 40, y, w: 1000, h: 50 }, style: { size: 24, color: '#ffffff', ...(part ? { part } : {}) } });
+  const with_ = (...els) => applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: els });
+  assert.deepEqual(probs(with_(v('a', null, 1200))), [], 'both in one (as always)');
+  assert.deepEqual(probs(with_(v('a', 'valid', 1200), v('b', 'issued', 1260))), [], 'valid and issued apart');
+  const only = probs(with_(v('a', 'valid', 1200)));
+  assert.equal(only.length, 1);
+  assert.match(only[0].message, /issued/);
+  assert.deepEqual(only[0].fix.style, { part: 'both' });
+  assert.match(probs(with_(v('b', 'issued', 1200)))[0].message, /valid/);
+  // A hidden part doesn't count as shown.
+  const hid = with_(v('a', 'valid', 1200), { ...v('b', 'issued', 1260), hidden: true });
+  assert.match(probs(hid)[0].message, /issued/);
 });
 test('frame checks: a source credit never stops a save (off the edge, tiny, faint, covered)', () => {
   assert.deepEqual(probs(credited({ box: { x: 40, y: 1320, w: 1000, h: 60 }, style: { size: 8, color: '#1e293b' }, opacity: 0.2 })), []);
@@ -902,7 +920,7 @@ test('motion: a camera move between two views', () => {
   const el = newElement('map', { anim: { keys: [{ t: 0, view: a }, { t: 4, view: b }] } });
   assert.deepEqual(poseAt(el, { local: 4, from: 0, to: null }).view, b);
 });
-test('motion: commands record keys and refuse to move required information', () => {
+test('motion: commands record keys, on any element (a credit too)', () => {
   let doc = newComposition({ format: '9x16', kind: 'video' });
   const r = newElement('rect');
   const c = newElement('credit', { name: 'Source credit' });
@@ -916,8 +934,13 @@ test('motion: commands record keys and refuse to move required information', () 
   assert.equal(doc.elements[0].anim.keys.length, 1);
   doc = applyCommand(doc, { type: 'setAnim', id: r.id, patch: { in: { kind: 'none' } } });
   assert.equal(doc.elements[0].anim.in, undefined);
-  assert.throws(() => applyCommand(doc, { type: 'setAnim', id: c.id, patch: { out: { kind: 'fade' } } }), CommandRefused);
-  assert.throws(() => applyCommand(doc, { type: 'setKey', id: c.id, t: 0, patch: { dx: 5 } }), CommandRefused);
+  doc = applyCommand(doc, { type: 'setAnim', id: c.id, patch: { out: { kind: 'fade' } } });
+  assert.equal(doc.elements.find((e) => e.id === c.id).anim.out.kind, 'fade');
+  doc = applyCommand(doc, { type: 'setKey', id: c.id, t: 0, patch: { dx: 5 } });
+  assert.equal(doc.elements.find((e) => e.id === c.id).anim.keys.length, 1);
+  const g = applyCommand(doc, { type: 'group', ids: [r.id, c.id] });
+  const grp = g.elements.find((e) => e.type === 'group');
+  assert.throws(() => applyCommand(g, { type: 'setAnim', id: grp.id, patch: { in: { kind: 'fade' } } }), CommandRefused, 'a group still has no motion of its own');
 });
 test('scenes: copying a scene keeps required pieces and its links; removing one takes its elements', () => {
   let doc = newComposition({ format: '9x16', kind: 'video' });
@@ -1272,6 +1295,30 @@ for (const [name, fn] of asyncTests) {
     failures.push(`${name}: ${err.message}`);
   }
 }
+test('veils: the shades and panels over a map that its place names keep out from under', () => {
+  assert.equal(alphaOf('rgba(3,6,13,0.95)'), 0.95);
+  assert.equal(alphaOf('#ffffff'), 1);
+  assert.ok(Math.abs(alphaOf('#00000080') - 0.502) < 0.01);
+  assert.equal(alphaOf(null), 0);
+  // A faint glass card isn't a veil; a dark panel and any shade are.
+  assert.equal(veils({ type: 'rect', style: { fill: 'rgba(148,163,184,0.07)' } }), false);
+  assert.equal(veils({ type: 'rect', style: { fill: 'rgba(8,12,22,0.86)' } }), true);
+  assert.equal(!!veils({ type: 'rect', style: { gradient: { angle: 90, stops: [[0, 'rgba(0,0,0,0.9)'], [1, 'rgba(0,0,0,0)']] } } }), true);
+  assert.equal(veils({ type: 'text', style: { fill: '#000' } }), false);
+  // A shade from the top: only its opaque span (to where it fades under 35%) hides anything.
+  const o = { x: 0, y: 0, w: 1000, h: 500 };
+  const top = veilBox({ style: { gradient: { angle: 90, stops: [[0, 'rgba(0,0,0,0.95)'], [0.78, 'rgba(0,0,0,0.9)'], [1, 'rgba(0,0,0,0)']] } } }, o);
+  assert.equal(top.y, 0);
+  assert.ok(top.h > 0.85 * 500 && top.h < 0.95 * 500, `top: ${top.h}`);
+  // From the foot (rising), and from the left.
+  const up = veilBox({ style: { gradient: { angle: 90, stops: [[0, 'rgba(0,0,0,0)'], [0.2, 'rgba(0,0,0,0.95)'], [1, 'rgba(0,0,0,0.98)']] } } }, o);
+  assert.ok(up.y > 0.05 * 500 && up.y < 0.1 * 500 && Math.abs(up.y + up.h - 500) < 1, JSON.stringify(up));
+  const side = veilBox({ style: { gradient: { angle: 0, stops: [[0, 'rgba(0,0,0,0.9)'], [1, 'rgba(0,0,0,0)']] } } }, o);
+  assert.ok(side.x === 0 && side.w > 0.55 * 1000 && side.w < 0.7 * 1000, JSON.stringify(side));
+  // A gradient clear all the way hides nothing; a fill, all of its box.
+  assert.equal(veilBox({ style: { gradient: { angle: 90, stops: [[0, 'rgba(0,0,0,0.1)'], [1, 'rgba(0,0,0,0)']] } } }, o), null);
+  assert.deepEqual(veilBox({ style: { fill: '#000' } }, o), o);
+});
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log(`FAIL ${f}`);
 process.exit(failures.length ? 1 : 0);

@@ -286,11 +286,84 @@ function makeBriefing(spec, opts) {
   };
 }
 // The legend chips and facts under the map, drawn in a box (canvas pixels): for a customized layout.
-export function drawBriefingFacts(ctx, legend, lines, box, scale = 1) {
+// A box narrower than the strip (a column or a card a Remix design gives it) gets the same chips and
+// lines laid out in its own width, aligned to its side, and smaller (to 60%) when they'd run past its
+// foot. A box as wide as the strip draws exactly as before.
+export function drawBriefingFacts(ctx, legend, lines, box, scale = 1, align = 'center') {
+  if (box.w < 1020 * scale - 1) return factsInBox(ctx, legend, lines.filter(Boolean).slice(0, 2), box, scale, align);
   ctx.save();
   ctx.translate(box.x + box.w / 2 - (W / 2) * scale, box.y - (BELOW_Y + 25) * scale);
   ctx.scale(scale, scale);
   factsStrip(ctx, legend, lines);
+  ctx.restore();
+}
+function factsInBox(ctx, legend, lines, box, scale0, align) {
+  const plan = (sc) => {
+    const bw = box.w / sc;
+    ctx.font = `700 ${Math.round(27 * S.textScale)}px ${S.body}`;
+    const widths = legend.map((it) => Math.min(bw, 34 + ctx.measureText(it.label).width));
+    const rows = [[]];
+    let used = 0;
+    widths.forEach((w, i) => {
+      if (rows[rows.length - 1].length && used + w > bw) {
+        rows.push([]);
+        used = 0;
+      }
+      rows[rows.length - 1].push(i);
+      used += w + 30;
+    });
+    const text = lines.map((l, i) => {
+      ctx.font = `${i === 0 ? 700 : 600} ${Math.round((i === 0 ? 32 : 28) * S.textScale)}px ${S.body}`;
+      return wrapText(ctx, l, bw);
+    });
+    const h = (legend.length ? rows.length * 44 : 0) + text.reduce((a, t) => a + t.length * 38, 0) + 8;
+    return { bw, widths, rows: legend.length ? rows : [], text, h };
+  };
+  let sc = scale0;
+  let p = plan(sc);
+  while (p.h * sc > box.h && sc > scale0 * 0.6) p = plan((sc *= 0.92));
+  const xAt = (w) => (align === 'left' ? 0 : align === 'right' ? p.bw - w : (p.bw - w) / 2);
+  ctx.save();
+  ctx.translate(box.x, box.y);
+  ctx.scale(sc, sc);
+  ctx.textBaseline = 'alphabetic';
+  let y = 30;
+  ctx.font = `700 ${Math.round(27 * S.textScale)}px ${S.body}`;
+  for (const row of p.rows) {
+    const total = row.reduce((a, i) => a + p.widths[i], 0) + (row.length - 1) * 30;
+    let x = xAt(total);
+    for (const i of row) {
+      const it = legend[i];
+      ctx.fillStyle = it.color;
+      ctx.beginPath();
+      ctx.roundRect(x, y - 21, 26, 26, 5);
+      ctx.fill();
+      if (it.hatch) {
+        ctx.fillStyle = '#e5e7eb';
+        ctx.fill();
+        ctx.fillStyle = hatchFor(+it.hatch || 1, it.hatchWeight);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = S.text;
+      ctx.textAlign = 'left';
+      ctx.fillText(it.label, x + 34, y, Math.max(20, p.widths[i] - 34));
+      x += p.widths[i] + 30;
+    }
+    y += 44;
+  }
+  ctx.textAlign = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center';
+  const tx = align === 'left' ? 0 : align === 'right' ? p.bw : p.bw / 2;
+  p.text.forEach((ls, i) => {
+    ctx.fillStyle = i === 0 ? S.text : S.sub;
+    ctx.font = `${i === 0 ? 700 : 600} ${Math.round((i === 0 ? 32 : 28) * S.textScale)}px ${S.body}`;
+    for (const l of ls) {
+      ctx.fillText(l, tx, y + 4);
+      y += 38;
+    }
+  });
   ctx.restore();
 }
 const fillLayer = (id, items, fill, stroke, lineWidth = 3) => ({ id, key: id, items, fill, stroke, lineWidth });

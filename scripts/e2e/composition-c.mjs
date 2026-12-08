@@ -172,17 +172,19 @@ try {
   ok('and it saves', readdirSync(DL).some((f) => f.endsWith('.png')) && !(await b.eval(`document.body.innerText.includes('Not saved: ')`)));
   await b.sleep(1500); // (the download finished before the folder is emptied for the next check)
 
-  // ---------- Wording: your piece can't present itself as an official product.
+  // ---------- Wording is yours (owner, 2026-12-08: "no blocks to saving"): nothing is flagged.
   for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
   await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Headline').click()`);
   await b.sleep(400);
   const tid = await b.eval(`__studio.compEditor.state.sel[0]`);
   await b.eval(`__studio.compEditor.actions.update('${tid}', { text: 'Official NWS graphic' })`);
   await b.sleep(400);
-  ok('wording that claims to be an official product is flagged', await b.eval(`/official agency product/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
+  ok('official-sounding wording is not flagged', await b.eval(`!/official/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`));
   await clickText('button', 'Save image');
-  await b.sleep(2500);
-  ok('and the image is not saved', !readdirSync(DL).some((f) => f.endsWith('.png')));
+  for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
+  ok('and the image saves', readdirSync(DL).some((f) => f.endsWith('.png')));
+  await b.sleep(1500);
+  for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
   await b.eval(`__studio.compEditor.actions.update('${tid}', { text: 'A Tornado Warning was issued by the NWS for Moore' })`);
   await b.sleep(400);
   await clickText('button', 'Save image');
@@ -224,7 +226,7 @@ try {
   ok('a table of NWS highs loads with its source (or says why not)', /point forecasts|Unavailable/.test(tPanel), tPanel.match(/(NOAA|Unavailable)[^\n]*/)?.[0] || '');
   const shot2 = await b.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('[aria-label=Preview] canvas').toDataURL('image/png'); })()`);
   (await import('node:fs')).writeFileSync(`${OUT}/comp-c-data.png`, Buffer.from(shot2.split(',')[1], 'base64'));
-  // SPC unreachable: the tornado chance is unavailable (never 0%), and nothing is saved.
+  // SPC unreachable: the tornado chance is unavailable (never 0%), said before saving; saving isn't blocked (2026-12-08).
   await b.send('Fetch.enable', { patterns: [{ urlPattern: '*spc.noaa.gov*' }] });
   await b.eval(`[...document.querySelectorAll('button')].find(x => x.title === 'Add: Tornado chance today').click()`);
   await b.waitFor(`/Unavailable/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`, 30000).catch(() => {});
@@ -233,8 +235,8 @@ try {
   ok('SPC unreachable: the tornado chance is unavailable, not 0%, and listed before saving', shownText && /unavailable/i.test(issues) && !/0%/.test(issues), issues.slice(0, 200));
   for (const f of readdirSync(DL)) rmSync(`${DL}/${f}`);
   await clickText('button', 'Save image');
-  await b.sleep(2500);
-  ok('an unavailable value is never exported', !readdirSync(DL).some((f) => f.endsWith('.png')));
+  for (let i = 0; i < 60 && !readdirSync(DL).some((f) => f.endsWith('.png')); i++) await b.sleep(250);
+  ok('it saves (the value reads Unavailable on the image, never 0%)', readdirSync(DL).some((f) => f.endsWith('.png')));
   await b.send('Fetch.disable');
 } catch (err) {
   results.push(`FAIL crashed: ${err.stack || err.message}`);
@@ -288,13 +290,16 @@ console.log(results.join('\n'));
     await f.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: target[0], y: target[1], deltaX: 0, deltaY: -300 });
     await f.sleep(500);
     ok2('the wheel over the panel zooms its view only', (await f.eval(`JSON.stringify(__fx.getDoc().view)`)) === mainBefore && (await f.eval(`JSON.stringify(__studio.comp().elements.find(e => e.type === 'map').map.view)`)) !== panelBefore);
-    // The legend is required.
+    // The legend is yours to delete (owner, 2026-12-08); Undo brings it back.
     await f.eval(`__fx.editor.setTool('select')`);
     const lg = els.find((e) => e.type === 'legend').id;
     await f.eval(`__studio.compEditor.actions.select(['${lg}'])`);
     await f.key('Delete');
     await f.sleep(300);
-    ok2("the forecast's legend can't be deleted on its own", await f.eval(`__studio.comp().elements.some(e => e.id === '${lg}')`));
+    ok2("the forecast's legend can be deleted on its own", await f.eval(`!__studio.comp().elements.some(e => e.id === '${lg}')`));
+    await f.eval(`__studio.undo(), 1`);
+    await f.sleep(300);
+    ok2('and Undo brings it back', await f.eval(`__studio.comp().elements.some(e => e.id === '${lg}')`));
     const shot = await f.eval(`(() => { __studio.drawAt(0, true); return document.querySelector('canvas[aria-label^="Forecast map"]').toDataURL('image/png'); })()`);
     (await import('node:fs')).writeFileSync(`${OUT}/comp-c-forecast-panel.png`, Buffer.from(shot.split(',')[1], 'base64'));
     const errs = f.errors.filter((e) => !String(e).includes('OneSignal'));

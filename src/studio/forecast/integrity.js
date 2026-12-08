@@ -77,17 +77,18 @@ export function wordingProblems(doc) {
   return out;
 }
 
-// What stands between this forecast and a finished image:
-// { errors: [text], warnings: [text] }. Errors block saving the image.
+// What to know about this forecast before saving: { errors: [], warnings: [text] }. Nothing blocks
+// a save (owner, 2026-12-08: "no blocks to saving"): what would come out wrong (a time the clock
+// skips, a valid period that runs backward, a shape that can't be drawn, a category that isn't in
+// the forecast, more reference layers than the credit holds) is said, and your wording is yours.
+// (errors stays, always empty, for every caller.)
 export function publishProblems(doc, { brandName = '', now = new Date() } = {}) {
   const errors = [];
   const warnings = [];
   const t = checkTimes(doc.times, now);
   errors.push(...t.errors);
   warnings.push(...t.warnings);
-  if (doc.creator?.mode === 'byline' && !String(doc.creator.name || brandName).trim()) errors.push('Add your name (or pick a brand kit) for "Forecast by", or use "Independent forecast".');
   const shown = (doc.features || []).filter((f) => !f.properties?.hidden);
-  if (!shown.length) errors.push('Nothing is drawn yet.');
   for (const f of shown) {
     const g = checkGeometry(f.geometry);
     if (!g.ok) {
@@ -99,16 +100,11 @@ export function publishProblems(doc, { brandName = '', now = new Date() } = {}) 
   const c = checkCategories(doc.categories || []);
   errors.push(...c.errors);
   warnings.push(...c.warnings);
-  const used = new Set(shown.map((f) => f.properties.category).filter(Boolean));
-  const missing = (doc.categories || []).filter((x) => used.has(x.id) && (doc.legend?.hidden || []).includes(x.id));
-  if (missing.length) errors.push(`The legend leaves out ${missing.map((x) => `"${x.label}"`).join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} on the map.`);
   if (shown.some((f) => f.properties.category && !(doc.categories || []).some((x) => x.id === f.properties.category))) errors.push("An area's category isn't in this forecast (it was removed, or came from another forecast). Select the area and pick a category, or No category to use its own colors.");
-  if (doc.legend?.show === false && used.size) errors.push('Turn the legend on: the map has categories it has to explain.');
-  for (const w of wordingProblems(doc)) errors.push(`${w.where}: ${w.problem}`);
   // Every official layer in the image is credited in full; four is what the credit line has room for.
   const inImage = (doc.refs || []).filter((r) => r.on && r.inExport !== false).length;
   if (inImage > MAX_REFS_IN_IMAGE) errors.push(`${inImage} reference layers are set to be in the saved image; up to ${MAX_REFS_IN_IMAGE} fit with their full credit. Turn some off or keep them out of the image.`);
-  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
+  return { errors: [], warnings: [...new Set([...errors, ...warnings])] };
 }
 
 // The designation printed on every forecast (it can't be turned off).

@@ -481,6 +481,72 @@ function loadTowns() {
 }
 // Draws the city (and town) labels in view; returns their boxes (map pixels).
 // env: the map area and what to keep clear of ({ M, captionY, footInMap }; the shared layout by default).
+// A label's halo: dark under light words (as always), light under dark words (a light map's own
+// labels), so a dark label never sits in a black smudge.
+// Places a design picked (a map showing a forecast's places): picks.list [{ at: world [x, y], name,
+// key }] in the order they matter (key places first); each is named right of its dot, else left,
+// only where the words clear the panel's edges, words and shades over the map (keepOut),
+// picks.avoid (the forecast's own marks) and every name already placed; a place that can't be
+// named clearly is left out, never overlapped. Key places in picks.keyPx, the others (at most
+// picks.ctxMax, for bearings) smaller and dimmer. -> the boxes drawn (map units).
+function drawPicks(ctx, px, picks, env) {
+  const { M } = env;
+  const font = picks.font || FONT;
+  const color = picks.color || '#ffffff';
+  const keyPx = picks.keyPx || 24;
+  const ctxPx = picks.ctxPx || Math.round(keyPx * 0.82);
+  const placed = [];
+  const keepOut = [...(env.keepOut || []), ...(picks.avoid || [])];
+  let context = 0;
+  const boxes = [];
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const p of picks.list || []) {
+    if (!p.key && context >= (picks.ctxMax ?? 4)) continue;
+    const size = p.key ? keyPx : ctxPx;
+    const [mx, my] = px(p.at);
+    const edge = size * 0.6;
+    if (mx < edge || mx > M.w - edge || my < size || my > M.h - size) continue;
+    ctx.font = `${p.key ? 600 : 500} ${Math.round(size)}px ${font}`;
+    const w = ctx.measureText(p.name).width;
+    const h = size * 1.25;
+    const r = Math.max(3, size * 0.17);
+    const gap = r + size * 0.3;
+    const x = M.x + mx;
+    const y = M.y + my;
+    const dot = { x: x - r - 2, y: y - r - 2, w: r * 2 + 4, h: r * 2 + 4 };
+    const spot = [{ x: x + gap, y: y - h / 2, w, h }, { x: x - gap - w, y: y - h / 2, w, h }].find(
+      (b) => b.x > M.x + 6 && b.x + b.w < M.x + M.w - 6 && b.y > M.y + 4 && b.y + b.h < M.y + M.h - 4 && !hits(placed, b.x, b.y, b.x + b.w, b.y + b.h) && !hits(keepOut, b.x, b.y, b.x + b.w, b.y + b.h) && !hits(keepOut, dot.x, dot.y, dot.x + dot.w, dot.y + dot.h)
+    );
+    if (!spot) continue;
+    placed.push(spot, dot);
+    if (!p.key) context++;
+    ctx.globalAlpha = p.key ? 1 : 0.8;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.6);
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.stroke();
+    ctx.lineWidth = Math.max(3, size * 0.24);
+    ctx.strokeStyle = haloFor(color, 0.72);
+    ctx.strokeText(p.name, spot.x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(p.name, spot.x, y);
+    ctx.globalAlpha = 1;
+    boxes.push({ x0: spot.x - M.x, y0: spot.y - M.y, x1: spot.x + w - M.x, y1: spot.y + h - M.y });
+  }
+  ctx.restore();
+  return boxes;
+}
+const hits = (boxes, x0, y0, x1, y1) => boxes.some((o) => x0 < o.x + o.w && o.x < x1 && y0 < o.y + o.h && o.y < y1);
+function haloFor(color, alpha) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(color || ''));
+  const lum = m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : 1;
+  return lum < 0.45 ? `rgba(255,255,255,${alpha + 0.1})` : `rgba(0,0,0,${alpha})`;
+}
 function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M: MAP, captionY: S.captionY, footInMap: FOOT_IN_MAP }) {
   const { M } = env;
   const boxes = [];
@@ -504,6 +570,8 @@ function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M:
     if (mx < 8 || my < 22 || mx + c.w * sc > M.w - 8 || my > M.h - 22) continue;
     if (env.captionY != null && Math.abs(M.y + my - env.captionY) < 62) continue;
     if (env.footInMap && my < 120 && mx < 560) continue; // under the brand badge
+    // Not under words laid over the map (keepOut: their boxes, in the canvas's drawing units).
+    if (env.keepOut?.length && hits(env.keepOut, M.x + mx - 8 * sc, M.y + my - 18 * sc, M.x + mx + c.w * sc, M.y + my + 18 * sc)) continue;
     const x = M.x + mx;
     const y = M.y + my;
     ctx.beginPath();
@@ -514,7 +582,7 @@ function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M:
     ctx.strokeStyle = 'rgba(0,0,0,0.8)';
     ctx.stroke();
     ctx.lineWidth = 6 * sc;
-    ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+    ctx.strokeStyle = haloFor(color, 0.72);
     ctx.strokeText(c.name, x + 13 * sc, y);
     ctx.fillStyle = color;
     ctx.fillText(c.name, x + 13 * sc, y);
@@ -583,7 +651,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const isolated = !!panel;
   const env = () =>
     isolated
-      ? { M: panel.area(), labels: panel.labels !== false, captionY: null, footInMap: false, body: panel.font || FONT, textScale: panel.textScale ?? 1, cityScale: panel.cityScale ?? 1, cityThin: panel.cityThin ?? 1 }
+      ? { M: panel.area(), labels: panel.labels !== false, captionY: null, footInMap: false, body: panel.font || FONT, textScale: panel.textScale ?? 1, cityScale: panel.cityScale ?? 1, cityThin: panel.cityThin ?? 1, keepOut: panel.keepOut?.() || [] }
       : { M: MAP, labels: LABELS, captionY: S.captionY, footInMap: FOOT_IN_MAP, body: S.body, textScale: S.textScale };
   let E = env();
   let M = E.M;
@@ -729,8 +797,9 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         return cx - 8 < x + half && cx + c.w > x - half && Math.abs(cy - y) < size * 0.5 + 18;
       });
       if (hit || avoid.some(([ax, ay]) => Math.abs(ax - x) < half + 60 && ay - y > -20 && ay - y < 90)) continue;
+      if (E.keepOut?.length && hits(E.keepOut, M.x + x - half, M.y + y - size * 0.6, M.x + x + half, M.y + y + size * 0.6)) continue;
       ctx.lineWidth = 6;
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.strokeStyle = haloFor(look ? labelColor : '#ffffff', 0.6);
       ctx.strokeText(name, M.x + x, M.y + y);
       ctx.fillStyle = look ? labelColor : 'rgba(255,255,255,0.9)';
       ctx.fillText(name, M.x + x, M.y + y);
@@ -758,7 +827,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     baseKey = null;
     radarViews.clear();
   };
-  const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = isolated ? panel.stateLabels !== false : STATE_LABELS, radar = null, dim = 0, outlines = [] } = {}) {
+  const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = isolated ? panel.stateLabels !== false : STATE_LABELS, radar = null, dim = 0, outlines = [], picks = null } = {}) {
     E = env();
     M = E.M;
     fitCaches();
@@ -1076,7 +1145,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
     if (!E.labels) tags = [];
     if (stateLabels && E.labels) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
-    const labelBoxes = cityLabels && E.labels ? drawCities(ctx, cam, px, townsOn(), labelColor, { M, captionY: E.captionY, footInMap: E.footInMap, cityScale: E.cityScale, cityThin: E.cityThin }) : [];
+    // (picks: a design's places, named in place of the automatic ones; picks.avoid(cam) its marks.)
+    const labelBoxes = !E.labels ? [] : picks ? drawPicks(ctx, px, { ...picks, color: picks.color || labelColor, avoid: picks.avoid?.(cam, M) || [] }, { M, keepOut: E.keepOut }) : cityLabels ? drawCities(ctx, cam, px, townsOn(), labelColor, { M, captionY: E.captionY, footInMap: E.footInMap, cityScale: E.cityScale, cityThin: E.cityThin, keepOut: E.keepOut }) : [];
     // Route shields, kept off the city labels.
     if (roadCells.length && E.labels) {
       // Also clear of the caption band, the brand badge and the credit strip (videos).

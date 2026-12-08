@@ -146,7 +146,8 @@ function labelAlong(ctx, pts, text, scale, color) {
 const lengthOf = (pts) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
 
 // Text in a rounded box, centered on x, y.
-export function pill(ctx, x, y, text, { size = 26, color = '#ffffff', bg = 'rgba(8,12,22,0.82)', weight = 800, font = 'Inter, system-ui, sans-serif' } = {}) {
+// (border, borderW: a design's outline; radius: 'round' for a full pill.)
+export function pill(ctx, x, y, text, { size = 26, color = '#ffffff', bg = 'rgba(8,12,22,0.82)', weight = 800, font = 'Inter, system-ui, sans-serif', border = null, borderW = 0, radius = null } = {}) {
   ctx.save();
   ctx.font = `${weight} ${Math.round(size)}px ${font}`;
   ctx.textAlign = 'center';
@@ -155,8 +156,13 @@ export function pill(ctx, x, y, text, { size = 26, color = '#ffffff', bg = 'rgba
   const h = size * 1.5;
   ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2.6);
+  ctx.roundRect(x - w / 2, y - h / 2, w, h, radius === 'round' ? h / 2 : h / 2.6);
   ctx.fill();
+  if (border && borderW > 0) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = borderW;
+    ctx.stroke();
+  }
   ctx.fillStyle = color;
   ctx.fillText(text, x, y + 1);
   ctx.restore();
@@ -184,8 +190,32 @@ export function haloText(ctx, x, y, text, { size = 34, color = '#ffffff', weight
   ctx.restore();
 }
 
+// Where an arrow's label goes: beside the middle of the arrow, on its upper side, far enough out
+// to clear the line and its head. -> { x, y (center), w, h } | null. size: the label's type size.
+// away ([x, y], a design's choice): on the side away from that point (the forecast's areas), not
+// the upper side.
+export function arrowLabelSpot(ctx, pts, label, { width = 10, font, size = 26, weight = 800, away = null } = {}) {
+  if (!label || pts.length < 2) return null;
+  const [mid] = alongLine(pts, 1e9, lengthOf(pts) / 2);
+  if (!mid) return null;
+  ctx.save();
+  ctx.font = `${weight} ${Math.round(size)}px ${font || 'Inter, system-ui, sans-serif'}`;
+  const pw = ctx.measureText(label).width + (size * 12) / 13; // (24 at the usual 26: as always)
+  ctx.restore();
+  const ph = size * 1.5;
+  let nx = -Math.sin(mid.angle);
+  let ny = Math.cos(mid.angle);
+  if (away ? (mid.p[0] + nx - away[0]) ** 2 + (mid.p[1] + ny - away[1]) ** 2 < (mid.p[0] - nx - away[0]) ** 2 + (mid.p[1] - ny - away[1]) ** 2 : ny > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const d = Math.abs(nx) * (pw / 2) + Math.abs(ny) * (ph / 2) + width / 2 + 10;
+  return { x: mid.p[0] + nx * d, y: mid.p[1] + ny * d, w: pw, h: ph };
+}
+
 // An arrow along pts (frame pixels): your arrows, storm motion and wind.
-export function drawArrow(ctx, pts, { color = '#ffffff', width = 10, label = '', font } = {}) {
+// labelStyle: a design's look for its label ({ size, bg, color, border, borderW, weight, radius }).
+export function drawArrow(ctx, pts, { color = '#ffffff', width = 10, label = '', font, labelStyle = null } = {}) {
   if (pts.length < 2) return;
   const [x2, y2] = pts[pts.length - 1];
   // The head points along the last stretch (at least a few pixels back).
@@ -216,21 +246,10 @@ export function drawArrow(ctx, pts, { color = '#ffffff', width = 10, label = '',
   ctx.fillStyle = color;
   ctx.fill();
   if (label) {
-    // Beside the middle of the arrow, on its upper side, far enough out to clear the line and its head.
-    const [mid] = alongLine(pts, 1e9, lengthOf(pts) / 2);
-    if (mid) {
-      ctx.font = `800 26px ${font || 'Inter, system-ui, sans-serif'}`;
-      const pw = ctx.measureText(label).width + 24;
-      const ph = 39;
-      let nx = -Math.sin(mid.angle);
-      let ny = Math.cos(mid.angle);
-      if (ny > 0) {
-        nx = -nx;
-        ny = -ny;
-      }
-      const d = Math.abs(nx) * (pw / 2) + Math.abs(ny) * (ph / 2) + width / 2 + 10;
-      pill(ctx, mid.p[0] + nx * d, mid.p[1] + ny * d, label, { size: 26, font });
-    }
+    const ls = labelStyle || {};
+    const size = ls.size || 26;
+    const spot = arrowLabelSpot(ctx, pts, label, { width, font, size, weight: ls.weight || 800, away: ls.away || null });
+    if (spot) pill(ctx, spot.x, spot.y, label, { size, font, ...(ls.bg ? { bg: ls.bg } : {}), ...(ls.color ? { color: ls.color } : {}), weight: ls.weight || 800, border: ls.border || null, borderW: ls.borderW || 0, radius: ls.radius || null });
   }
   ctx.restore();
 }

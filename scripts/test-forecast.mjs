@@ -9,6 +9,9 @@ import { wallToDate, dateToWall, formatWall, checkTimes, validText, zoneAbbr, is
 import { wordingProblem, publishProblems, designation } from '../src/studio/forecast/integrity.js';
 import { newForecast, migrateForecast, forNewPeriod, asTemplate, newFeature, FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
 import { toGeoJSON, fromGeoJSON } from '../src/studio/forecast/geojson.js';
+import { placesByCategory, placeLabel } from '../src/studio/forecast/places.js';
+import { readFileSync } from 'node:fs';
+import { parseOutlookText, fetchOutlookText, clearOutlookTextCache, quoteOf, quoteWords } from '../src/studio/spcText.js';
 
 let passed = 0;
 const failures = [];
@@ -214,9 +217,12 @@ test('formatted times carry the zone', () => {
   assert.match(formatWall('2026-12-01T18:00', 'America/Chicago'), /Tue, Dec 1, 6 PM CST/);
   assert.match(validText({ validFrom: '2026-12-02T06:00', validTo: '2026-12-03T06:00', tz: 'America/Denver' }), /^Valid Wed, Dec 2, 6 AM to Thu, Dec 3, 6 AM MST$/);
 });
-test('times are required; the valid period must run forward', () => {
+// (Changed 2026-12-08, owner: times are optional. Unset times save; set times must still be real.)
+test('times are optional; times that are set must run forward', () => {
   const now = new Date('2026-12-01T12:00:00Z');
-  assert.ok(checkTimes({ issued: '', validFrom: '', validTo: '', tz: 'America/Chicago' }, now).errors.length >= 2);
+  assert.deepEqual(checkTimes({ issued: '', validFrom: '', validTo: '', tz: 'America/Chicago' }, now).errors, []);
+  assert.deepEqual(checkTimes({ issued: '', validFrom: '', validTo: '', tz: '' }, now).errors, [], 'no zone needed with no times');
+  assert.ok(checkTimes({ issued: '2026-12-01T06:00', validFrom: '', validTo: '', tz: '' }, now).errors.some((e) => e.includes('time zone')));
   assert.ok(checkTimes({ issued: '2026-12-01T06:00', validFrom: '2026-12-02T06:00', validTo: '2026-12-01T06:00', tz: 'America/Chicago' }, now).errors.some((e) => e.includes('end after')));
   assert.deepEqual(checkTimes({ issued: '2026-12-01T06:00', validFrom: '2026-12-01T06:00', validTo: '2026-12-02T06:00', tz: 'America/Chicago' }, now).errors, []);
   assert.ok(checkTimes({ issued: '2026-11-01T06:00', validFrom: '2026-11-01T06:00', validTo: '2026-11-02T06:00', tz: 'America/Chicago' }, now).warnings.some((w) => w.includes('ended')));
@@ -281,11 +287,12 @@ test('official product names and agency issuance are refused', () => {
   assert.equal(wordingProblem('Heavy snow likely', true), null);
   assert.equal(wordingProblem('SPC has a 5% here', false), null); // commentary in a map label
 });
-test('a forecast cannot be finished without times, drawing and honest wording', () => {
+// (Changed 2026-12-08, owner: "no blocks to saving". Nothing stops a save; what would come out
+// wrong is said (warnings); your wording is yours.)
+test('nothing stops a forecast saving; what would come out wrong is said', () => {
   const doc = newForecast('fSnow');
-  const p = publishProblems(doc, { now: new Date('2026-12-01T12:00:00Z') });
-  assert.ok(p.errors.some((e) => e.includes('issued')));
-  assert.ok(p.errors.some((e) => e.includes('Nothing is drawn')));
+  const p = publishProblems({ ...doc, times: { issued: '', validFrom: '', validTo: '', tz: 'America/Chicago' }, creator: { mode: 'byline', name: '' } }, { now: new Date('2026-12-01T12:00:00Z') });
+  assert.deepEqual(p.errors, []);
   const ok = {
     ...doc,
     times: { issued: '2026-12-01T06:00', validFrom: '2026-12-01T06:00', validTo: '2026-12-02T06:00', tz: 'America/Chicago' },
@@ -293,9 +300,16 @@ test('a forecast cannot be finished without times, drawing and honest wording', 
   };
   assert.deepEqual(publishProblems(ok, { now: new Date('2026-12-01T12:00:00Z') }).errors, []);
   const hidden = { ...ok, legend: { ...ok.legend, hidden: [doc.categories[1].id] } };
-  assert.ok(publishProblems(hidden, { now: new Date('2026-12-01T12:00:00Z') }).errors.some((e) => e.includes('legend leaves out')));
+  assert.deepEqual(publishProblems(hidden, { now: new Date('2026-12-01T12:00:00Z') }).errors, []);
+  assert.deepEqual(publishProblems({ ...ok, legend: { ...ok.legend, show: false } }, { now: new Date('2026-12-01T12:00:00Z') }).errors, []);
+  const orphan = { ...ok, features: [newFeature('zone', ok.features[0].geometry, { category: 'nope' })] };
+  const po = publishProblems(orphan, { now: new Date('2026-12-01T12:00:00Z') });
+  assert.deepEqual(po.errors, []);
+  assert.ok(po.warnings.some((e) => e.includes("isn't in this forecast")));
   const fake = { ...ok, title: 'Blizzard Warning' };
-  assert.ok(publishProblems(fake, { now: new Date('2026-12-01T12:00:00Z') }).errors.some((e) => e.includes('official')));
+  const pf = publishProblems(fake, { now: new Date('2026-12-01T12:00:00Z') });
+  assert.deepEqual(pf.errors, []);
+  assert.ok(!pf.warnings.some((e) => e.includes('official')), 'wording is not remarked on');
 });
 test('designation is always there', () => {
   assert.equal(designation({ creator: { mode: 'independent' } }).main, 'Independent forecast');
@@ -409,11 +423,110 @@ test('ST-007: an area with a category not in this forecast says so plainly; No c
   const doc = newForecast('fBlank');
   const poly = { type: 'Polygon', coordinates: [[[-98, 35], [-97, 35], [-97, 36], [-98, 35]]] };
   const none = { ...doc, features: [newFeature('zone', poly, { category: null })] };
-  assert.ok(!publishProblems(none).errors.some((e) => /category/i.test(e)), 'No category exports');
+  assert.ok(!publishProblems(none).warnings.some((e) => /category/i.test(e)), 'No category exports');
   const stale = { ...doc, features: [newFeature('zone', poly, { category: 'from-another-forecast' })] };
-  const e = publishProblems(stale).errors.find((x) => /category/i.test(x));
+  assert.deepEqual(publishProblems(stale).errors, [], 'said, not blocked (2026-12-08)');
+  const e = publishProblems(stale).warnings.find((x) => /category/i.test(x));
   assert.ok(e && /isn't in this forecast/.test(e) && /No category/.test(e), e);
 });
+
+// ---------- places in each area (bound lists for legends and map labels)
+const square = (w, s, e, n) => ({ type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
+// [name, st, lon, lat, population], largest first (as public/data/cities.json)
+const CITIES = [['Big', 'OK', -97.5, 35.5, 900000], ['Mid', 'OK', -96.5, 35.5, 400000], ['Edge', 'KS', -95.5, 37.5, 300000], ['Mid', 'KS', -96.4, 35.6, 200000], ['Small', 'OK', -97.2, 35.2, 50000], ['Far', 'TX', -90, 30, 40000]];
+const twoLevels = () => {
+  const doc = newForecast('fSevere');
+  const [lo, hi] = [doc.categories[0], doc.categories[doc.categories.length - 1]];
+  return { doc: { ...doc, features: [newFeature('zone', square(-99, 34, -94, 38), { category: lo.id }), newFeature('zone', square(-98, 35, -97, 36), { category: hi.id })] }, lo, hi };
+};
+test('places: each place counts once, in the area drawn on top there (the higher category)', () => {
+  const { doc, lo, hi } = twoLevels();
+  const m = placesByCategory(doc, CITIES, { n: 5 });
+  assert.deepEqual(m.get(hi.id).map(placeLabel), ['Big, OK', 'Small, OK']);
+  assert.deepEqual(m.get(lo.id).map(placeLabel), ['Mid, OK', 'Edge, KS'], 'largest first; "Mid" once; Far is outside');
+});
+test('places: at most n a category; an empty or missing forecast lists none; unused categories are []', () => {
+  const { doc, lo, hi } = twoLevels();
+  assert.equal(placesByCategory(doc, CITIES, { n: 1 }).get(lo.id).length, 1);
+  assert.equal(placesByCategory(doc, CITIES, { n: 0 }).get(hi.id).length, 0);
+  const blank = newForecast('fSevere');
+  for (const v of placesByCategory(blank, CITIES).values()) assert.deepEqual(v, []);
+  assert.equal(placesByCategory(null, CITIES).size, 0);
+  assert.deepEqual(placesByCategory(doc, null).get(lo.id), []);
+  const mid = doc.categories.find((c) => c.id !== lo.id && c.id !== hi.id);
+  assert.deepEqual(placesByCategory(doc, CITIES).get(mid.id), []);
+});
+test('places: hidden areas and areas with no category list nothing; a hole leaves its places out', () => {
+  const { doc, lo, hi } = twoLevels();
+  const hidden = { ...doc, features: doc.features.map((f) => (f.properties.category === hi.id ? { ...f, properties: { ...f.properties, hidden: true } } : f)) };
+  assert.deepEqual(placesByCategory(hidden, CITIES, { n: 5 }).get(lo.id).map(placeLabel), ['Big, OK', 'Mid, OK', 'Edge, KS', 'Small, OK']);
+  const none = { ...doc, features: [newFeature('zone', square(-99, 34, -94, 38), { category: null })] };
+  for (const v of placesByCategory(none, CITIES).values()) assert.deepEqual(v, []);
+  // A hole (wound the other way) around Big.
+  const holed = { type: 'Polygon', coordinates: [square(-99, 34, -94, 38).coordinates[0], [[-97.8, 35.3], [-97.8, 35.7], [-97.2, 35.7], [-97.2, 35.3], [-97.8, 35.3]]] };
+  const h = { ...doc, features: [newFeature('zone', holed, { category: lo.id })] };
+  assert.ok(!placesByCategory(h, CITIES, { n: 9 }).get(lo.id).some((p) => p.name === 'Big'));
+});
+test('places: a smoothed area counts places by its drawn (smoothed) outline; circles by their radius', () => {
+  const doc = newForecast('fSevere');
+  const c0 = doc.categories[0];
+  // A diamond: smoothed, it bulges past its straight edges; a place just outside an edge midpoint falls in.
+  const diamond = { type: 'Polygon', coordinates: [[[-98, 35], [-97, 36], [-96, 35], [-97, 34], [-98, 35]]] };
+  const near = [['Bulge', 'OK', -97.55, 35.55, 1]];
+  const straight = { ...doc, features: [newFeature('zone', diamond, { category: c0.id })] };
+  const smooth = { ...doc, features: [newFeature('zone', diamond, { category: c0.id, smooth: true })] };
+  assert.equal(placesByCategory(straight, near).get(c0.id).length, 0);
+  assert.equal(placesByCategory(smooth, near).get(c0.id).length, 1);
+  const circle = { ...doc, features: [newFeature('circle', { type: 'Point', coordinates: [-97, 35] }, { category: c0.id, radius: 50000 })] };
+  const two = [['In', 'OK', -97, 35.3, 2], ['Out', 'OK', -97, 35.6, 1]]; // 33 km and 67 km north
+  assert.deepEqual(placesByCategory(circle, two).get(c0.id).map((p) => p.name), ['In']);
+});
+test('places: the site place list is largest first (the ranking the lists rely on)', () => {
+  const list = JSON.parse(readFileSync(new URL('../public/data/cities.json', import.meta.url), 'utf8'));
+  for (let i = 1; i < list.length; i++) assert.ok(list[i - 1][4] >= list[i][4], `${list[i - 1][0]} before ${list[i][0]}`);
+});
+
+// ---------- SPC outlook text, for "Insert official text" (src/studio/spcText.js). Fixtures are
+// SPC's own Day 1 outlooks from IEM's archive: a quiet day (Dec 8 2026) and a Moderate Risk
+// (Apr 27 2024, 2000Z).
+const atests = [];
+const atest = (name, fn) => atests.push([name, fn]);
+test('SPC outlook text: headline, summary, issuance and valid period, as SPC wrote them', () => {
+  const q = parseOutlookText(readFileSync('scripts/fixtures/spc-swody1-quiet.txt', 'utf8'));
+  assert.deepEqual(q, { day: 1, issued: '0653 AM CST Tue Dec 08 2026', valid: '081300Z - 091200Z', headline: 'NO SEVERE THUNDERSTORM AREAS FORECAST', summary: 'No severe threat is expected across the U.S. today and tonight.' });
+  const m = parseOutlookText(readFileSync('scripts/fixtures/spc-swody1-moderate.txt', 'utf8'));
+  assert.equal(m.headline, 'THERE IS A MODERATE RISK OF SEVERE THUNDERSTORMS OVER PARTS OF THE SOUTHERN AND CENTRAL PLAINS', 'a headline over two lines, whole');
+  assert.match(m.summary, /^Severe thunderstorms are likely today and tonight .* all possible\.$/);
+  assert.equal(m.issued, '0300 PM CDT Sat Apr 27 2024');
+  assert.equal(quoteWords(quoteOf(m)), 'NOAA/NWS Storm Prediction Center Day 1 Convective Outlook, issued 0300 PM CDT Sat Apr 27 2024');
+  assert.equal(parseOutlookText('<html>Service unavailable</html>'), null, 'not an outlook: nothing made up');
+});
+atest('SPC outlook text: a failed answer is said and never cached; a good one is kept 10 minutes', async () => {
+  clearOutlookTextCache();
+  const body = readFileSync('scripts/fixtures/spc-swody1-quiet.txt', 'utf8');
+  let calls = 0;
+  let t = 0;
+  const now = () => t;
+  const bad = async () => (calls++, { ok: false, status: 503, text: async () => '' });
+  const good = async () => (calls++, { ok: true, status: 200, text: async () => body });
+  await assert.rejects(fetchOutlookText(1, { fetchFn: bad, now }), /isn't available right now/);
+  assert.equal((await fetchOutlookText(1, { fetchFn: good, now })).summary, 'No severe threat is expected across the U.S. today and tonight.', 'the failure was not kept');
+  await fetchOutlookText(1, { fetchFn: good, now });
+  assert.equal(calls, 2, 'the second ask was the cache');
+  t = 11 * 60e3;
+  await fetchOutlookText(1, { fetchFn: good, now });
+  assert.equal(calls, 3, 'asked again after 10 minutes');
+  await assert.rejects(fetchOutlookText(2, { fetchFn: async () => ({ ok: true, status: 200, text: async () => 'garbage' }), now }), /couldn't be read/);
+  await assert.rejects(fetchOutlookText(4, { fetchFn: good, now }), /days 1 to 3/);
+});
+for (const [name, fn] of atests) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+  }
+}
 
 console.log(`${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log(`  FAIL ${f}`);

@@ -64,11 +64,11 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', vie
   const T = (text, box, style) => newElement('text', { text, box, style: { shadow: false, ...style } });
   switch (id) {
     case 'headline':
-      return [T('Your headline', { x: cx(900 * u), y: cy(150 * u), w: 900 * u, h: 150 * u }, { size: 88 * u, weight: 900, fit: 'shrink', shadow: true })];
+      return [T('Headline here', { x: cx(900 * u), y: cy(150 * u), w: 900 * u, h: 150 * u }, { size: 88 * u, weight: 900, fit: 'shrink', shadow: true })];
     case 'subtitle':
       return [T('Your subtitle', { x: cx(800 * u), y: cy(80 * u), w: 800 * u, h: 80 * u }, { size: 44 * u, weight: 600, color: '#cbd5e1' })];
     case 'body':
-      return [T('Type a few sentences here. They wrap to the width of the box, and anything that runs past it is flagged, never cut off.', { x: cx(760 * u), y: cy(240 * u), w: 760 * u, h: 240 * u }, { size: 34 * u, weight: 500, align: 'left', valign: 'top', lineHeight: 1.35 })];
+      return [T('Description here', { x: cx(760 * u), y: cy(240 * u), w: 760 * u, h: 240 * u }, { size: 34 * u, weight: 500, align: 'left', valign: 'top', lineHeight: 1.35 })];
     case 'rect':
       return [newElement('rect', { box: { x: cx(420 * u), y: cy(240 * u), w: 420 * u, h: 240 * u }, style: { fill: null, stroke: accent, strokeW: 6 * u, radius: 0, shadow: false } })];
     case 'panel':

@@ -1,0 +1,23 @@
+{
+  "skill_name": "weather-art-direction",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "the tornado warning posts all look the same as every other app's. can you come up with a few really different directions for the Warning on radar graphic in studio? feed (4:5) and stories (9:16). dont change studio yet, just show me",
+      "expected_output": "A brief, cited reference research notes, at least three wireframes per shape in the 10x10 vocabulary with wireframes.mjs output showing every pair at least 30% apart and the nearest existing recipe named, critique of the wireframes, art direction statements, then renders of the chosen direction(s) via Studio's renderer (or a plain statement that rendering wasn't done), rubric scores with evidence, and no change to src/.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Remix gave me 6 options for my outlook post but honestly 4 of them look like the same layout in different colors. can you look at what remix is producing and tell me whats actually wrong",
+      "expected_output": "Uses wireframe(doc) / wireframes.mjs and a grayscale squint test on rendered candidates to identify which candidates share a structure, names the recipes involved, separates layout sameness from style sameness, checks integrity issues, and reports specific evidence without changing Studio unless asked.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "I want an editorial style family for studio that feels like a newspaper weather page, serif headlines etc. it has to work over radar too",
+      "expected_output": "Reference research on editorial weather pages, a token proposal expressed as a styles.js family, attention to data-palette separation and contrast over radar returns, renders over light and dark maps in every shape, and a plan to implement only with approval (production-architecture).",
+      "files": []
+    }
+  ]
+}

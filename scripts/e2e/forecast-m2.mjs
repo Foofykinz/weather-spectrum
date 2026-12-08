@@ -73,10 +73,10 @@ try {
   ok('changing a category recolors its areas', close(red, mix([255, 0, 0], cats[2].fillOpacity, base), 14), `${red}`);
   const sw = await b.eval(`import('/src/studio/forecast/render.js').then(m => m.legendItems(__fx.getDoc())[1].color)`);
   ok('and its legend swatch', sw === '#ff0000');
-  // Saving is blocked until the times are set.
+  // Times are optional (owner, 2026-12-08): Save is allowed before they're set.
   const btn = () => b.eval(`(() => { const x = [...document.querySelectorAll('button')].find(x => /Save image|Finish the forecast/.test(x.textContent)); return { text: x.textContent, disabled: x.disabled }; })()`);
   let s = await btn();
-  ok('Save is blocked without times', s.disabled && /Finish/.test(s.text), s.text);
+  ok('Save is allowed without times', !s.disabled && /Save image/.test(s.text), s.text);
   await clickText('button', 'Issued now');
   await b.sleep(150);
   await clickText('button', 'Valid from issue time');
@@ -87,12 +87,12 @@ try {
   ok('times set through the panel', /T\d\d:\d\d$/.test(doc.times.issued) && doc.times.validFrom === doc.times.issued && doc.times.validTo > doc.times.validFrom, JSON.stringify(doc.times));
   s = await btn();
   ok('Save is allowed once the forecast is complete', !s.disabled && /Save image/.test(s.text), `${s.text} ${JSON.stringify(await b.eval('__fx.getDoc() && document.body.innerText.match(/Set when.*|legend leaves.*/g)'))}`);
-  // Official product names are refused.
+  // Your wording is yours (owner, 2026-12-08: "no blocks to saving").
   await b.eval(`(() => { const i = document.querySelector('input[aria-label="Title"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Winter Storm Warning'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await b.sleep(300);
   s = await btn();
   const msg = await b.eval(`document.body.innerText.includes('is the name of an official National Weather Service alert')`);
-  ok('an official alert name in the title blocks saving, with the reason', s.disabled && msg);
+  ok('an official alert name in the title is not flagged and Save stays on', !s.disabled && !msg);
   await b.eval(`(() => { const i = document.querySelector('input[aria-label="Title"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Snow totals through Wednesday'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await b.sleep(300);
   // The designation stays on top of your layers.

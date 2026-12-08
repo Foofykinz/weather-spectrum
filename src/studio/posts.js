@@ -162,7 +162,7 @@ function partsOf(feats, rank) {
 }
 
 // The graphic, and its parts (for "Customize layout": composition/convert.js postParts).
-function makePost({ title, subtitle, layers = [], points = [], cityLabels = true, cam, legendItems, factLines, credit, opts, fileBase, extra }) {
+function makePost({ title, subtitle, layers = [], points = [], cityLabels = true, cam, extent = null, legendItems, factLines, credit, opts, fileBase, extra }) {
   const drawMap = createMapRenderer(worldStates(opts.states), opts.accent || '#38bdf8', opts.backdrop);
   const lines = factLines?.filter(Boolean);
   function draw(ctx) {
@@ -186,7 +186,8 @@ function makePost({ title, subtitle, layers = [], points = [], cityLabels = true
     fileBase,
     preload: () => preloadBackdrop(opts.backdrop, [cam]),
     // The same parts, for "Customize layout": words, the map's layers and camera, legend, facts, credit.
-    parts: { kind: 'post', title, subtitle, layers, points, cityLabels, cam, legendItems: legendItems || [], factLines: lines || [], credit, extra },
+    // extent: the lon/lat box of the weather the map is about (starting points frame it), when known.
+    parts: { kind: 'post', title, subtitle, layers, points, cityLabels, cam, extent, legendItems: legendItems || [], factLines: lines || [], credit, extra },
   };
 }
 // The post legend (rows of swatches, centered) drawn in a box (canvas pixels): for a customized layout.
@@ -204,6 +205,14 @@ export function drawPostLegend(ctx, items, box, scale = 1) {
   ctx.restore();
 }
 
+// The lon/lat box of features' outlines, or null.
+export function extentOf(features) {
+  let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+  for (const f of features) for (const ring of ringsOf(f.geometry)) for (const [x, y] of ring) {
+    w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y);
+  }
+  return Number.isFinite(w) ? { w, e, s, n } : null;
+}
 const usCam = () => cameraFor(LOWER_48);
 const areaCam = (features, minW = 8, minH = 5) => (features.length ? cameraFor(boxOf(features.flatMap((f) => ringsOf(f.geometry)), minW, minH, [0.8, 0.6])) : usCam());
 const hex = (c, a) => `${c}${Math.round(a * 255).toString(16).padStart(2, '0')}`;
@@ -244,6 +253,7 @@ export function buildSeverePost({ day, outlook, d48 }, opts) {
       subtitle: `Day ${day} outlook${valid ? `, ${valid.toLocaleDateString('en-US', { timeZone: CT, month: 'long', day: 'numeric' })}` : ''}`,
       layers: [fillLayer('d48', sorted, colorOf)],
       cam: areaCam(feats),
+      extent: extentOf(feats),
       legendItems: [...new Set(sorted.map(pct))].map((v) => ({ color: colorOf(sorted.find((f) => pct(f) === v)), label: `${v}% chance of severe storms` })),
       factLines: [`Up to a ${top}% chance within 25 miles`, cities.length ? `Including ${listNames(cities.map((c) => c.name))}` : partsOf(feats, pct)],
       credit: `Data: NOAA/NWS Storm Prediction Center day ${day} outlook.${p.ISSUE_ISO ? ` Issued ${issuedAt(new Date(p.ISSUE_ISO))}.` : ''}`,
@@ -269,6 +279,7 @@ export function buildSeverePost({ day, outlook, d48 }, opts) {
     subtitle: `Level ${top.level} of 5${outlook.valid ? `, ${new Date(outlook.valid).toLocaleDateString('en-US', { timeZone: CT, weekday: 'long', month: 'long', day: 'numeric' })}` : ''}`,
     layers: [fillLayer('spc', feats, colorOf, 0.5)],
     cam: areaCam(severe),
+    extent: extentOf(severe),
     legendItems: CATEGORIES.filter((c) => c.level >= 1 && feats.some((f) => f.properties.LABEL === c.id)).map((c) => ({ color: DEFAULT_FILL[c.id], label: `${c.level} ${c.short}` })),
     factLines: [
       inTop.length ? `${top.name}: ${listNames(inTop.slice(0, 3).map((c) => c.name))}` : `${top.name}: parts of ${listNames(statesIn(citiesIn(severe, level)).slice(0, 3))}`,

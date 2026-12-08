@@ -144,15 +144,16 @@ export const issuedText = (t) => (timeOf(t, 'issued') ? `Issued ${formatWall(t.i
 export function checkTimes(t, now = new Date()) {
   const errors = [];
   const warnings = [];
-  if (!t?.tz || !isZone(t.tz)) errors.push('Pick the time zone the forecast is in.');
+  // Times are optional (owner, 2026-12-08): a forecast without them saves. Times that are set
+  // have to be real: a zone to read them in, a wall time the clock doesn't skip, an end after the start.
+  const anySet = ['issued', 'validFrom', 'validTo'].some((k) => t?.[k]);
+  if (anySet && (!t?.tz || !isZone(t.tz))) errors.push('Pick the time zone the forecast is in.');
   const issued = timeOf(t, 'issued');
   const from = timeOf(t, 'validFrom');
   const to = timeOf(t, 'validTo');
   // A time the clock skips is named, not reported as missing.
   const gaps = ['issued', 'validFrom', 'validTo'].map((k) => wallNote(t, k).error).filter(Boolean);
   errors.push(...gaps);
-  if (!issued && wallKind(t?.issued, t?.tz) !== 'gap') errors.push('Set when the forecast is issued.');
-  if ((!from && wallKind(t?.validFrom, t?.tz) !== 'gap') || (!to && wallKind(t?.validTo, t?.tz) !== 'gap')) errors.push('Set when the forecast is valid, from and to.');
   if (from && to && to <= from) errors.push('The valid period has to end after it starts.');
   if (issued && to && issued > to) warnings.push('It is issued after its valid period ends.');
   if (issued && issued - now > 7 * 864e5) warnings.push('The issue time is more than a week from now.');

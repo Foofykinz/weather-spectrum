@@ -1,6 +1,7 @@
 import React from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
-import { boxIn, PROTECTED_TYPES, REQUIRED_TYPES } from '../../../studio/composition/document';
+import { boxIn, newElement, REQUIRED_TYPES } from '../../../studio/composition/document';
+const NO_TYPES = new Set(); // (every element can move in a video: owner, 2026-12-08)
 import { lockedUp } from '../../../studio/composition/geometry';
 import { keepsRatio } from '../../../studio/composition/editor';
 import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } from './fields';
@@ -8,6 +9,7 @@ import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
 import { EventLayers } from './EventLayers';
 import { StatDataSection, StatWordsSection, StatFormSection, StatLookSection, StatLegendSection } from './StatsSection';
+import { DAYS, fetchOutlookText, quoteOf, quoteWords } from '../../../studio/spcText';
 
 // The properties of what's selected on the canvas, and the list of elements.
 // Every control changes the document through the composition editor
@@ -360,7 +362,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
   const set = (patch) => A.update(el.id, patch);
   const setStyle = (patch) => A.update(el.id, { style: patch });
   const box = boxIn(doc, el, format);
-  const isProtected = REQUIRED_TYPES.has(el.type);
+  const isProtected = REQUIRED_TYPES.has(el.type); // (times, legend, designation: their own word controls; yours to hide or delete like anything)
   const over = overflow.find((o) => o.id === el.id);
   const cut = clipped.some((o) => o.id === el.id); // letters past the edge of the image: not in the file
   const locked = lockedUp(els, el); // itself or its group: nothing here changes it until it's unlocked (QA ST-011)
@@ -370,7 +372,6 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
         <span className="text-xs font-semibold text-slate-400">{TYPE_NAMES[el.type]}</span>
         <input value={el.name || ''} placeholder={nameOf(el)} maxLength={60} onChange={(e) => set({ name: e.target.value })} className="min-w-0 flex-1 rounded border border-slate-800 bg-transparent px-1.5 py-0.5 text-sm text-slate-100 focus:border-slate-600" aria-label="Element name" />
       </div>
-      {isProtected && <p className="rounded-md bg-sky-400/10 px-2 py-1 text-[11px] leading-snug text-sky-200">Required information: you can move it and restyle it, but it can't be deleted, hidden, covered or made hard to read.</p>}
       {locked && <p className="rounded-md bg-slate-800 px-2 py-1 text-[11px] leading-snug text-slate-200" role="status">Locked{el.locked ? '' : ' (its group is locked)'}: its place, size, words and look can&apos;t change. Unlock it below to edit it.</p>}
       <fieldset disabled={locked} className={`min-w-0 space-y-3 ${locked ? 'opacity-50' : ''}`} aria-label="Settings">
       {el.type !== 'group' && (
@@ -447,6 +448,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
             </p>
           )}
           {el.type === 'text' && !(el.source?.template || el.source?.forecast || el.source?.brand) && <textarea value={el.text || ''} rows={3} maxLength={2000} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Text" />}
+          {el.type === 'text' && !(el.source?.template || el.source?.forecast || el.source?.brand) && <OfficialText el={el} set={set} doc={doc} add={A.add} />}
           {cut && <p className="rounded-md bg-red-500/10 px-2 py-1 text-[11px] text-red-200" role="status">Part of this text runs off the edge of the image, so that part isn&apos;t in the saved file. Move it inside, make the text smaller, or choose &quot;Shrink to fit&quot;.</p>}
           {over && (
             <p className="rounded-md bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200">
@@ -525,7 +527,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
       )}
       {el.type !== 'group' && (
         <Group title="Effects">
-          <Slider label="Opacity" value={el.opacity ?? 1} min={isProtected ? 0.6 : 0.05} max={1} step={0.05} onChange={(v) => set({ opacity: v })} show={pct} />
+          <Slider label="Opacity" value={el.opacity ?? 1} min={0.05} max={1} step={0.05} onChange={(v) => set({ opacity: v })} show={pct} />
           {'shadow' in st && <Toggle label="Shadow" checked={st.shadow} onChange={(v) => setStyle({ shadow: v })} />}
         </Group>
       )}
@@ -546,8 +548,7 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
           </Group>
         );
       })()}
-      {isVideo && motion && animatable(el, PROTECTED_TYPES) && <MotionSection el={el} editor={editor} motion={motion} />}
-      {isVideo && motion && isProtected && <p className="text-[11px] leading-snug text-slate-500">Required information stays in place, fully shown, for as long as it shows.</p>}
+      {isVideo && motion && animatable(el, NO_TYPES) && <MotionSection el={el} editor={editor} motion={motion} />}
       </fieldset>
       <Actions editor={editor} sel={sel} onBrand={onBrand} />
     </div>
@@ -580,12 +581,86 @@ function GroupGeometry({ el, editor, other }) {
   );
 }
 
+// "Insert official text": SPC's own outlook headline or summary, as SPC wrote it (studio/spcText.js).
+// The element remembers where its words came from (quote); the source credit names it while the
+// text is shown. Edit the words freely afterwards: the credit then reads "Wording from".
+// A small credit line right under the inserted official wording, like a citation: where it is from (its
+// words come from the wording itself). Added only when the piece shows no credit of its own; yours to move,
+// resize or delete. Placed from the text's own (base) box, so it follows the text into every shape.
+export function quoteCredit(doc, textId) {
+  const { w, h } = doc.canvas;
+  const u = Math.min(w, h) / 1080;
+  const t = doc.elements.find((e) => e.id === textId)?.box || { x: 40 * u, y: h - 100 * u, w: w - 80 * u, h: 0 };
+  const ch = 74 * u; // (room for three lines at 18 px: the source line wraps rather than shrinking)
+  const below = t.y + t.h + 6 * u;
+  const y = below + ch <= h - 8 * u ? below : Math.max(8 * u, t.y - ch - 6 * u);
+  return newElement('credit', { name: 'Wording credit', box: { x: t.x, y, w: Math.min(w - t.x, Math.max(t.w, 520 * u)), h: ch }, style: { size: 18 * u, color: 'rgba(255,255,255,0.9)', fill: 'rgba(0,0,0,0.5)', radius: 6 * u, padding: 6 * u, align: 'left', valign: 'top', fit: 'shrink', weight: 500 } });
+}
+
+function OfficialText({ el, set, doc, add }) {
+  const [day, setDay] = React.useState(1);
+  const [st, setSt] = React.useState({ busy: false, err: null, got: null });
+  const run = React.useRef(0);
+  const load = async (d) => {
+    const id = ++run.current;
+    setSt({ busy: true, err: null, got: null });
+    try {
+      const got = await fetchOutlookText(d);
+      if (id === run.current) setSt({ busy: false, err: null, got });
+    } catch (err) {
+      if (id === run.current) setSt({ busy: false, err: err.message, got: null });
+    }
+  };
+  const put = (words) => {
+    set({ text: words, quote: quoteOf(st.got) });
+    if (add && doc && !doc.elements.some((e) => e.type === 'credit' && !e.hidden)) add([quoteCredit(doc, el.id)], false);
+  };
+  return (
+    <div className="space-y-1.5 rounded-md border border-slate-800 p-2" aria-label="Insert official text">
+      <div className="flex items-center gap-1.5">
+        <span className="flex-1 text-xs font-semibold text-slate-300">Insert official text</span>
+        <select value={day} onChange={(e) => setDay(Number(e.target.value))} className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs" aria-label="SPC outlook day">
+          {DAYS.map((d) => (
+            <option key={d} value={d}>
+              SPC Day {d}
+            </option>
+          ))}
+        </select>
+        <button type="button" className={chipCls(false)} onClick={() => load(day)} disabled={st.busy} data-official-load>
+          {st.busy ? 'Loading...' : 'Get'}
+        </button>
+      </div>
+      {st.err && (
+        <p className="text-[11px] leading-snug text-amber-200" role="status">
+          {st.err}
+        </p>
+      )}
+      {st.got && (
+        <div className="space-y-1">
+          <p className="text-[11px] leading-snug text-slate-500">Day {st.got.day} convective outlook, issued {st.got.issued || 'time not given'}:</p>
+          {[
+            ['Headline', st.got.headline],
+            ['Summary', st.got.summary],
+          ]
+            .filter(([, w]) => w)
+            .map(([label, w]) => (
+              <button key={label} type="button" onClick={() => put(w)} className="block w-full rounded-md border border-slate-700 px-2 py-1 text-left text-[11px] leading-snug text-slate-200 hover:bg-slate-800" data-official-insert={label.toLowerCase()}>
+                <span className="font-semibold text-slate-100">{label}: </span>
+                {w}
+              </button>
+            ))}
+        </div>
+      )}
+      {el.quote && <p className="text-[11px] leading-snug text-slate-500">Words from {quoteWords(el.quote)}. The source credit says so while this is shown.</p>}
+    </div>
+  );
+}
+
 function Actions({ editor, sel, onBrand }) {
   const A = editor.actions;
   const locked = sel.every((e) => e.locked);
   const hidden = sel.every((e) => e.hidden);
   const isGroup = sel.length === 1 && sel[0].type === 'group';
-  const prot = sel.some((e) => REQUIRED_TYPES.has(e.type));
   return (
     <Group title="Arrange">
       <div className="flex flex-wrap gap-1">
@@ -624,16 +699,12 @@ function Actions({ editor, sel, onBrand }) {
         <button type="button" className={chipCls(locked)} onClick={() => A.lock(!locked)} title="A locked element can't be picked on the canvas">
           {locked ? 'Unlock' : 'Lock'}
         </button>
-        {!prot && (
-          <button type="button" className={chipCls(hidden)} onClick={() => A.hide(!hidden)}>
-            {hidden ? 'Show' : 'Hide'}
-          </button>
-        )}
-        {!prot && (
-          <button type="button" className="rounded-md border border-red-400/40 px-2 py-1 text-xs font-semibold text-red-200 hover:bg-red-500/15" onClick={A.remove} title="Delete">
-            Delete
-          </button>
-        )}
+        <button type="button" className={chipCls(hidden)} onClick={() => A.hide(!hidden)}>
+          {hidden ? 'Show' : 'Hide'}
+        </button>
+        <button type="button" className="rounded-md border border-red-400/40 px-2 py-1 text-xs font-semibold text-red-200 hover:bg-red-500/15" onClick={A.remove} title="Delete">
+          Delete
+        </button>
       </div>
     </Group>
   );
@@ -681,7 +752,6 @@ export function LayerList({ editor, doc, selIds, follow = false }) {
     <ol ref={list} className="space-y-0.5" aria-label="Layers">
       {ordered(items).map((e) => {
           const on = selIds.includes(e.id);
-          const prot = REQUIRED_TYPES.has(e.type);
           return (
             <li key={e.id} className={`flex items-center gap-1 rounded-md border px-1.5 py-1 ${on ? 'border-sky-400/60 bg-sky-400/10' : 'border-transparent hover:bg-slate-900'}`} style={{ marginLeft: depth(e) * 14 }}>
               <button
@@ -693,11 +763,9 @@ export function LayerList({ editor, doc, selIds, follow = false }) {
                 <span className="mr-1.5 text-[11px] text-slate-500">{TYPE_NAMES[e.type]}</span>
                 {e.type === 'text' || e.name ? nameOf(e) : ''}
               </button>
-              {!prot && (
-                <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => A.update(e.id, { hidden: !e.hidden })} aria-label={e.hidden ? `Show ${nameOf(e)}` : `Hide ${nameOf(e)}`}>
-                  {e.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-              )}
+              <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => A.update(e.id, { hidden: !e.hidden })} aria-label={e.hidden ? `Show ${nameOf(e)}` : `Hide ${nameOf(e)}`}>
+                {e.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
               <button type="button" className="rounded p-1 text-slate-400 hover:text-white" onClick={() => A.update(e.id, { locked: !e.locked })} aria-label={e.locked ? `Unlock ${nameOf(e)}` : `Lock ${nameOf(e)}`}>
                 {e.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5 opacity-40" />}
               </button>

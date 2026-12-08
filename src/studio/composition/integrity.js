@@ -74,6 +74,14 @@ export function frameProblems({ doc, size, elements, hasWords = () => true, back
       if (ratio < MIN_CONTRAST) out.push({ id: el.id, message: `${name} doesn't stand out from what's behind it (contrast ${ratio.toFixed(1)}:1; at least ${MIN_CONTRAST}:1). Change its color or give it a background.`, fix: { style: { color: '#ffffff', fill: 'rgba(8,12,22,0.88)' }, what: `${name} given white words on a dark background` } });
     }
   }
+  // Times shown in two parts (style.part 'valid' / 'issued', a design's): both parts are shown.
+  const timed = elements.filter((el) => el.type === 'validity' && !hidden.has(el.id) && hasWords(el));
+  const parts = new Set(timed.map((el) => el.style?.part || 'both'));
+  if (timed.length && !parts.has('both') && !(parts.has('valid') && parts.has('issued'))) {
+    const el = timed[0];
+    const lacking = parts.has('valid') ? 'when it was issued' : 'when it is valid';
+    out.push({ id: el.id, message: `${el.name || NAMES.validity} shows only part of the times: the image must also say ${lacking}. Show both parts.`, fix: { style: { part: 'both' }, what: `${el.name || NAMES.validity} shows both the issue and the valid times` } });
+  }
   // Required pieces may not cover one another either (a designation on top of the times hides both).
   const req = elements.filter((el) => REQUIRED_TYPES.has(el.type) && !hidden.has(el.id) && hasWords(el));
   for (let i = 0; i < req.length; i++)

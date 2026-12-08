@@ -128,11 +128,14 @@ try {
   await b.sleep(400);
   ok('redo keeps them again', (await els()).find((e) => e.id === map.id).data.mode === 'pinned');
 
-  // ---------- The legend is required; a copy of the map brings its own; deleting a map takes its legend.
+  // ---------- The legend is yours to delete (owner, 2026-12-08); a copy of the map brings its own; deleting a map takes its legend.
   await b.eval(`__studio.compEditor.actions.select(['${legend.id}'])`);
   await b.key('Delete');
   await b.sleep(300);
-  ok("the map's legend can't be deleted on its own", (await els()).some((e) => e.id === legend.id));
+  ok("the map's legend can be deleted on its own", !(await els()).some((e) => e.id === legend.id));
+  await b.eval(`__studio.undo()`);
+  await b.sleep(300);
+  ok('and Undo brings it back', (await els()).some((e) => e.id === legend.id));
   await b.eval(`__studio.compEditor.actions.select(['${map.id}'])`);
   await b.eval(`__studio.compEditor.actions.duplicate()`);
   await b.sleep(400);
@@ -165,7 +168,7 @@ try {
   await ready();
   await b.sleep(400);
   ok('a pie of tornadoes by state (more than the whole: a tornado counts in each state) is listed before saving', /Column chart:.*more than the whole/.test(await issues()), (await issues()).slice(0, 200));
-  ok('and saving is refused', !(await saveImage()));
+  ok('and saving goes ahead (said, not blocked: 2026-12-08)', !!(await saveImage()));
   await setSelect('Grouped', 'month');
   await setSelect('Chart kind', 'stacked');
   await ready();
@@ -197,7 +200,7 @@ try {
   await b.eval(`(() => { const id = __studio.compEditor.state.sel[0]; const e = __studio.comp().elements.find(x => x.id === id); __studio.compEditor.actions.update(id, { data: { ...e.data, q: { ...e.data.q, from: '1990-01-01', to: '1994-12-31' } } }); })()`);
   await b.waitFor(`/can't be shown/.test(document.querySelector('[aria-label="Before saving"]')?.innerText || '')`, 20000).catch(() => {});
   ok('records that fail to load: the element is unavailable and listed', /County map can't be shown/.test(await issues()), (await issues()).slice(0, 200));
-  ok('and the piece is not saved', !(await saveImage()));
+  ok('and saving goes ahead (said, not blocked: 2026-12-08)', !!(await saveImage()));
   await b.eval(`__studio.compEditor.actions.select([__studio.comp().elements.find(e => e.type === 'statmap' && e.smap?.level === 'county').id])`);
   await b.sleep(400);
   ok('the inspector offers to try again', await b.eval(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Try again')`));

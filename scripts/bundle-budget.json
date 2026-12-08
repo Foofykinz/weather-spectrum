@@ -12,7 +12,9 @@
     "post": 61000,
     "MarkEditor": 43000,
     "record": 39000,
-    "worker": 47000
+    "worker": 47000,
+    "RemixPanel": 110000,
+    "starts": 45000
   },
   "otherMax": 30000,
   "totalMax": 3960000

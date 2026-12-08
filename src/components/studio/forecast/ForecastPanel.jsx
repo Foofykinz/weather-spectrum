@@ -5,7 +5,7 @@ import { featureLabel, FRONT_NAMES, REGIONS } from '../../../studio/forecast/mod
 import { newCatId, presetCategories, UNITS, rangeText, checkCategories, PRESETS, renumber, byOrder } from '../../../studio/forecast/categories.js';
 import { ZONES, formatWall, timeOf, setTime, wallNote } from '../../../studio/forecast/times.js';
 import { checkGeometry, repairPolygon, MI } from '../../../studio/forecast/geo.js';
-import { wordingProblem, designation } from '../../../studio/forecast/integrity.js';
+import { designation } from '../../../studio/forecast/integrity.js';
 import { POINT_SYMBOLS, FRONT_TYPES } from '../../../studio/forecast/symbols.js';
 import { loadCities, cityList } from '../../../studio/canvas';
 import { REFERENCES } from '../../../studio/forecast/references.js';
@@ -25,19 +25,12 @@ const chip = (on) => `rounded-md border px-2.5 py-1.5 text-xs font-semibold disa
 const iconBtn = 'rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30';
 const PRESET_NAMES = { severe: 'Threat levels', probability: 'Chances (%)', snow: 'Snowfall', ice: 'Ice', rain: 'Rainfall', flood: 'Flood risk', temps: 'Temperatures', timing: 'Arrival times', ptype: 'Precipitation type' };
 
-// A text field that flags wording an independent forecast can't use.
-const Words = React.forwardRef(function Words({ value, onChange, strict = true, multiline = false, ...rest }, ref) {
-  const problem = wordingProblem(value, strict);
-  const id = React.useId();
+// A text field. (Your wording is yours: nothing is flagged. Owner, 2026-12-08.)
+const Words = React.forwardRef(function Words({ value, onChange, strict, multiline = false, ...rest }, ref) {
   const El = multiline ? 'textarea' : 'input';
   return (
     <div>
-      <El ref={ref} value={value || ''} onChange={(e) => onChange(e.target.value)} className={`${inputCls} ${problem ? 'border-red-400/70' : ''}`} aria-invalid={!!problem} aria-describedby={problem ? id : undefined} {...rest} />
-      {problem && (
-        <p id={id} className="mt-1 text-[11px] leading-snug text-red-300" role="alert">
-          {problem}
-        </p>
-      )}
+      <El ref={ref} value={value || ''} onChange={(e) => onChange(e.target.value)} className={inputCls} {...rest} />
     </div>
   );
 });
@@ -580,7 +573,7 @@ function CategoryRow({ c, i, n, used, problems, onChange, onMove, onRemove }) {
     <li className="rounded-md border border-slate-800 bg-slate-900/50">
       <div className="flex items-center gap-1.5 p-1.5">
         <Color value={c.color} onChange={(v) => onChange({ color: v, outline: c.outline === c.color ? v : c.outline })} label={`${c.label} color`} />
-        <input value={c.label} onChange={(e) => onChange({ label: e.target.value.slice(0, 40) })} className={`${smallInput} min-w-0 flex-1 ${wordingProblem(c.label, true) ? 'border-red-400/70' : ''}`} aria-label="Legend label" />
+        <input value={c.label} onChange={(e) => onChange({ label: e.target.value.slice(0, 40) })} className={`${smallInput} min-w-0 flex-1`} aria-label="Legend label" />
         <span className="w-6 text-right text-[10px] tabular-nums text-slate-500" title="Shapes using it">
           {used || ''}
         </span>
@@ -599,7 +592,6 @@ function CategoryRow({ c, i, n, used, problems, onChange, onMove, onRemove }) {
           {p}
         </p>
       ))}
-      {wordingProblem(c.label, true) && <p className="px-2 pb-1 text-[11px] text-red-300">{wordingProblem(c.label, true)}</p>}
       {open && (
         <div className="space-y-1.5 border-t border-slate-800 p-2">
           <Row label="Short name">
@@ -940,10 +932,10 @@ export function ForecastMap({ fx }) {
 // Errors block saving; warnings don't (a note on what the file will or won't have), so
 // with only warnings it is ready to save, and says so above them.
 export function ForecastChecklist({ problems }) {
-  if (!problems.errors.length && !problems.warnings.length) return <p className="text-xs text-emerald-300">Ready to save: valid times, designation and legend are in place.</p>;
+  if (!problems.errors.length && !problems.warnings.length) return <p className="text-xs text-emerald-300">Ready to save.</p>;
   return (
     <div className="space-y-1">
-      {!problems.errors.length && <p className="text-xs text-emerald-300">Ready to save: valid times, designation and legend are in place.</p>}
+      {!problems.errors.length && <p className="text-xs text-emerald-300">Ready to save.</p>}
       {problems.errors.map((e) => (
         <p key={e} className="text-xs leading-snug text-red-300">
           {e}

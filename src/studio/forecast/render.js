@@ -21,41 +21,17 @@ import {
   preloadBackdrop, loadCities, wrapText, BACKDROPS,
 } from '../canvas';
 import { lonLatToWorld, worldToFrame, camForBox } from '../projection.js';
-import { geodesicCircle, spline, openRing } from './geo.js';
+import { worldGeom, isArea, catMap, areasInOrder } from './shapes.js';
 import { rangeText, byOrder } from './categories.js';
 import { issuedText, validText, timeOf, zoneAbbr } from './times.js';
 import { designation, disclaimer } from './integrity.js';
-import { drawFront, drawArrow, drawPoint, drawLine, haloText, frontSwatch, FRONT_STYLE, pill } from './symbols.js';
+import { drawFront, drawArrow, drawPoint, drawLine, haloText, frontSwatch, FRONT_STYLE, pill, arrowLabelSpot } from './symbols.js';
 import { FRONT_NAMES } from './model.js';
 import { roadsWanted } from '../roads';
 import { satelliteBackdrop } from './references.js';
 
-// ---------- geometry in world coordinates (cached per feature object: edits make new ones)
-
-const worldCache = new WeakMap();
-const ringW = (ring, smooth) => {
-  const w = openRing(ring).map(lonLatToWorld);
-  return smooth && w.length >= 3 ? spline(w, true, 8) : [...w, w[0]];
-};
-// -> { polys: [[ring]] } | { lines: [pts] } | { point }
-export function worldGeom(f) {
-  let g = worldCache.get(f);
-  if (g) return g;
-  const p = f.properties || {};
-  const geo = f.geometry || {};
-  if (p.role === 'circle' && geo.type === 'Point') g = { polys: [[geodesicCircle(geo.coordinates, Math.max(0, p.radius || 0), 96).map(lonLatToWorld)]] };
-  else if (geo.type === 'Polygon') g = { polys: [geo.coordinates.map((r) => ringW(r, p.smooth))] };
-  else if (geo.type === 'MultiPolygon') g = { polys: geo.coordinates.map((rings) => rings.map((r) => ringW(r, p.smooth))) };
-  else if (geo.type === 'LineString') {
-    const w = geo.coordinates.map(lonLatToWorld);
-    g = { lines: [p.smooth && w.length >= 3 ? spline(w, false, 8) : w] };
-  } else if (geo.type === 'MultiLineString') g = { lines: geo.coordinates.map((l) => l.map(lonLatToWorld)) };
-  else if (geo.type === 'Point') g = { point: lonLatToWorld(geo.coordinates) };
-  else g = {};
-  worldCache.set(f, g);
-  return g;
-}
-export const isArea = (f) => f.properties?.role === 'zone' || f.properties?.role === 'circle';
+// Areas' geometry (world coordinates), drawing order and categories: shapes.js (no DOM).
+export { worldGeom, isArea, catMap, areasInOrder };
 
 // A number for an object, the same while it's the same object (cache keys).
 const serials = new WeakMap();
@@ -68,7 +44,6 @@ const idOf = (o) => {
 
 // ---------- styles
 
-export const catMap = (doc) => new Map((doc.categories || []).map((c) => [c.id, c]));
 // An area's look: its category's when it has one (so changing the category
 // changes every area in it), its own otherwise.
 export function areaStyle(f, cats) {
@@ -76,15 +51,6 @@ export function areaStyle(f, cats) {
   const c = p.category && cats.get(p.category);
   if (c) return { fill: c.color, fillOpacity: c.fillOpacity ?? 0.55, stroke: c.outline || c.color, strokeWidth: c.outlineWidth ?? 3, dash: p.dash || 'solid', cat: c };
   return { fill: p.fill || '#38bdf8', fillOpacity: p.fillOpacity ?? 0.4, stroke: p.stroke || p.fill || '#38bdf8', strokeWidth: p.strokeWidth ?? 3, dash: p.dash || 'solid', cat: null };
-}
-// Areas in drawing order: by category order (no category first), then list order.
-export function areasInOrder(doc) {
-  const cats = catMap(doc);
-  return (doc.features || [])
-    .map((f, i) => ({ f, i }))
-    .filter(({ f }) => isArea(f) && !f.properties.hidden)
-    .sort((a, b) => (cats.get(a.f.properties.category)?.order ?? -1) - (cats.get(b.f.properties.category)?.order ?? -1) || a.i - b.i)
-    .map((x) => x.f);
 }
 
 const DASH = { solid: [], dashed: [22, 14], dotted: [3, 12] };
@@ -131,10 +97,13 @@ function paintAreas(c, px, doc) {
 }
 
 // Lines, fronts, arrows, points and labels (frame pixels), over the map.
-function drawMarks(ctx, doc, cam, M = MAP) {
+// look (a design's, on a composition's map): { font, label: { size, bg, color, border, borderW, weight, radius } }
+// for the labels on arrows and lines. None: as always.
+function drawMarks(ctx, doc, cam, M = MAP, look = null) {
   const cats = catMap(doc);
   const fp = (w) => worldToFrame(w, cam, M);
-  const font = S.body;
+  const font = look?.font || S.body;
+  const ls = look?.label?.side === 'away' ? { ...look.label, away: areasCenter(doc, fp) } : look?.label || null;
   for (const f of doc.features || []) {
     const p = f.properties;
     if (p.hidden || isArea(f)) continue;
@@ -148,11 +117,11 @@ function drawMarks(ctx, doc, cam, M = MAP) {
           drawLine(ctx, pts, { color: c ? c.color : p.stroke || '#ffffff', width: p.strokeWidth ?? 4, dash: p.dash || 'solid' });
           if (p.label) {
             const mid = pts[Math.floor(pts.length / 2)];
-            pill(ctx, mid[0], mid[1], String(p.label), { size: 24, font });
+            pill(ctx, mid[0], mid[1], String(p.label), { size: ls?.size ? ls.size * (24 / 26) : 24, font, ...(ls?.bg ? { bg: ls.bg } : {}), ...(ls?.color ? { color: ls.color } : {}), border: ls?.border || null, borderW: ls?.borderW || 0, radius: ls?.radius || null });
           }
         }
       }
-    else if (p.role === 'arrow') for (const l of g.lines || []) drawArrow(ctx, l.map(fp), { color: p.stroke || (p.kind === 'motion' ? '#f472b6' : '#ffffff'), width: p.strokeWidth ?? 10, label: p.label || '', font });
+    else if (p.role === 'arrow') for (const l of g.lines || []) drawArrow(ctx, l.map(fp), { color: p.stroke || (p.kind === 'motion' ? '#f472b6' : '#ffffff'), width: p.strokeWidth ?? 10, label: p.label || '', font, labelStyle: ls });
     else if (p.role === 'point' && g.point) {
       const [x, y] = fp(g.point);
       const c = p.category && cats.get(p.category);
@@ -181,11 +150,76 @@ function drawMarks(ctx, doc, cam, M = MAP) {
 // A forecast's areas into a panel's cached layer, its lines, points and labels
 // on top (box: the panel in canvas pixels), and its legend into any box.
 export const paintForecastAreas = (c, px, doc) => paintAreas(c, px, doc);
-export const drawForecastMarks = (ctx, doc, cam, box) => drawMarks(ctx, doc, cam, box);
-export function drawForecastLegend(ctx, doc, box, { vertical = false, align = 'center' } = {}) {
+export const drawForecastMarks = (ctx, doc, cam, box, look = null) => drawMarks(ctx, doc, cam, box, look);
+// The middle of a forecast's areas (their bounds), in frame pixels; null with none.
+function areasCenter(doc, fp) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const f of areasInOrder(doc))
+    for (const rings of worldGeom(f).polys || [])
+      for (const [x, y] of rings[0] || []) {
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+      }
+  return Number.isFinite(x0) ? fp([(x0 + x1) / 2, (y0 + y1) / 2]) : null;
+}
+// The canvas boxes ({ x, y, w, h }) a forecast's own marks take on a map (its arrows, their labels,
+// lines' labels and points): place names drawn under them keep out. Same look as drawMarks.
+export function marksKeepOut(ctx, doc, cam, M, look = null) {
+  const fp = (w) => worldToFrame(w, cam, M);
+  const font = look?.font || S.body;
+  const size = look?.label?.size || 26;
+  const out = [];
+  const along = (pts, r) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = pts[i];
+      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / r));
+      for (let j = 0; j <= n; j++) {
+        const x = x0 + ((x1 - x0) * j) / n;
+        const y = y0 + ((y1 - y0) * j) / n;
+        out.push({ x: x - r, y: y - r, w: r * 2, h: r * 2 });
+      }
+    }
+  };
+  for (const f of doc.features || []) {
+    const p = f.properties;
+    if (p.hidden || isArea(f)) continue;
+    const g = worldGeom(f);
+    if (p.role === 'arrow')
+      for (const l of g.lines || []) {
+        const pts = l.map(fp);
+        const width = p.strokeWidth ?? 10;
+        along(pts, Math.max(14, width * 1.4));
+        const s = arrowLabelSpot(ctx, pts, p.label || '', { width, font, size, weight: look?.label?.weight || 800, away: look?.label?.side === 'away' ? areasCenter(doc, fp) : null });
+        if (s) out.push({ x: s.x - s.w / 2, y: s.y - s.h / 2, w: s.w, h: s.h });
+      }
+    else if ((p.role === 'point' || p.role === 'text') && g.point) {
+      const [x, y] = fp(g.point);
+      out.push({ x: x - 30, y: y - 30, w: 60, h: 60 });
+    }
+  }
+  return out;
+}
+// A design's own choices for this legend (none: as the forecast sets them; the forecast is
+// never changed): order 'desc' (most severe first), heading (its own words; '' none), swatch.
+// layout 'columns': one column a category, side by side, see drawLegendColumns.
+export function legendFor(doc, { order = null, heading, swatch } = {}) {
+  const L = { ...(doc.legend || {}) };
+  if (heading !== undefined && heading !== null) L.heading = heading;
+  if (swatch) L.swatch = swatch;
+  return { ...doc, legend: L, legendDesc: order === 'desc' };
+}
+export function drawForecastLegend(ctx, doc0, box, { vertical = false, align = 'center', valign = 'middle', order = null, heading, swatch } = {}) {
+  const doc = legendFor(doc0, { order, heading, swatch });
   const L = layoutLegend(ctx, doc, box, vertical);
   if (!L) return false;
-  L.draw(align === 'center' ? box.x + (box.w - L.w) / 2 : box.x, box.y + Math.max(0, (box.h - L.h) / 2), align);
+  // (valign top: a design lines the key's heading up with what's beside it; middle as before.)
+  L.draw(align === 'center' ? box.x + (box.w - L.w) / 2 : box.x, valign === 'top' ? box.y : box.y + Math.max(0, (box.h - L.h) / 2), align);
   return true;
 }
 export const hasLegend = (doc) => doc?.legend?.show !== false && legendItems(doc).length > 0;
@@ -203,8 +237,184 @@ export function legendItems(doc) {
     .filter((c) => used.has(c.id) || !hidden.has(c.id))
     .map((c) => ({ kind: 'cat', id: c.id, label: c.label, sub: doc.legend?.showRanges ? rangeText(c) : '', color: c.color, fillOpacity: c.fillOpacity ?? 0.55, outline: c.outline || c.color, line: shown.some((f) => f.properties.category === c.id && f.properties.role === 'line') && !shown.some((f) => f.properties.category === c.id && isArea(f)) }));
   const fronts = [...new Set(shown.filter((f) => f.properties.role === 'line' && f.properties.front).map((f) => f.properties.front))];
+  if (doc.legendDesc) items.reverse();
   for (const t of Object.keys(FRONT_STYLE)) if (fronts.includes(t)) items.push({ kind: 'front', id: t, label: FRONT_NAMES[t] });
   return items;
+}
+
+// The legend as columns: each category a column of equal width, side by side across the box, in
+// the order given; on top its bar (the category's color as its areas show it: the same opacity
+// over the same base as the swatches), then its name, then (places: Map(categoryId -> [words]))
+// the places in its areas, one a line. Fronts get their own symbol in place of a bar. Sizes are
+// canvas pixels: { label, place, head } (head: the heading's, when there is one), gap between
+// columns, bar: 'graded' (taller for higher categories) | 'even' | 'none', barH (the tallest).
+// Colors from the drawing style (S.text, S.muted) unless given ({ text, muted, place }).
+// -> { ok, overflow } (overflow: something didn't fit its column or the box; it's still drawn).
+export function drawLegendColumns(ctx, doc0, box, { order = 'desc', heading, places = null, sizes = {}, gap = 24, bar = 'graded', barH = 14, colors = {}, font = null, align = 'left', opacityOf = null } = {}) {
+  const doc = legendFor(doc0, { order, heading });
+  const items = legendItems(doc);
+  if (doc.legend?.show === false || !items.length) return { ok: false, overflow: false };
+  const family = font || (doc.legend?.font === 'head' ? S.head : S.body);
+  const fs = sizes.label || 24;
+  const ps = sizes.place || Math.round(fs * 0.88);
+  const hs = sizes.head || Math.round(fs * 0.66);
+  const text = colors.text || S.text;
+  const muted = colors.muted || S.muted;
+  const place = colors.place || text;
+  const head = legendHeading(doc);
+  let overflow = false;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  let y = box.y;
+  if (head) {
+    ctx.font = `700 ${hs}px ${family}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(hs * 0.2).toFixed(1)}px`;
+    ctx.fillStyle = muted;
+    ctx.fillText(head.toUpperCase(), box.x, y + hs);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    y += Math.round(hs * 2.1);
+  }
+  const n = items.length;
+  const colW = (box.w - gap * (n - 1)) / n;
+  const cats = items.filter((it) => it.kind === 'cat');
+  const rank = new Map(byOrder(cats.map((c) => doc.categories.find((x) => x.id === c.id)).filter(Boolean)).map((c, i) => [c.id, i]));
+  let bottom = y;
+  items.forEach((it, i) => {
+    const x = box.x + i * (colW + gap);
+    let cy = y;
+    if (bar !== 'none') {
+      const h = it.kind === 'front' ? barH : bar === 'graded' && cats.length > 1 ? Math.round(barH * (0.4 + (0.6 * (rank.get(it.id) ?? 0)) / (cats.length - 1))) : barH;
+      if (it.kind === 'front') frontSwatch(ctx, x, cy + barH / 2, Math.min(colW, barH * 4), it.id);
+      else {
+        // Bars sit on one baseline, so the step up reads as rising severity.
+        ctx.fillStyle = '#3a4352';
+        ctx.fillRect(x, cy + barH - h, colW, h);
+        ctx.globalAlpha = Math.max(0.35, Math.min(1, opacityOf ? opacityOf(it) : it.fillOpacity));
+        ctx.fillStyle = it.color;
+        ctx.fillRect(x, cy + barH - h, colW, h);
+        ctx.globalAlpha = 1;
+      }
+      cy += barH + Math.round(fs * 0.85);
+    }
+    // The name: up to two lines in the column (a word longer than the column is drawn and counted as overflow).
+    ctx.font = `700 ${fs}px ${family}`;
+    ctx.fillStyle = text;
+    const lines = wrapIn(ctx, it.label, colW);
+    if (lines.length > 2) overflow = true;
+    for (const l of lines.slice(0, 2)) {
+      if (ctx.measureText(l).width > colW + 0.5) overflow = true;
+      cy += fs;
+      ctx.fillText(l, align === 'center' ? x + (colW - ctx.measureText(l).width) / 2 : x, cy);
+      cy += Math.round(fs * 0.2);
+    }
+    const list = (it.kind === 'cat' && places?.get(it.id)) || [];
+    if (list.length) {
+      cy += Math.round(ps * 0.45);
+      ctx.font = `500 ${ps}px ${family}`;
+      ctx.fillStyle = place;
+      for (const p of list) {
+        cy += ps;
+        const w = ctx.measureText(p).width;
+        if (w > colW + 0.5) overflow = true;
+        ctx.fillText(p, align === 'center' ? x + (colW - w) / 2 : x, cy);
+        cy += Math.round(ps * 0.42);
+      }
+    }
+    bottom = Math.max(bottom, cy);
+  });
+  ctx.restore();
+  if (bottom > box.y + box.h + 1) overflow = true;
+  return { ok: true, overflow, h: bottom - box.y };
+}
+// The legend as rows: each category a row (most severe first by default): a color mark (tick:
+// 'bar', longer for higher categories, or 'tick', a short bar), the name, and the places in its
+// areas, beside the name (inline, from nameW) or under it. Hairlines between rows (rule: a color,
+// or none). Sizes in canvas pixels; rowH each row's height. -> { ok, overflow, h }
+export function drawLegendRows(ctx, doc0, box, { order = 'desc', heading, places = null, sizes = {}, rowH = 76, inline = true, nameW = 260, tick = 'bar', rule = 'rgba(148,170,205,0.18)', colors = {}, font = null, sep = '  ·  ' } = {}) {
+  const doc = legendFor(doc0, { order, heading });
+  const items = legendItems(doc);
+  if (doc.legend?.show === false || !items.length) return { ok: false, overflow: false };
+  const family = font || (doc.legend?.font === 'head' ? S.head : S.body);
+  const fs = sizes.label || 24;
+  const ps = sizes.place || Math.round(fs * 0.84);
+  const hs = sizes.head || Math.round(fs * 0.64);
+  const text = colors.text || S.text;
+  const muted = colors.muted || S.muted;
+  const place = colors.place || text;
+  const head = legendHeading(doc);
+  const cats = items.filter((it) => it.kind === 'cat');
+  const rank = new Map(byOrder(cats.map((c) => doc.categories.find((x) => x.id === c.id)).filter(Boolean)).map((c, i) => [c.id, i]));
+  let overflow = false;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let y = box.y;
+  if (head) {
+    ctx.font = `600 ${hs}px ${family}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(hs * 0.27).toFixed(1)}px`;
+    ctx.fillStyle = muted;
+    ctx.fillText(head.toUpperCase(), box.x, y + hs * 0.6);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    y += Math.round(hs * 2.2);
+  }
+  const markW = tick === 'bar' ? Math.max(24, fs * 2.6) : Math.max(4, fs * 0.22);
+  const tx = box.x + (tick === 'bar' ? markW + fs * 0.9 : fs * 0.9);
+  items.forEach((it, i) => {
+    const ry = y + i * rowH;
+    if (rule) {
+      ctx.fillStyle = rule;
+      ctx.fillRect(box.x, ry, box.w, 1);
+    }
+    const lineY = inline ? ry + rowH / 2 : ry + rowH * 0.36;
+    if (it.kind === 'front') frontSwatch(ctx, box.x, lineY, Math.min(markW, fs * 2.4), it.id);
+    else {
+      const len = tick === 'bar' && cats.length > 1 ? Math.round(markW * (0.35 + (0.65 * (rank.get(it.id) ?? 0)) / (cats.length - 1))) : markW;
+      const th = tick === 'bar' ? Math.max(6, fs * 0.42) : fs * 0.95;
+      ctx.fillStyle = '#3a4352';
+      ctx.fillRect(box.x, lineY - th / 2, len, th);
+      ctx.globalAlpha = Math.max(0.35, Math.min(1, it.fillOpacity));
+      ctx.fillStyle = it.color;
+      ctx.fillRect(box.x, lineY - th / 2, len, th);
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = `700 ${fs}px ${family}`;
+    ctx.fillStyle = text;
+    ctx.fillText(it.label, tx, lineY + 1);
+    const nw = ctx.measureText(it.label).width;
+    const list = (it.kind === 'cat' && places?.get(it.id)) || [];
+    if (inline && tx + nw > box.x + nameW - fs * 0.6) overflow = true;
+    if (list.length) {
+      ctx.font = `500 ${ps}px ${family}`;
+      ctx.fillStyle = place;
+      const words = list.join(sep);
+      const px = inline ? box.x + nameW : tx;
+      const py = inline ? lineY + 1 : ry + rowH * 0.36 + fs * 0.62 + ps * 0.62;
+      if (px + ctx.measureText(words).width > box.x + box.w + 0.5) overflow = true;
+      ctx.fillText(words, px, py);
+    }
+  });
+  if (rule) {
+    ctx.fillStyle = rule;
+    ctx.fillRect(box.x, y + items.length * rowH, box.w, 1);
+  }
+  ctx.restore();
+  const h = y + items.length * rowH - box.y;
+  if (h > box.h + 1) overflow = true;
+  return { ok: true, overflow, h };
+}
+function wrapIn(ctx, words, w) {
+  const out = [];
+  let line = '';
+  for (const word of String(words).split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > w) {
+      out.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) out.push(line);
+  return out;
 }
 // "Storms arrive (CST)": time categories get the forecast's zone.
 function legendHeading(doc) {
