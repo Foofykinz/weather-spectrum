@@ -37,7 +37,7 @@ const J = (v) => JSON.stringify(v ?? null);
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 // What an element shows, less a map's view (checked as the weather staying whole instead).
 // A map's look, not its data: a design may set these (the legend follows areaOpacity).
-export const MAP_LOOK = ['view', 'basemap', 'look', 'areaOpacity', 'places', 'placeCount', 'contextCount', 'labelSize', 'contextSize', 'labelFont', 'marks', 'stateLabels', 'cityScale', 'cityThin'];
+export const MAP_LOOK = ['view', 'basemap', 'look', 'areaOpacity', 'places', 'placeCount', 'contextCount', 'labelSize', 'contextSize', 'labelFont', 'marks', 'stateLabels', 'cityScale', 'cityThin', 'layering'];
 const dataOf = (el) => {
   const d = pick(el, DATA_KEYS);
   if (d.map && el.type === 'map') d.map = Object.fromEntries(Object.entries(d.map).filter(([k]) => !MAP_LOOK.includes(k)));

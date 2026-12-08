@@ -28,6 +28,7 @@ const UNIT = [
   ['test-composition', ['scripts/test-composition.mjs']],
   ['test-remix', ['scripts/test-remix.mjs']],
   ['test-library', ['scripts/test-library.mjs']],
+  ['test-layering', ['scripts/test-layering.mjs']],
   ['test-studio', ['scripts/test-studio.mjs']],
   ['test-forecast', ['scripts/test-forecast.mjs']],
   ['test-radar', ['scripts/test-radar.mjs']],

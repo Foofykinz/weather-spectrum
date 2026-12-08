@@ -3,6 +3,7 @@ import { roadsFor, drawRoadLines, drawShields, preloadRoads, roadsWanted } from 
 import { renderLevel3View } from '../radar/providers/level3';
 import { lonLatToWorld } from './projection.js';
 import { DEFAULT_STYLE, DEFAULT_BACKDROP } from '../brand/kits';
+import { paintWash } from './mapLayering.js';
 
 // Roads and small towns on close-up maps (on unless turned off in Studio).
 let ROADS = true;
@@ -530,11 +531,7 @@ function drawPicks(ctx, px, picks, env) {
     ctx.lineWidth = Math.max(1.5, r * 0.6);
     ctx.strokeStyle = 'rgba(0,0,0,0.8)';
     ctx.stroke();
-    ctx.lineWidth = Math.max(3, size * 0.24);
-    ctx.strokeStyle = haloFor(color, 0.72);
-    ctx.strokeText(p.name, spot.x, y);
-    ctx.fillStyle = color;
-    ctx.fillText(p.name, spot.x, y);
+    labelText(ctx, p.name, spot.x, y, color, Math.max(3, size * 0.24), env.labelStyle, size / 24);
     ctx.globalAlpha = 1;
     boxes.push({ x0: spot.x - M.x, y0: spot.y - M.y, x1: spot.x + w - M.x, y1: spot.y + h - M.y });
   }
@@ -546,6 +543,24 @@ function haloFor(color, alpha) {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(String(color || ''));
   const lum = m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : 1;
   return lum < 0.45 ? `rgba(255,255,255,${alpha + 0.1})` : `rgba(0,0,0,${alpha})`;
+}
+// A place name: its outline (or none, or yours), then the name (with a soft shadow if asked).
+// style (a map's layering labels; null: as always): { outline: '#rrggbb' | 'none' | null, shadow }.
+function labelText(ctx, text, x, y, color, width, style = null, sc = 1, halo = 0.72) {
+  if (!style || style.outline !== 'none') {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = style?.outline ? fade(style.outline, 0.85) : haloFor(color, halo);
+    ctx.strokeText(text, x, y);
+  }
+  ctx.fillStyle = color;
+  if (style?.shadow) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = 10 * sc;
+    ctx.shadowOffsetY = 2 * sc;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  } else ctx.fillText(text, x, y);
 }
 function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M: MAP, captionY: S.captionY, footInMap: FOOT_IN_MAP }) {
   const { M } = env;
@@ -581,11 +596,7 @@ function drawCities(ctx, cam, px, townsOn = ROADS, color = '#ffffff', env = { M:
     ctx.lineWidth = 2.5 * sc;
     ctx.strokeStyle = 'rgba(0,0,0,0.8)';
     ctx.stroke();
-    ctx.lineWidth = 6 * sc;
-    ctx.strokeStyle = haloFor(color, 0.72);
-    ctx.strokeText(c.name, x + 13 * sc, y);
-    ctx.fillStyle = color;
-    ctx.fillText(c.name, x + 13 * sc, y);
+    labelText(ctx, c.name, x + 13 * sc, y, color, 6 * sc, env.labelStyle, sc);
     boxes.push({ x0: mx - 8 * sc, y0: my - 18 * sc, x1: mx + c.w * sc, y1: my + 18 * sc });
   }
   ctx.textBaseline = 'alphabetic';
@@ -679,6 +690,8 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
   const layerCache = new Map(); // id -> { c, ctx, key, shown }
   let baseKey = null;
   let lastCam = null; // the previous frame's camera, to tell a glide from a still view
+  // The panel's layering this frame (mapLayering.js resolveLayering; null: drawn as always).
+  let R = null;
   // Radar drawn for exact views (key -> canvas), and the ones being drawn (key -> promise).
   const radarViews = new Map();
   const radarAsked = new Map();
@@ -722,7 +735,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     }
   };
   // County lines (downloaded the first time they're wanted).
-  const drawCounties = (b, cam, px, color) => {
+  const drawCounties = (b, cam, px, color, width = null) => {
     if (!countyLines) {
       const w = loadCounties();
       pending.add(w);
@@ -730,7 +743,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       return;
     }
     b.strokeStyle = color;
-    b.lineWidth = cam.k > 30 ? 1.1 : 0.7;
+    b.lineWidth = width ?? (cam.k > 30 ? 1.1 : 0.7);
     b.lineJoin = 'round';
     b.beginPath();
     for (const line of countyLines) {
@@ -798,11 +811,14 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       });
       if (hit || avoid.some(([ax, ay]) => Math.abs(ax - x) < half + 60 && ay - y > -20 && ay - y < 90)) continue;
       if (E.keepOut?.length && hits(E.keepOut, M.x + x - half, M.y + y - size * 0.6, M.x + x + half, M.y + y + size * 0.6)) continue;
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = haloFor(look ? labelColor : '#ffffff', 0.6);
-      ctx.strokeText(name, M.x + x, M.y + y);
-      ctx.fillStyle = look ? labelColor : 'rgba(255,255,255,0.9)';
-      ctx.fillText(name, M.x + x, M.y + y);
+      if (R) labelText(ctx, name, M.x + x, M.y + y, R.labels.color || (look ? labelColor : 'rgba(255,255,255,0.9)'), 6, R.labels, 1.4, 0.6);
+      else {
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = haloFor(look ? labelColor : '#ffffff', 0.6);
+        ctx.strokeText(name, M.x + x, M.y + y);
+        ctx.fillStyle = look ? labelColor : 'rgba(255,255,255,0.9)';
+        ctx.fillText(name, M.x + x, M.y + y);
+      }
     }
     if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
     ctx.textBaseline = 'alphabetic';
@@ -827,9 +843,150 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     baseKey = null;
     radarViews.clear();
   };
+  // Imagery tiles into im: the best loaded level, coarser levels underneath as a fallback.
+  // Returns whether the view's own level is all here.
+  const paintTiles = (im, cam, px, moving) => {
+    let complete = true;
+    const zTop = zoomFor(cam, bd.maxZoom);
+    // Every level already downloaded, coarse first and finer on top (one
+    // level finer than needed too, as the end of a glide is often
+    // preloaded). A still camera also downloads its own level and the one
+    // two coarser; a moving one downloads nothing (a glide would otherwise
+    // ask for every level it passes).
+    const want = moving ? [] : [Math.max(2, zTop - 2), zTop];
+    const levels = Array.from({ length: Math.min(bd.maxZoom, zTop + 1) - 1 }, (_, i) => i + 2);
+    for (const z of levels) {
+      for (const t of tilesFor(cam, z, M.w, M.h)) {
+        const url = tileUrl(bd, t);
+        const tl = want.includes(z) ? tile(url) : touch(url) || { img: null, done: false };
+        if (!tl.img) {
+          if (z === zTop && !tl.done) complete = false;
+          continue;
+        }
+        const n = 2 ** z;
+        const wx0 = -180 + (t.x * 360) / n;
+        const wy0 = 180 * (1 - (2 * t.y) / n);
+        const [sx, sy] = px([wx0, wy0]);
+        const sizePx = (360 / n) * cam.k;
+        im.drawImage(tl.img, sx, sy, sizePx + 0.5, sizePx + 0.5);
+      }
+    }
+    return complete;
+  };
+  const statesPath = (c, px) => {
+    for (const rings of Object.values(stateShapes)) {
+      for (const ring of rings) {
+        ring.forEach((p, j) => {
+          const [x, y] = px(p);
+          if (j) c.lineTo(x, y);
+          else c.moveTo(x, y);
+        });
+        c.closePath();
+      }
+    }
+  };
+  // The base with layering (R): every ground layer on its own, at its opacity and color, onto a
+  // see-through cache (nothing painted where the ground is off). Returns whether it's complete.
+  const layeredBase = (cam, px, moving, focus) => {
+    const b = base.ctx;
+    b.clearRect(0, 0, M.w, M.h);
+    let complete = true;
+    const imageryOn = !!bd.url && R.imagery.show && R.imagery.alpha > 0;
+    if (imageryOn) {
+      const im = imagery.ctx;
+      im.clearRect(0, 0, M.w, M.h);
+      im.fillStyle = '#070b14';
+      im.fillRect(0, 0, M.w, M.h);
+      complete = paintTiles(im, cam, px, moving);
+      // Outside the lower 48 dimmed, the states tinted (as the basemap always is), in the imagery itself.
+      im.save();
+      im.beginPath();
+      im.rect(0, 0, M.w, M.h);
+      statesPath(im, px);
+      im.clip('evenodd');
+      im.fillStyle = `rgba(5,9,18,${bd.dim})`;
+      im.fillRect(0, 0, M.w, M.h);
+      im.restore();
+      if (bd.tint) {
+        im.save();
+        im.beginPath();
+        statesPath(im, px);
+        im.clip('evenodd');
+        im.fillStyle = `rgba(8,14,28,${bd.tint})`;
+        im.fillRect(0, 0, M.w, M.h);
+        im.restore();
+      }
+      if (R.gray > 0) {
+        im.save();
+        im.globalCompositeOperation = 'saturation';
+        im.globalAlpha = R.gray;
+        im.fillStyle = '#808080';
+        im.fillRect(0, 0, M.w, M.h);
+        im.restore();
+      }
+      b.globalAlpha = R.imagery.alpha;
+      put(b, imagery.c, 0, 0);
+      b.globalAlpha = 1;
+    } else {
+      if (R.water.show && R.water.alpha > 0) {
+        b.globalAlpha = R.water.alpha;
+        b.fillStyle = R.water.color || look?.water || '#0d1526';
+        b.fillRect(0, 0, M.w, M.h);
+      }
+      if (R.land.show && R.land.alpha > 0) {
+        b.globalAlpha = R.land.alpha;
+        b.beginPath();
+        statesPath(b, px);
+        b.fillStyle = R.land.color || look?.land || '#162238';
+        b.fill('evenodd');
+      }
+      b.globalAlpha = 1;
+    }
+    if (R.counties.show ?? countiesOn) {
+      b.globalAlpha = R.counties.alpha;
+      const dflt = imageryOn ? `rgba(10,10,10,${Math.min(0.75, 0.25 + cam.k / 60)})` : rgba(look?.boundary, Math.min(0.32, 0.12 + cam.k / 300)) || 'rgba(226,232,240,0.2)';
+      drawCounties(b, cam, px, R.counties.color ? fade(R.counties.color, Math.min(0.85, 0.35 + cam.k / 120)) : dflt, R.counties.width);
+      b.globalAlpha = 1;
+      if (!countyLines && !countyDone) complete = false;
+    }
+    if (focus && stateShapes[focus]) {
+      trace(b, stateShapes[focus], px);
+      b.fillStyle = 'rgba(56,189,248,0.14)';
+      b.fill('evenodd');
+    }
+    const l = lines.ctx;
+    l.clearRect(0, 0, M.w, M.h);
+    l.lineJoin = 'round';
+    if ((R.states.show ?? look?.states !== false) && R.states.alpha > 0) {
+      l.globalAlpha = R.states.alpha;
+      for (const [code, rings] of Object.entries(stateShapes)) {
+        if (code === focus) continue;
+        trace(l, rings, px);
+        l.strokeStyle = R.states.color ? fade(R.states.color, 0.9) : (look && rgba(look.boundary, 0.6)) || 'rgba(226,232,240,0.38)';
+        l.lineWidth = R.states.width ?? (look ? 1.7 : 1.4);
+        l.stroke();
+      }
+      l.globalAlpha = 1;
+    }
+    if (focus && stateShapes[focus]) {
+      trace(l, stateShapes[focus], px);
+      l.save();
+      l.shadowColor = accent;
+      l.shadowBlur = 24;
+      l.strokeStyle = accent;
+      l.lineWidth = 5;
+      l.stroke();
+      l.restore();
+      l.strokeStyle = '#ffffff';
+      l.lineWidth = 1.5;
+      l.stroke();
+    }
+    return complete;
+  };
   const drawMapHere = function drawMap(ctx, camIn, { focus = null, layers = [], cityLabels = true, points = [], tracks = [], paths = [], tags = [], stateLabels = isolated ? panel.stateLabels !== false : STATE_LABELS, radar = null, dim = 0, outlines = [], picks = null } = {}) {
     E = env();
     M = E.M;
+    R = (isolated && panel.layering?.()) || null;
     fitCaches();
     const cam = isolated ? camIn : viewCam(camIn);
     if (!isolated) camLog?.push(cam);
@@ -839,8 +996,10 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     // a glide would otherwise ask for every zoom level it passes through.
     const moving = camKey !== lastCam;
     lastCam = camKey;
-    const key = `${camKey}|${focus || ''}`;
-    if (key !== baseKey) {
+    const key = R ? `${camKey}|${focus || ''}|${JSON.stringify(R)}` : `${camKey}|${focus || ''}`;
+    if (key !== baseKey && R) {
+      baseKey = layeredBase(cam, px, moving, focus) ? key : null;
+    } else if (key !== baseKey) {
       const b = base.ctx;
       b.clearRect(0, 0, M.w, M.h);
       b.fillStyle = '#070b14';
@@ -850,30 +1009,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       if (bd.url) {
         const im = imagery.ctx;
         im.clearRect(0, 0, M.w, M.h);
-        const zTop = zoomFor(cam, bd.maxZoom);
-        // Every level already downloaded, coarse first and finer on top (one
-        // level finer than needed too, as the end of a glide is often
-        // preloaded). A still camera also downloads its own level and the one
-        // two coarser; a moving one downloads nothing (a glide would otherwise
-        // ask for every level it passes).
-        const want = moving ? [] : [Math.max(2, zTop - 2), zTop];
-        const levels = Array.from({ length: Math.min(bd.maxZoom, zTop + 1) - 1 }, (_, i) => i + 2);
-        for (const z of levels) {
-          for (const t of tilesFor(cam, z, M.w, M.h)) {
-            const url = tileUrl(bd, t);
-            const tl = want.includes(z) ? tile(url) : touch(url) || { img: null, done: false };
-            if (!tl.img) {
-              if (z === zTop && !tl.done) complete = false;
-              continue;
-            }
-            const n = 2 ** z;
-            const wx0 = -180 + (t.x * 360) / n;
-            const wy0 = 180 * (1 - (2 * t.y) / n);
-            const [sx, sy] = px([wx0, wy0]);
-            const sizePx = (360 / n) * cam.k;
-            im.drawImage(tl.img, sx, sy, sizePx + 0.5, sizePx + 0.5);
-          }
-        }
+        complete = paintTiles(im, cam, px, moving);
         // Everything outside the lower 48 dimmed; the states at full strength.
         put(b, imagery.c, 0, 0);
         b.fillStyle = `rgba(5,9,18,${bd.dim})`;
@@ -946,7 +1082,10 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     ctx.roundRect(M.x, M.y, M.w, M.h, M.r);
     ctx.clip();
     put(ctx, base.c, M.x, M.y);
-    const roadCells = roadsOn() ? roadsFor(cam, M.w, M.h) : [];
+    if (R?.wash) paintWash(ctx, M, R.wash);
+    // The weather's opacity (layering; 1 as always). Its colors are never changed.
+    const W = R ? (R.weather.show ? R.weather.alpha : 0) : 1;
+    const roadCells = (R?.roads.show ?? roadsOn()) ? roadsFor(cam, M.w, M.h) : [];
     for (const w of roadCells.waiting || []) {
       // Still downloading: the preview draws again once they're in (as with map tiles).
       pending.add(w);
@@ -964,19 +1103,21 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
         ctx.restore();
       }
     };
-    if (dim)
+    // (Layered: the darkening is for the ground under the radar, so only as strong as the ground.)
+    const dimA = R ? dim * Math.max(R.imagery.show && bd.url ? R.imagery.alpha : 0, R.land.show ? R.land.alpha : 0) : dim;
+    if (dimA)
       onMap(() => {
-        ctx.fillStyle = `rgba(4,8,16,${dim})`;
+        ctx.fillStyle = `rgba(4,8,16,${dimA})`;
         ctx.fillRect(0, 0, M.w, M.h);
       });
     // Radar: every pixel one real range bin of the scan (drawn for this exact
     // view once the camera holds still; the whole scan, scaled, until then).
-    if (radar?.details?.radial)
+    if (radar?.details?.radial && W > 0)
       onMap(() => {
         const d = radar.details;
         const view = radarViews.get(radarKey(d, cam));
         if (!view && !moving) radarView(d, cam);
-        ctx.globalAlpha = radar.alpha ?? 0.92;
+        ctx.globalAlpha = (radar.alpha ?? 0.92) * W;
         ctx.imageSmoothingEnabled = false; // bins stay sharp-edged, as measured
         if (view) ctx.drawImage(view, 0, 0, M.w, M.h);
         else if (d.canvas && d.bounds) {
@@ -988,10 +1129,19 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       });
     // Radar that paints itself (a replay's archived composite tiles): in the same place, under
     // roads, lines, labels and warnings.
-    else if (radar?.paint) onMap(() => radar.paint(ctx, cam, px, M.w, M.h));
+    else if (radar?.paint && W > 0)
+      onMap(() => {
+        if (W < 1) ctx.globalAlpha = W;
+        radar.paint(ctx, cam, px, M.w, M.h);
+      });
     // Roads: on the imagery (and radar), under the weather data (its colors are never covered).
-    if (roadCells.length) onMap(() => drawRoadLines(ctx, cam, roadCells, px, M.w, M.h, roadKinds));
-    for (const layer of layers) {
+    if (roadCells.length)
+      onMap(() => {
+        if (R) ctx.globalAlpha = R.roads.alpha;
+        drawRoadLines(ctx, cam, roadCells, px, M.w, M.h, roadKinds);
+      });
+    for (const layer0 of W > 0 ? layers : []) {
+      const layer = W < 1 ? { ...layer0, alpha: (layer0.alpha ?? 1) * W } : layer0;
       let c = layerCache.get(layer.id);
       if (!c) {
         c = { ...canvasOf(), key: null, shown: 0 };
@@ -1079,14 +1229,20 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
     put(ctx, lines.c, M.x, M.y);
     // Edges darkened softly: clear out to the short side's reach, dark at the long side's (a tall
     // frame used to get these the wrong way round: a dark ring in the middle).
-    const v = ctx.createRadialGradient(M.x + M.w / 2, M.y + M.h / 2, Math.min(M.w, M.h) * 0.45, M.x + M.w / 2, M.y + M.h / 2, Math.max(M.w, M.h) * 0.72);
-    v.addColorStop(0, 'rgba(0,0,0,0)');
-    v.addColorStop(1, 'rgba(0,0,0,0.45)');
-    ctx.fillStyle = v;
-    ctx.fillRect(M.x, M.y, M.w, M.h);
+    const shade = R ? R.shade : 1;
+    if (shade > 0) {
+      const v = ctx.createRadialGradient(M.x + M.w / 2, M.y + M.h / 2, Math.min(M.w, M.h) * 0.45, M.x + M.w / 2, M.y + M.h / 2, Math.max(M.w, M.h) * 0.72);
+      v.addColorStop(0, 'rgba(0,0,0,0)');
+      v.addColorStop(1, R ? `rgba(0,0,0,${0.45 * shade})` : 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = v;
+      ctx.fillRect(M.x, M.y, M.w, M.h);
+    }
+    // The weather drawn over the map (warnings, paths, tracks, reports) at its layering opacity.
+    if (W < 1) ctx.globalAlpha = W;
     // Warning outlines: a dark edge, then the warning's color.
-    if (outlines.length)
+    if (outlines.length && W > 0)
       onMap(() => {
+        ctx.globalAlpha = W;
         ctx.lineJoin = 'round';
         for (const pass of [0, 1])
           for (const o of outlines) {
@@ -1143,10 +1299,15 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
     if (!E.labels) tags = [];
+    if (R && R.stateLabels.show != null) stateLabels = R.stateLabels.show;
+    if (R && R.cities.show != null) cityLabels = cityLabels && R.cities.show;
     if (stateLabels && E.labels) drawStateLabels(ctx, cam, px, tags.map((tg) => px(tg.at)));
     // (picks: a design's places, named in place of the automatic ones; picks.avoid(cam) its marks.)
-    const labelBoxes = !E.labels ? [] : picks ? drawPicks(ctx, px, { ...picks, color: picks.color || labelColor, avoid: picks.avoid?.(cam, M) || [] }, { M, keepOut: E.keepOut }) : cityLabels ? drawCities(ctx, cam, px, townsOn(), labelColor, { M, captionY: E.captionY, footInMap: E.footInMap, cityScale: E.cityScale, cityThin: E.cityThin, keepOut: E.keepOut }) : [];
+    const labelStyle = R ? R.labels : null;
+    const cityColor = R?.labels.color || labelColor;
+    const labelBoxes = !E.labels || (R && R.cities.show === false) ? [] : picks ? drawPicks(ctx, px, { ...picks, color: R?.labels.color || picks.color || labelColor, avoid: picks.avoid?.(cam, M) || [] }, { M, keepOut: E.keepOut, labelStyle }) : cityLabels ? drawCities(ctx, cam, px, townsOn(), cityColor, { M, captionY: E.captionY, footInMap: E.footInMap, cityScale: E.cityScale, cityThin: E.cityThin, keepOut: E.keepOut, labelStyle }) : [];
     // Route shields, kept off the city labels.
     if (roadCells.length && E.labels) {
       // Also clear of the caption band, the brand badge and the credit strip (videos).
@@ -1188,6 +1349,7 @@ export function createMapRenderer(stateShapes, accent, backdrop = DEFAULT_BACKDR
       ctx.textBaseline = 'alphabetic';
     }
     ctx.restore();
+    if (R && !R.frame) return;
     ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath();

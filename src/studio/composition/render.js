@@ -23,6 +23,7 @@
 //   only elements that belong to no scene are drawn.
 
 import { createMapRenderer, FONT, loadCities } from '../canvas.js';
+import { resolveLayering, needsOffscreen, maskPath, fadeEdges } from '../mapLayering.js';
 import { camForBox, lonLatToFrame } from '../projection.js';
 import { boxIn, sizeIn, PROTECTED_TYPES } from './document.js';
 import { hiddenSet } from './geometry.js';
@@ -711,13 +712,14 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     const key = keyOf(el, backdrop);
     let p = panels.get(el.id);
     if (p && p.key !== key) {
-      p.draw.dispose();
+      drop(p);
       p = null;
     }
     if (!p) {
       const area = { ...box };
       const draw = createMapRenderer(states(), accent, backdrop, el.map.look || null, {
         area: () => area,
+        layering: () => area.layering || null,
         keepOut: () => area.keepOut || [],
         labels: el.map.labels !== false,
         stateLabels: el.map.stateLabels !== false,
@@ -733,26 +735,59 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     panels.set(el.id, p);
     Object.assign(p.area, box);
     p.area.keepOut = rc?.keepOut || [];
-    p.bytes = Math.trunc(box.w) * Math.trunc(box.h) * 4 * 3; // base, lines and imagery canvases
+    p.bytes = Math.trunc(box.w) * Math.trunc(box.h) * 4 * 3 + (p.off ? p.off.width * p.off.height * 4 : 0); // base, lines and imagery canvases (+ a fade's)
     return p;
   }
+  const drop = (p) => {
+    p.draw.dispose();
+    if (p.off) p.off.width = p.off.height = 0;
+  };
   return {
     ready: () => loadCities(),
     draw(ctx, el, box, rc) {
       const d = data(el, rc, box) || {};
       const p = rendererFor(el, box, d.backdrop || el.map.basemap || 'plain', rc);
       const cam = camForBox(d.view || el.map.view, box, 1); // (a replay's automatic camera gives its own view)
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(box.x, box.y, box.w, box.h, el.style?.radius || 0);
-      ctx.clip();
-      p.draw(ctx, cam, { layers: d.layers || [], radar: d.radar || null, dim: d.dim || 0, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [], picks: d.picks || null });
-      // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the panel.
-      d.after?.(ctx, cam, box);
-      ctx.restore();
+      // Layering (mapLayering.js): null for a map without it, drawn exactly as always.
+      const R = resolveLayering(el.map.layering);
+      p.area.layering = R;
+      const radius = el.style?.radius || 0;
+      const paint = (c) => {
+        c.save();
+        maskPath(c, box, R?.mask || 'rect', radius);
+        c.clip();
+        p.draw(c, cam, { layers: d.layers || [], radar: d.radar || null, dim: d.dim || 0, outlines: d.outlines || [], points: d.points || [], tags: d.tags || [], paths: d.paths || [], picks: d.picks || null });
+        // What's drawn over the map itself (a forecast's lines, points and labels), clipped to the
+        // panel (at the weather's layering opacity: never a color change).
+        if (d.after && (!R || R.weather.show)) {
+          if (R && R.weather.alpha < 1) c.globalAlpha = R.weather.alpha;
+          d.after(c, cam, box);
+        }
+        c.restore();
+      };
+      if (needsOffscreen(R)) {
+        // A fade cuts into the map itself, so the map is drawn off to the side (at the same pixel
+        // size it would have here), faded there, then laid on the canvas: what's under it shows.
+        const T = ctx.getTransform();
+        const sx = Math.hypot(T.a, T.b) || 1;
+        const sy = Math.hypot(T.c, T.d) || 1;
+        const w = Math.max(1, Math.ceil(box.w * sx));
+        const h = Math.max(1, Math.ceil(box.h * sy));
+        p.off ||= document.createElement('canvas');
+        if (p.off.width !== w || p.off.height !== h) {
+          p.off.width = w;
+          p.off.height = h;
+        }
+        const o = p.off.getContext('2d');
+        o.setTransform(1, 0, 0, 1, 0, 0);
+        o.clearRect(0, 0, w, h);
+        o.setTransform(w / box.w, 0, 0, h / box.h, (-box.x * w) / box.w, (-box.y * h) / box.h);
+        paint(o);
+        fadeEdges(o, box, R.fade);
+        ctx.drawImage(p.off, box.x, box.y, box.w, box.h);
+      } else paint(ctx);
       if (el.style?.stroke && el.style?.strokeW) {
-        ctx.beginPath();
-        ctx.roundRect(box.x, box.y, box.w, box.h, el.style.radius || 0);
+        maskPath(ctx, box, R?.mask || 'rect', radius);
         ctx.strokeStyle = el.style.stroke;
         ctx.lineWidth = el.style.strokeW;
         ctx.stroke();
@@ -764,18 +799,18 @@ export function createMapPanels({ states, data = () => null, accent = '#38bdf8',
     sweep(used, present = used) {
       for (const [id, p] of panels)
         if (!present.has(id)) {
-          p.draw.dispose();
+          drop(p);
           panels.delete(id);
         }
       for (const id of overBudget([...panels], { keep: used, budget, sizeOf: (p) => p.bytes })) {
-        panels.get(id).draw.dispose();
+        drop(panels.get(id));
         panels.delete(id);
       }
     },
     bytes: () => [...panels.values()].reduce((n, p) => n + p.bytes, 0),
     count: () => panels.size,
     dispose() {
-      for (const p of panels.values()) p.draw.dispose();
+      for (const p of panels.values()) drop(p);
       panels.clear();
     },
   };
