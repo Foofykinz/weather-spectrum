@@ -21,7 +21,7 @@ import { layoutPiece, familyFromDoc, inkOn } from './layout.js';
 import { wireframe, wireDistance, DISTINCT } from './wireframe.js';
 import { validateRemix } from './validate.js';
 import { libraryFor, libraryDesign, applyLibraryDesign } from '../library/index.js';
-import { startsFor, startDesign, startOf, applyStart } from '../library/starts.js';
+import { startsFor, startDesign, startOf, startProfile, applyStart } from '../library/starts.js';
 import { newId } from '../document.js';
 
 export const LEVELS = [
@@ -128,7 +128,14 @@ const designKey = (c) => `${c.recipe.id}|${c.family?.id || '-'}`;
 // template with starting points (library/starts.js) is offered those.
 export function remixBatch(doc, { level = 'everything', intensity = 'explore', locks = {}, seed = 1, selection = [], empty = [], extents = {}, source = 'auto', template = null, weather = null } = {}, n = 6) {
   if (level === 'element') return elementBatch(doc, { intensity, locks, seed, selection }, n);
-  if (source !== 'recipes' && hasStarts(doc, template)) return startBatch(doc, { level, intensity, locks, template, weather });
+  if (source !== 'recipes' && hasStarts(doc, template)) {
+    const a = startBatch(doc, { level, intensity, locks, template, weather });
+    // A custom forecast's approved designs (library/forecast.js) come along after its starting points.
+    if (!libraryFor(doc).some((x) => x.ok)) return a;
+    const b = libraryBatch(doc, { level, intensity, locks, extents });
+    const candidates = [...a.candidates, ...b.candidates];
+    return { candidates, dropped: [...a.dropped, ...b.dropped], source: 'library', why: candidates.length ? null : a.why || b.why };
+  }
   if (source !== 'recipes' && hasLibrary(doc)) return libraryBatch(doc, { level, intensity, locks, extents });
   const candidates = [];
   const dropped = [];
@@ -168,7 +175,12 @@ export function remixBatch(doc, { level = 'everything', intensity = 'explore', l
 }
 
 // ---------- The library: approved designs, made as designs first (library/), not arranged by rule.
-export const hasStarts = (doc, template) => !!template && startsFor(template).length > 0 && (doc?.elements || []).some((e) => e.type === 'map' && (e.map?.layers || []).some((l) => l.template));
+// (A custom forecast's starting points need its forecast map; a graphic's, the template's map.)
+export const hasStarts = (doc, template) => {
+  if (!template || !startsFor(template).length) return false;
+  const fc = !!startProfile(template).forecast;
+  return (doc?.elements || []).some((e) => e.type === 'map' && (e.map?.layers || []).some((l) => (fc ? l.forecast : l.template)));
+};
 // opts.template: the piece's template, for its starting points.
 export const hasLibrary = (doc, { template = null } = {}) => hasStarts(doc, template) || libraryFor(doc).some((x) => x.ok);
 // A piece's layout, the ids of decor and an issue time set aside (to tell "as designed" from edited).

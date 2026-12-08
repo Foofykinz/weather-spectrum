@@ -14,6 +14,9 @@
 // stay the template's own. Sizes are composition pixels at 1080 on the short side.
 
 
+import { START_NAMES } from './startNames.js';
+
+const named = (id) => START_NAMES.find((d) => d.id === id);
 // A text box of `lines` lines at `size` (top at y).
 const T = (x, y, w, size, lines = 1, lh = 1.15) => ({ x, y, w, h: Math.ceil(size * lh * lines) + 4 });
 const grad = (stops, angle = 90) => ({ angle, stops });
@@ -26,9 +29,7 @@ const plain = (land, water, boundary, labelColor) => ({ basemap: 'plain', look: 
 // ---------- 1. Clean: light and sharp; the map leads in a framed card, the words beneath.
 const C = { bg: '#f4f6f9', ink: '#0b1424', muted: '#4a5668', hair: '#d3d9e2' };
 const clean = {
-  id: 'clean',
-  blurb: 'Light and sharp: the map leads in a framed card, the words beneath.',
-  name: 'Clean',
+  ...named('clean'),
   styles: {
     background: { fill: C.bg, gradient: null },
     map: { style: { radius: 20, stroke: '#cdd4de', strokeW: 2 }, map: plain('#e6eaf0', '#c6d3df', '#7d8a9c', '#18212e') },
@@ -53,9 +54,7 @@ const cineShades = (F, top, foot) => [
   rect('Shade (foot)', { x: 0, y: foot, w: F[0], h: F[1] - foot }, { gradient: grad([[0, 'rgba(2,4,10,0)'], [0.55, 'rgba(2,4,10,0.86)'], [1, 'rgba(2,4,10,0.94)']]) }),
 ];
 const cinematic = {
-  id: 'cinematic',
-  blurb: 'A title over a full-frame night map, the words fading out of the dark.',
-  name: 'Dark Cinematic',
+  ...named('cinematic'),
   styles: {
     background: { fill: D.bg, gradient: null },
     map: { style: { radius: 0, stroke: null, strokeW: 0 }, map: { basemap: 'night', look: null } },
@@ -77,9 +76,7 @@ const cinematic = {
 const K = { bg: '#1b1f26', card: '#252a33', ink: '#ece7df', muted: '#aaa59c', accent: '#9fb4a4' };
 const card = (name, box) => rect(name, box, { fill: K.card, radius: 18 }, false);
 const contemporary = {
-  id: 'contemporary',
-  blurb: 'Muted and modular: the words, the map, the key and the credit in even cards.',
-  name: 'Contemporary',
+  ...named('contemporary'),
   styles: {
     background: { fill: K.bg, gradient: null },
     map: { style: { radius: 18, stroke: null, strokeW: 0 }, map: plain('#2c323c', '#171b21', '#5d6573', '#ece7df') },
@@ -102,9 +99,7 @@ const contemporary = {
 const R = { bg: '#000000', ink: '#ffffff' };
 const dramaFade = (F, y, h) => rect('Fade (foot of map)', { x: 0, y, w: F, h }, { gradient: grad([[0, 'rgba(0,0,0,0)'], [1, '#000000']]) });
 const dramatic = {
-  id: 'dramatic',
-  blurb: 'Huge condensed type running up into the map.',
-  name: 'Dramatic',
+  ...named('dramatic'),
   styles: {
     background: { fill: R.bg, gradient: null },
     map: { style: { radius: 0, stroke: null, strokeW: 0 }, map: { basemap: 'terrain', look: null } },
@@ -125,9 +120,7 @@ const dramatic = {
 // ---------- 5. Minimalist: restrained; the map a square block off one edge, open space, small type.
 const M = { bg: '#0d0e10', ink: '#e9e9e6', muted: '#8d8e89' };
 const minimalist = {
-  id: 'minimalist',
-  blurb: 'Restrained: the map as a block off one edge, open space, small type.',
-  name: 'Minimalist',
+  ...named('minimalist'),
   styles: {
     background: { fill: M.bg, gradient: null },
     map: { style: { radius: 0, stroke: null, strokeW: 0 }, map: plain('#1b1d21', '#0d0e10', '#4b4f57', '#d6d6d2') },
@@ -156,9 +149,7 @@ const ltStack = (F, key, lt, desc, cred) => [
 ];
 const bug = (x, y) => rect('Bug tab', { x, y, w: 8, h: 56 }, { fill: B.accent });
 const broadcast = {
-  id: 'broadcast',
-  blurb: 'TV style: the map full frame, a key strip and a lower third.',
-  name: 'Broadcast',
+  ...named('broadcast'),
   styles: {
     background: { fill: '#050b16', gradient: null },
     map: { style: { radius: 0, stroke: null, strokeW: 0 }, map: { basemap: 'terrain', look: null } },
@@ -176,5 +167,79 @@ const broadcast = {
     '16x9': { map: { box: { x: 0, y: 0, w: 1920, h: 1080 }, room: { x: 0, y: 130, w: 1920, h: 640 }, fill: 0.96 }, brand: { x: 60, y: 44, w: 330, h: 56 }, legend: { x: 1220, y: 65, w: 660, h: 43 }, headline: { x: 90, y: 830, w: 1780, h: 130 }, description: { x: 90, y: 972, w: 1780, h: 50 }, credit: { x: 90, y: 1032, w: 1780, h: 44 }, decor: [rect('Key panel', { x: 1220, y: 40, w: 660, h: 72 }, { fill: 'rgba(4,10,22,0.85)' }), rect('Lower third', { x: 0, y: 820, w: 1920, h: 150 }, { fill: B.navy }), rect('Lower third tab', { x: 0, y: 820, w: 14, h: 150 }, { fill: B.accent }), rect('Description strip', { x: 0, y: 970, w: 1920, h: 60 }, { fill: B.deep }), rect('Credit strip', { x: 0, y: 1030, w: 1920, h: 50 }, { fill: 'rgba(2,6,14,0.95)' }), bug(60, 44)], keyed: { anchor: 'top', key: { x: 1196, y: 52, w: 668, h: 120 }, room: { x: 0, y: 190, w: 1920, h: 580 }, decor: [panel('Key panel', { x: 1180, y: 40, w: 700, h: 144 }, { fill: 'rgba(4,10,22,0.85)' })] } },
   },
 };
+
+// ---------- Custom forecasts (your own drawing: startList.js PROFILES forecast). Every forecast
+// says what it is and when it's for: the "Independent forecast" designation (with your name when
+// you set one, so its length varies: `hug` keeps its pill snug) and the forecast's issue and valid
+// times. Each design gives them a place in every shape (fc.badge, fc.times) and a look
+// (styles.badge, styles.times), and may shorten the description to make room (fc.description).
+// The weather's room is kept clear of them (library/starts.js).
+const fc = (d, styles, shapes) => {
+  Object.assign(d.styles, styles);
+  for (const [f, v] of Object.entries(shapes)) d.shapes[f].fc = v;
+};
+fc(
+  clean,
+  { times: words('inter', 600, 22, C.ink, { lineHeight: 1.25 }), badge: words('inter', 700, 16, '#ffffff', { fill: C.ink, radius: 17, case: 'upper', letterSpacing: 1.5, valign: 'middle', hug: 16 }) },
+  {
+    '4x5': { badge: { x: 84, y: 84, w: 420, h: 34 }, description: T(60, 1016, 960, 26, 4, 1.3), times: T(60, 1166, 960, 22, 2, 1.25) },
+    '1x1': { badge: { x: 84, y: 84, w: 420, h: 34 }, description: T(60, 782, 960, 24, 3, 1.3), times: T(60, 892, 960, 20, 2, 1.25) },
+    '9x16': { badge: { x: 84, y: 184, w: 420, h: 34 }, times: T(60, 1664, 960, 22, 2, 1.25) },
+    '16x9': { badge: { x: 84, y: 84, w: 420, h: 34 }, times: T(60, 906, 1000, 20, 2, 1.25) },
+  }
+);
+fc(
+  cinematic,
+  { times: words('raleway', 600, 18, D.muted, { align: 'center', case: 'upper', letterSpacing: 2, lineHeight: 1.3 }), badge: words('raleway', 700, 16, D.ink, { align: 'center', case: 'upper', letterSpacing: 4, border: 'rgba(238,242,248,0.55)', borderW: 1.5, radius: 15, valign: 'middle', hug: 18 }) },
+  {
+    '4x5': { badge: { x: 330, y: 40, w: 420, h: 30 }, description: T(120, 292, 840, 22, 4, 1.4), times: T(120, 424, 840, 18, 2, 1.3) },
+    '1x1': { badge: { x: 330, y: 28, w: 420, h: 30 }, description: T(120, 246, 840, 22, 3, 1.4), times: T(120, 348, 840, 18, 2, 1.3) },
+    '9x16': { badge: { x: 330, y: 150, w: 420, h: 32 }, description: T(100, 470, 880, 26, 6, 1.4), times: T(100, 700, 880, 20, 2, 1.3) },
+    '16x9': { badge: { x: 750, y: 14, w: 420, h: 30 }, description: T(260, 226, 1400, 22, 2, 1.4), times: T(260, 298, 1400, 18, 1, 1.3) },
+  }
+);
+fc(
+  contemporary,
+  { times: words('plex', 500, 18, K.accent, { lineHeight: 1.3 }), badge: words('plex', 600, 16, K.accent, { align: 'right', case: 'upper', letterSpacing: 1.5, border: K.accent, borderW: 1.5, radius: 16, valign: 'middle', hug: 14 }) },
+  {
+    '4x5': { badge: { x: 600, y: 30, w: 420, h: 32 }, description: T(60, 256, 960, 26, 2, 1.35), times: T(60, 344, 960, 18, 2, 1.3) },
+    '1x1': { badge: { x: 600, y: 12, w: 420, h: 30 }, description: T(60, 206, 960, 24, 2, 1.3), times: T(60, 280, 960, 18, 1, 1.3) },
+    '9x16': { badge: { x: 600, y: 130, w: 420, h: 34 }, description: T(60, 400, 960, 30, 2, 1.35), times: T(60, 500, 960, 20, 2, 1.3) },
+    '16x9': { badge: { x: 60, y: 30, w: 520, h: 32 }, times: T(60, 556, 520, 20, 3, 1.3) },
+  }
+);
+// (Dramatic: the times beside the bar, the designation boxed at the foot opposite the brand.)
+const dramaBadge = words('inter', 800, 16, R.ink, { align: 'right', case: 'upper', letterSpacing: 3, border: R.ink, borderW: 1.5, radius: 0, valign: 'middle', hug: 12 });
+fc(
+  dramatic,
+  { times: words('inter', 700, 18, R.ink, { case: 'upper', letterSpacing: 1, lineHeight: 1.25 }), badge: dramaBadge },
+  {
+    '4x5': { badge: { x: 680, y: 1230, w: 340, h: 30 }, times: T(200, 1050, 820, 18, 2, 1.25), description: T(60, 1110, 960, 26, 2, 1.3) },
+    '1x1': { badge: { x: 680, y: 944, w: 340, h: 30 }, times: T(200, 802, 820, 18, 2, 1.25), description: T(60, 860, 960, 22, 2, 1.3) },
+    '9x16': { badge: { x: 680, y: 1688, w: 340, h: 30 }, times: T(200, 1432, 820, 20, 2, 1.25), description: T(60, 1500, 960, 30, 3, 1.3) },
+    '16x9': { badge: { x: 1440, y: 954, w: 420, h: 30 }, times: T(204, 762, 1000, 18, 2, 1.25), description: T(64, 822, 1100, 26, 3, 1.3) },
+  }
+);
+fc(
+  minimalist,
+  { times: words('inter', 400, 18, M.muted, { lineHeight: 1.4 }), badge: words('inter', 600, 16, M.ink, { case: 'upper', letterSpacing: 1.5, lineHeight: 1.3 }) },
+  {
+    '4x5': { badge: { x: 80, y: 300, w: 260, h: 46 }, times: T(80, 362, 260, 18, 5, 1.4) },
+    '1x1': { badge: { x: 80, y: 220, w: 340, h: 46 }, times: T(80, 282, 340, 18, 4, 1.4) },
+    '9x16': { badge: { x: 80, y: 690, w: 880, h: 24 }, times: T(80, 736, 880, 18, 2, 1.4) },
+    '16x9': { badge: { x: 100, y: 320, w: 640, h: 24 }, times: T(100, 366, 640, 20, 3, 1.4) },
+  }
+);
+// (Broadcast: the times as a bug opposite the brand's, the designation a tag under the brand.)
+fc(
+  broadcast,
+  { times: words('barlow', 700, 22, B.ink, { align: 'right', case: 'upper', letterSpacing: 1, fill: B.navy, valign: 'middle', lineHeight: 1.1, hug: 16 }), badge: words('barlow', 700, 18, '#04101f', { fill: B.accent, radius: 4, case: 'upper', letterSpacing: 1.5, valign: 'middle', hug: 12 }) },
+  {
+    '4x5': { times: { x: 600, y: 50, w: 430, h: 56 }, badge: { x: 50, y: 116, w: 420, h: 32 } },
+    '1x1': { times: { x: 600, y: 44, w: 430, h: 56 }, badge: { x: 50, y: 108, w: 420, h: 32 } },
+    '9x16': { times: { x: 600, y: 150, w: 430, h: 56 }, badge: { x: 50, y: 214, w: 420, h: 32 } },
+    '16x9': { times: { x: 410, y: 44, w: 760, h: 56 }, badge: { x: 60, y: 108, w: 420, h: 32 } },
+  }
+);
 
 export const GRAPHIC_STARTS = [clean, cinematic, contemporary, dramatic, minimalist, broadcast];

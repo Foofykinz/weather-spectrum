@@ -1,6 +1,7 @@
 // Which templates have starting points, and their names (library/starts.js applies them). Kept
 // apart from the applier so Studio can list them without loading Remix's modules.
-import { GRAPHIC_STARTS } from './graphicStarts.js';
+import { START_NAMES } from './startNames.js';
+import { FORECAST_TEMPLATES } from '../../forecast/model.js';
 
 // What a graphic's data asks of every design (docs/studio-starting-points-progress.md):
 //   key: 'always' -- the key is how the map is read (a rainfall scale, a probability's levels, a
@@ -12,6 +13,10 @@ import { GRAPHIC_STARTS } from './graphicStarts.js';
 //        but never swap it.
 //   frame: 'fill' -- the map's picture fills the design's room (cropped), rather than showing all
 //        of it with what's beyond its edge (a satellite image's dark outside the disk).
+//   forecast: true -- a custom forecast (your own drawing): its title is yours, bound to the
+//        forecast (the headline); its designation and times are placed in each design's own spots
+//        (graphicStarts.js fc), and its key (heading and categories) gets the keyed place.
+const FORECAST = { key: 'always', headline: 'template', forecast: true };
 export const PROFILES = {
   pSevere: {},
   pRain: { key: 'always' },
@@ -23,9 +28,11 @@ export const PROFILES = {
   bSat: { basemap: 'keep', frame: 'fill' },
   bRadar: { key: 'always', headline: 'template' },
   bTracks: { key: 'always' },
+  // Custom forecasts (forecast/model.js FORECAST_TEMPLATES).
+  ...Object.fromEntries(FORECAST_TEMPLATES.map((t) => [t.id, FORECAST])),
 };
-const BY_TEMPLATE = Object.fromEntries(Object.keys(PROFILES).map((t) => [t, GRAPHIC_STARTS]));
-export const startsFor = (template) => BY_TEMPLATE[template] || [];
+// (Names and blurbs: what Studio lists. The designs themselves: library/starts.js startsFor.)
+export const startsFor = (template) => (PROFILES[template] ? START_NAMES : []);
 export const startProfile = (template) => PROFILES[template] || {};
 export const startDesign = (template, id) => startsFor(template).find((d) => d.id === id) || null;
 // The starting point a piece is in now (its id), or null.

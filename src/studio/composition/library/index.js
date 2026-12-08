@@ -37,7 +37,8 @@ function partsOf(doc) {
     map: find('map', forecastMap),
     maps: doc.elements.filter((e) => role.get(e.id) === 'map'),
     title: find('title'),
-    subtitle: find('subtitle'),
+    // (The template's own second line before other words read as one: a starting point's description.)
+    subtitle: find('subtitle', (e) => e.source?.forecast === 'subtitle') || find('subtitle', (e) => !e.startRole),
     legend: find('legend', (e) => !!e.source?.forecast),
     designation: find('designation'),
     valid: times.find((e) => !e.libraryPart) || null,
@@ -83,9 +84,18 @@ const decorElement = (d, box) =>
     ? newElement('line', { name: d.name, box: round(box), decor: true, points: [[0, 0], [1, box.h ? 1 : 0]], style: { stroke: '#ffffff', strokeW: 2, head: 'none', tail: 'none', shadow: false, dash: null, ...d.style } })
     : newElement('rect', { name: d.name, box: round(box), decor: true, style: { fill: null, gradient: null, stroke: null, strokeW: 0, radius: 0, shadow: false, ...d.style } });
 
-export function applyLibraryDesign(doc, design, { locks = {}, extents = {} } = {}) {
-  const fit = libraryFor(doc).find((x) => x.design.id === design.id);
+// From a starting point (library/starts.js): what it hid of the template's comes back (a
+// forecast's second line), and its own headline and description words go into Layers, hidden (a
+// starting point shows them again). The forecast's own title, its headline there, stays the title.
+const fromStart = (doc) =>
+  !/^start:/.test(doc.remix?.library || '')
+    ? doc
+    : { ...doc, elements: doc.elements.map((e) => (e.startHidden ? { ...e, hidden: false, startHidden: false } : e.startRole && !e.source && !e.hidden ? { ...e, hidden: true, libHidden: true } : e)) };
+
+export function applyLibraryDesign(doc0, design, { locks = {}, extents = {} } = {}) {
+  const fit = libraryFor(doc0).find((x) => x.design.id === design.id);
   if (!fit?.ok) return { doc: null, problems: [{ check: 'fit', message: fit?.why || 'This design is not for this kind of piece.' }] };
+  const doc = fromStart(doc0);
   const main = doc.canvas.format;
   const shapes = shapesOf(doc);
   const p = partsOf(doc);

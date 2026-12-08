@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { boxIn, sizeIn } from '../src/studio/composition/document.js';
 import { LIBRARY, SHAPES, libraryFor, libraryDesign, applyLibraryDesign, roomView } from '../src/studio/composition/library/index.js';
-import { validateRemix } from '../src/studio/composition/remix/validate.js';
+import { validateRemix, layoutProblems } from '../src/studio/composition/remix/validate.js';
 import { viewIn, rectIn, weatherExtent, geoBounds } from '../src/studio/composition/remix/views.js';
 import { roleOf } from '../src/studio/composition/remix/roles.js';
 import { designWith, remixBatch, hasLibrary } from '../src/studio/composition/remix/remix.js';
@@ -14,6 +14,7 @@ import { forecast, post, briefing } from './test-remix-fixtures.mjs';
 import { startsFor, applyStart, startOf, PLACEHOLDER } from '../src/studio/composition/library/starts.js';
 import { wireframe, wireDistance, DISTINCT } from '../src/studio/composition/remix/wireframe.js';
 import { startBatch, hasStarts } from '../src/studio/composition/remix/remix.js';
+import { FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
 
 let passed = 0;
 const failures = [];
@@ -269,12 +270,14 @@ const startEls = (doc) => ({ head: doc.elements.find((e) => e.startRole === 'hea
 
 // (2026-12-08: the six approved for Severe risk were given to the other graphics; this test
 // checked that Rain totals had none, and now checks a template that still has none.)
-test('starting points: the six for every graphic made of template parts, none for templates without them', () => {
+test('starting points: the six for every graphic made of template parts and every custom forecast, none for templates without them', () => {
   assert.deepEqual(SEV.map((d) => d.id), ['clean', 'cinematic', 'contemporary', 'dramatic', 'minimalist', 'broadcast']);
   for (const t of ['pRain', 'pFlood', 'pSnow', 'pTemps', 'bAlerts', 'bThreat', 'bSat', 'bRadar', 'bTracks']) assert.equal(startsFor(t), SEV, t);
+  for (const t of FORECAST_TEMPLATES.map((x) => x.id)) assert.equal(startsFor(t), SEV, t);
   assert.deepEqual(startsFor('live'), []);
-  assert.deepEqual(startsFor('fSevere'), []);
-  assert.ok(hasStarts(post(), 'pSevere') && hasStarts(post(), 'pRain') && hasStarts(briefing(0), 'bAlerts') && !hasStarts(post(), 'live') && !hasStarts(forecast(), 'pSevere'));
+  assert.ok(hasStarts(post(), 'pSevere') && hasStarts(post(), 'pRain') && hasStarts(briefing(0), 'bAlerts') && !hasStarts(post(), 'live'));
+  // A template's starting points need its own kind of map: a forecast's drawing, a graphic's data.
+  assert.ok(hasStarts(forecast(), 'fSevere') && !hasStarts(forecast(), 'pSevere') && !hasStarts(post(), 'fSevere'));
 });
 
 test('starting points: placeholders added; the template words hidden (kept, bound), never deleted', () => {
@@ -502,6 +505,72 @@ test('starting points: Remix passes the graphic’s needs on (a rain key in ever
   for (const c of candidates) assert.ok(!shownKey(c.doc).hidden, c.label);
   const idsOf = (c) => c.doc.elements.filter((e) => !e.decor).map((e) => e.id).sort().join();
   assert.equal(new Set(candidates.map(idsOf)).size, 1);
+});
+
+// ---------- Custom forecasts: your drawing, your title, and the designation and times every forecast carries.
+const fcStart = (doc, id) => applyStart(doc, SEV.find((d) => d.id === id), { template: 'fSevere' });
+const fcEls = (doc) => ({
+  title: doc.elements.find((e) => e.source?.forecast === 'title'),
+  second: doc.elements.find((e) => e.source?.forecast === 'subtitle'),
+  times: doc.elements.filter((e) => e.type === 'validity'),
+  badge: doc.elements.find((e) => e.type === 'designation'),
+  legend: doc.elements.find((e) => e.type === 'legend'),
+  desc: doc.elements.find((e) => e.startRole === 'description'),
+  map: doc.elements.find((e) => e.type === 'map'),
+});
+test('starting points: a custom forecast keeps its title, shows its designation, times and key in every design and shape, clear of the weather', () => {
+  const base = forecast();
+  const view0 = viewIn(base, base.elements.find((e) => e.type === 'map'), base.canvas.format);
+  for (const d of SEV) {
+    const { doc, problems } = fcStart(base, d.id);
+    assert.deepEqual(problems, [], d.id);
+    const E = fcEls(doc);
+    // The title you gave the forecast is the headline, still bound; the second line put away, kept.
+    assert.equal(E.title.startRole, 'headline', d.id);
+    assert.ok(!E.title.hidden && E.second.hidden && E.second.startHidden, d.id);
+    assert.equal(E.desc.text, PLACEHOLDER.description, d.id);
+    assert.equal(E.times.length, 1, d.id);
+    assert.ok(!E.times[0].hidden && !E.badge.hidden && !E.legend.hidden, d.id);
+    assert.equal(E.times[0].style.part, 'both', d.id);
+    assert.equal(E.legend.style.layout, 'horizontal', d.id);
+    // Remix's frame checks: required words readable (size, contrast), on the frame, nothing
+    // overlapping, and words over the weather under the limit, in every shape.
+    assert.deepEqual(layoutProblems(doc, { extentOf: () => view0 }), [], d.id);
+    for (const f of [doc.canvas.format, ...Object.keys(doc.variants)]) {
+      const mb = boxIn(doc, E.map, f);
+      const view = f === doc.canvas.format ? E.map.map.view : doc.variants[f].views[E.map.id];
+      const wx = rectIn(view, view0, mb);
+      // The forecaster's view stays whole on the map, and the designation and times never sit on it.
+      assert.ok(wx.x >= mb.x - 2 && wx.y >= mb.y - 2 && wx.x + wx.w <= mb.x + mb.w + 2 && wx.y + wx.h <= mb.y + mb.h + 2, `${d.id} ${f} whole`);
+      for (const e of [E.times[0], E.badge]) {
+        const b = boxIn(doc, e, f);
+        const hit = b.x < wx.x + wx.w && wx.x < b.x + b.w && b.y < wx.y + wx.h && wx.y < b.y + b.h;
+        assert.ok(!hit, `${d.id} ${f}: ${e.name} on the weather`);
+      }
+    }
+  }
+});
+test('starting points: a forecast switches between its starting points and its approved designs without losing anything', () => {
+  const s = fcStart(forecast(), 'clean').doc;
+  const lib = remixBatch(s, { template: 'fSevere', extents: { [fcEls(s).map.id]: viewIn(s, fcEls(s).map, s.canvas.format) } });
+  const labels = lib.candidates.map((c) => c.label);
+  // The other five starting points first, then the approved forecast designs.
+  assert.deepEqual(labels.slice(0, 5), ['Dark Cinematic', 'Contemporary', 'Dramatic', 'Minimalist', 'Broadcast']);
+  assert.ok(labels.includes('Ladder') && labels.includes('Briefing'), labels.join());
+  // In an approved design: the forecast's second line back, the starting point's words put away.
+  const lad = lib.candidates.find((c) => c.label === 'Ladder').doc;
+  const L = fcEls(lad);
+  assert.ok(!L.second.hidden && !L.second.startHidden && L.desc.hidden && L.desc.libHidden);
+  // And back: the words return, the times are one again (the approved design's issue-time part goes).
+  const back = fcStart(lad, 'broadcast').doc;
+  const B = fcEls(back);
+  assert.ok(!B.desc.hidden && B.second.hidden && B.times.length === 1 && B.times[0].style.part === 'both');
+  assert.ok(!back.elements.some((e) => e.libraryPart));
+  // A typed description survives the round trip.
+  const typed = { ...s, elements: s.elements.map((e) => (e.startRole === 'description' ? { ...e, text: 'Storms after 3 PM.' } : e)) };
+  const round = fcStart(applyLibraryDesign(typed, libraryDesign('ladder')).doc, 'minimalist').doc;
+  assert.equal(fcEls(round).desc.text, 'Storms after 3 PM.');
+  assert.ok(!fcEls(round).desc.hidden);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

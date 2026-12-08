@@ -175,3 +175,28 @@ Known limits:
 Test changes (reasons): `scripts/test-library.mjs` "six for Severe risk, none for templates without them" checked that Rain totals had none (now it has the six; a template without them is checked instead); "without the weather's box the map keeps its own view" now checks the view is framed in the design's room and doesn't drift (the behavior changed on purpose). Five new tests cover the keyed key, briefings and their callouts, warning headlines, radar panels and Satellite, and Remix (34 in all).
 
 Next: starting points for custom forecasts, statistics graphics and the videos; then S5 element library, S6 guided creation, S7 verification.
+
+## S4c: the six for custom forecasts (2026-12-08)
+
+Every forecast type (forecast/model.js FORECAST_TEMPLATES, 13 today; a new type gets them automatically) has the same six starting points. Profile (startList.js): `{ key: 'always', headline: 'template', forecast: true }`.
+
+- **Your title is the headline**: the forecast's own title, still bound (`source.forecast: 'title'`), not "Headline here". The second line and the accent bar are hidden the first time (kept in Layers). "Description here" is added as with the graphics.
+- **The designation and the times** ("Independent forecast", with your name when you set one; issued and valid times) get their own place in each design and shape (graphicStarts.js `fc.badge`, `fc.times`) and a look (`styles.badge`, `styles.times`): a dark pill in Clean's map card, a hairline pill above Cinematic's title, an outlined tag in Contemporary, a boxed tag opposite the brand in Dramatic, plain caps in Minimalist's open column, a time bug and a cyan tag in Broadcast. Some designs shorten the description to make room (`fc.description`).
+- **The weather is framed clear of them**: the design's room is cut away from any designation or times box over it (starts.js `clearOf`). The forecaster's own view is what's framed (not the drawing's bounds), so the map shows what you chose.
+- **The key** (heading and categories, or fronts) goes in each design's keyed place, laid out across it (`layout: 'horizontal'`), even where the design has a one-row legend place.
+- **A pill that fits its words**: text styles take `hug` (render.js drawText): the fill and border wrap the words, not the whole box, so a designation with a long name keeps a snug pill. Opt-in; nothing else changes (render parity 48/48, 0.000%).
+- **Remix**: a forecast's Remix shows the five other starting points, then its approved forecast designs (Ladder, Full bleed, Briefing: library/forecast.js), which are no longer lost. Switching from a starting point to an approved design brings the second line back and puts "Headline/Description" away (hidden, `libHidden`); switching back restores them and joins the times again (an approved design's separate issue-time part goes). A typed description survives the round trip.
+- `hasStarts` now matches the map to the template's kind (a forecast's drawing, a graphic's data).
+- **Bundle**: Studio's page lists the starting points from a small names file (startNames.js); the designs load with the applier when one is picked or Remix opens. Studio's chunk 1012.9 → 992.9 KB; the lazy `starts` chunk 46.6 → 66.7 KB; total unchanged (3957.5 KB). Budgets moved to match: Studio 1010 → 1000 KB, starts 45 → 70 KB.
+
+Rendered and inspected (24 each: six designs in four shapes, picked through Studio's Starting points section, 1080 px): Severe weather outlook, Snowfall accumulation and Surface analysis, drawn with the site's own sample drawings (marked as samples) and set issue/valid times. No overflow, clipping or text under 16 px; Remix's frame checks (size, contrast, overlap, cover) clean in every design and shape (Node test).
+
+Known limits:
+- Minimalist 4:5 and 1:1 wrap the times in a narrow column (four lines); readable, but tall.
+- With only the placeholder, Contemporary and Minimalist 9:16 show open space where a description goes.
+
+Tests: `scripts/test-library.mjs` "six for every graphic made of template parts" also checked that forecasts had none; now it checks all 13 forecast types have the six and that a template's starting points need its own kind of map (the behavior changed on purpose). Two new tests: forecast parts in every design and shape (title, designation, times, key, frame checks, nothing on the weather), and switching with the approved designs (36 in all).
+
+Browser: composition-d 98/98, remix-proof 94/94, forecast-m1..m6 all pass except forecast-m4's "satellite imagery shows under the forecast" (47 of 100 points; needs 60): it fails identically on the last commit, as live GOES imagery is dark at this hour.
+
+Next: statistics graphics, Tornado warnings in a time frame, the videos.

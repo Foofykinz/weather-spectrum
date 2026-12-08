@@ -525,11 +525,14 @@ function wrapAt(ctx, words, maxW, breakAt) {
 }
 
 export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
-  const st = k === 1 ? st0 : { ...st0, size: (st0.size || 48) * k, padding: (st0.padding ?? 0) * k, radius: (st0.radius || 0) * k, strokeW: (st0.strokeW || 0) * k, letterSpacing: (st0.letterSpacing || 0) * k };
+  const st = k === 1 ? st0 : { ...st0, size: (st0.size || 48) * k, padding: (st0.padding ?? 0) * k, radius: (st0.radius || 0) * k, strokeW: (st0.strokeW || 0) * k, letterSpacing: (st0.letterSpacing || 0) * k, hug: (st0.hug || 0) * k };
   const family = fontFamily?.(st.font) || FONT;
   if (st.legacyText) return drawLegacyText(ctx, text, b, st, family, sk);
   const pad = st.padding ?? 0;
-  const maxW = Math.max(1, b.w - pad * 2);
+  // hug: a badge's fill and border fit its words (this much room either side), not the whole box:
+  // words whose length varies (a designation with your name) keep a snug pill.
+  const hug = st.hug > 0 && (st.fill || (st.border && st.borderW)) ? st.hug : 0;
+  const maxW = Math.max(1, b.w - pad * 2 - hug * 2);
   const maxH = Math.max(1, b.h - pad * 2);
   const words = casing(text, st.case);
   let size = st.size || 48;
@@ -552,11 +555,13 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   const tall = lines.length * size * lh;
   const wide = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const overflow = tall > maxH + 0.5 || wide > maxW + 0.5;
+  const hw = Math.min(b.w, wide + pad * 2 + hug * 2);
+  const pill = hug ? { x: st.align === 'left' ? b.x : st.align === 'right' ? b.x + b.w - hw : b.x + (b.w - hw) / 2, y: b.y, w: hw, h: b.h } : b;
   if (st.fill) {
     ctx.save();
     shadowOn(ctx, st.shadow, sk);
     ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.roundRect(pill.x, pill.y, pill.w, pill.h, st.radius || 0);
     ctx.fillStyle = st.fill;
     ctx.fill();
     ctx.restore();
@@ -565,7 +570,7 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   if (st.border && st.borderW) {
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, st.radius || 0);
+    ctx.roundRect(pill.x, pill.y, pill.w, pill.h, st.radius || 0);
     ctx.strokeStyle = st.border;
     ctx.lineWidth = st.borderW * k;
     ctx.stroke();
@@ -575,7 +580,7 @@ export function drawText(ctx, text, b, st0, fontFamily, k = 1, sk = 1) {
   if (!st.fill) shadowOn(ctx, st.shadow, sk);
   ctx.textAlign = st.align === 'left' ? 'left' : st.align === 'right' ? 'right' : 'center';
   ctx.textBaseline = 'middle';
-  const x = st.align === 'left' ? b.x + pad : st.align === 'right' ? b.x + b.w - pad : b.x + b.w / 2;
+  const x = st.align === 'left' ? b.x + pad + hug : st.align === 'right' ? b.x + b.w - pad - hug : b.x + b.w / 2;
   const top = st.valign === 'top' ? b.y + pad : st.valign === 'bottom' ? b.y + b.h - pad - tall : b.y + b.h / 2 - tall / 2;
   const m = ctx.getTransform();
   const W = ctx.canvas.width;

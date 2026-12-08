@@ -12,7 +12,9 @@
 //   branding, maps). template: what the graphic's data asks of every design (startList.js PROFILES).
 //   ids: { headline, description } -- the placeholders' ids when they're added (Remix's alternatives
 //   share them, so your piece's parts are the same parts in every one).
-// A warning's graphic keeps the alert's own name as its headline (still bound to the alert).
+// A warning's graphic keeps the alert's own name as its headline (still bound to the alert); a
+// custom forecast keeps the title you gave it, and its designation and times go in each design's
+// places for them (graphicStarts.js fc), the weather framed clear of them.
 // The first time, the template's own title, second line, facts and header band are hidden, not
 // deleted: they stay in Layers, bound to the data, for you to show again. A legend a design doesn't
 // show is hidden the same way, and comes back with a design that shows it.
@@ -27,12 +29,18 @@ import { lonLatToWorld, worldToLonLat } from '../../projection.js';
 import { roomView } from './index.js';
 import { startOf, startProfile } from './startList.js';
 
-export { startsFor, startDesign, startOf, startProfile } from './startList.js';
+import { startsFor as namesFor } from './startList.js';
+import { GRAPHIC_STARTS } from './graphicStarts.js';
+export { startOf, startProfile } from './startList.js';
+// The designs themselves (Studio's list, startList.js, has their names).
+export const startsFor = (template) => (namesFor(template).length ? GRAPHIC_STARTS : []);
+export const startDesign = (template, id) => startsFor(template).find((d) => d.id === id) || null;
 
 export const PLACEHOLDER = { headline: 'Headline here', description: 'Description here' };
 const round = (b) => ({ x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.w * 10) / 10, h: Math.round(b.h * 10) / 10 });
 const shapesOf = (doc) => [doc.canvas.format, ...Object.keys(doc.variants || {}).filter((f) => f !== doc.canvas.format)];
-const templateMap = (e) => e.type === 'map' && !e.parent && (e.map?.layers || []).some((l) => l.template);
+// (A graphic's map shows its template's data; a custom forecast's, your drawing.)
+const templateMap = (e) => e.type === 'map' && !e.parent && (e.map?.layers || []).some((l) => l.template || l.forecast);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const TEMPLATE_WORDS = ['title', 'subtitle', 'fact'];
 const TEMPLATE_BANDS = ['Header band', 'Accent bar']; // a briefing's title band (briefingParts)
@@ -47,6 +55,24 @@ function keyedFor(keyed, style, oneRow) {
   const key = { ...keyed.key, y: top ? keyed.key.y : keyed.key.y + d, h: keyed.key.h - d };
   const decor = (keyed.decor || []).map((x) => (x.panel ? { ...x, box: { ...x.box, y: top ? x.box.y : x.box.y + d, h: x.box.h - d } } : x));
   return { ...keyed, key, decor };
+}
+
+// A room made clear of boxes over it (a forecast's designation and times): cut from the side
+// that keeps the most of it.
+function clearOf(room, covers) {
+  let r = room;
+  const g = 12;
+  for (const c of covers) {
+    if (!c || c.x >= r.x + r.w || c.x + c.w <= r.x || c.y >= r.y + r.h || c.y + c.h <= r.y) continue;
+    const opts = [
+      { ...r, y: c.y + c.h + g, h: r.y + r.h - (c.y + c.h + g) },
+      { ...r, h: c.y - g - r.y },
+      { ...r, x: c.x + c.w + g, w: r.x + r.w - (c.x + c.w + g) },
+      { ...r, w: c.x - g - r.x },
+    ].filter((o) => o.w > 0 && o.h > 0);
+    if (opts.length) r = opts.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+  }
+  return r;
 }
 
 // A lon/lat box cropped about its middle to a rectangle's proportions (Web Mercator).
@@ -81,7 +107,10 @@ function calloutNear(at, view, box, room, w, h) {
   return { x, y, w, h };
 }
 
-export function applyStart(doc, design, { weather = null, locks = {}, template = null, ids = {} } = {}) {
+export function applyStart(doc, picked, { weather = null, locks = {}, template = null, ids = {} } = {}) {
+  // (Studio passes the name it listed; the design is the one of that id.)
+  const design = picked?.shapes ? picked : GRAPHIC_STARTS.find((d) => d.id === picked?.id);
+  if (!design) return { doc: null, problems: [{ check: 'fit', message: 'That starting point isn’t available.' }] };
   const main = doc.canvas.format;
   const shapes = shapesOf(doc);
   const missing = shapes.find((f) => !design.shapes[f]);
@@ -90,32 +119,44 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
   if (!maps0.length) return { doc: null, problems: [{ check: 'fit', message: 'A starting point needs the template’s map.' }] };
   const profile = startProfile(template);
   const briefing = kindOf(doc) === 'briefing';
+  const forecast = !!profile.forecast;
+  // A forecast's designation and times go in each design's own places for them (every shape).
+  if (forecast) {
+    const none = shapes.find((f) => !design.shapes[f].fc?.times || !design.shapes[f].fc?.badge);
+    if (none) return { doc: null, problems: [{ check: 'fit', message: `${design.name} has no place for a forecast's times in ${none}.` }] };
+  }
   const first = !startOf(doc);
   const S = design.styles;
   const styled = (patch) => lockStyle(patch || {}, { colors: !!locks.colors, fonts: !!locks.fonts });
   const els = doc.elements.map((e) => ({ ...e }));
   const find = (ok) => els.find(ok) || null;
   const bg = find((e) => e.role === 'background');
-  const legend = find((e) => e.type === 'legend' && e.source?.template);
-  const credit = find((e) => e.type === 'credit' && e.source?.template === 'credit');
+  const legend = find((e) => !e.parent && e.type === 'legend' && (e.source?.template || (forecast && e.source?.forecast)));
+  const credit = find((e) => !e.parent && e.type === 'credit' && (e.source?.template === 'credit' || e.source?.forecast === 'credit'));
+  // (An approved forecast design may show the times as two parts: here they're one again, issued and valid.)
+  const times = forecast ? find((e) => !e.parent && e.type === 'validity' && e.source?.forecast && !e.libraryPart) : null;
+  const badge = forecast ? find((e) => !e.parent && e.type === 'designation' && e.source?.forecast) : null;
   const brand = find((e) => !e.parent && ((e.type === 'text' && e.source?.brand) || (e.type === 'image' && e.asset === 'brand:logo')));
   const maps = maps0.map((m) => els.find((e) => e.id === m.id));
   const mapEl = maps[0];
   const callouts = els.filter((e) => e.type === 'callout' && maps.some((m) => m.id === e.map));
   let headline = find((e) => e.startRole === 'headline');
   let description = find((e) => e.startRole === 'description');
-  // A warning's own name is its headline (bound to the alert: startList.js PROFILES headline).
+  // A warning's own name is its headline (bound to the alert: startList.js PROFILES headline); a
+  // forecast's title is the one you gave it (bound to the forecast).
   if (!headline && profile.headline === 'template') {
-    const t = find((e) => e.type === 'text' && e.source?.template === 'title' && !e.locked);
+    const t = find((e) => e.type === 'text' && (e.source?.template === 'title' || (forecast && e.source?.forecast === 'title')) && !e.locked);
     if (t) Object.assign((headline = t), { startRole: 'headline', hidden: false, startHidden: false });
   }
+  // (Words of a starting point a library design put away come back.)
+  for (const e of [headline, description]) if (e?.libHidden) Object.assign(e, { hidden: false, libHidden: false });
   const added = [];
   if (!headline) added.push((headline = newElement('text', { ...(ids.headline ? { id: ids.headline } : {}), name: 'Headline', startRole: 'headline', text: PLACEHOLDER.headline, box: { x: 0, y: 0, w: 100, h: 100 }, style: {} })));
   if (!description) added.push((description = newElement('text', { ...(ids.description ? { id: ids.description } : {}), name: 'Description', startRole: 'description', text: PLACEHOLDER.description, box: { x: 0, y: 0, w: 100, h: 100 }, style: {} })));
   // The template's own words and title band: hidden the first time (still bound, in Layers).
   if (first)
     for (const e of els) {
-      const words = e.type === 'text' && TEMPLATE_WORDS.includes(e.source?.template);
+      const words = e.type === 'text' && (TEMPLATE_WORDS.includes(e.source?.template) || (forecast && e.source?.forecast === 'subtitle'));
       const band = e.type === 'rect' && !e.decor && !e.locked && TEMPLATE_BANDS.includes(e.name);
       if ((words || band) && !e.hidden && e !== headline) Object.assign(e, { hidden: true, startHidden: true });
     }
@@ -124,8 +165,9 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
   // template did): a legend you showed yourself stays.
   const mustKey = profile.key === 'always';
   const legendIn = !!(legend && !legend.locked && (S.legend || mustKey));
-  // The design's keyed place: when it has no legend place, or the key carries a briefing's facts.
-  const keyedIn = legendIn && (!S.legend || briefing);
+  // The design's keyed place: when it has no legend place, or the key carries a briefing's facts
+  // or a forecast's heading and categories (more than a row of swatches).
+  const keyedIn = legendIn && (!S.legend || briefing || forecast);
   if (legend && !legend.locked) {
     if (legendIn && legend.startHidden) Object.assign(legend, { hidden: false, startHidden: false });
     else if (!legendIn && !legend.hidden && (first || legend.startPlaced)) Object.assign(legend, { hidden: true, startHidden: true, startPlaced: false });
@@ -150,14 +192,18 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
       if (!locks.colors && profile.basemap !== 'keep') m.map = { ...m.map, ...S.map.map };
     }
   for (const [el, key] of [[headline, 'headline'], [description, 'description'], [credit, 'credit']]) if (el && !el.locked) el.style = { ...el.style, ...styled(S[key]) };
-  if (legendIn) legend.style = { ...legend.style, ...styled(keyStyle) };
+  // (A forecast's key across its place: its own heading and categories in a row, whatever layout
+  // a design gave it before.)
+  if (legendIn) legend.style = { ...legend.style, ...styled(keyStyle), ...(forecast ? { layout: 'horizontal', padding: 0, fill: null } : {}) };
+  // A forecast's designation and times: the design's look (no earlier border, fill or pill unless it has one).
+  for (const [el, key] of [[times, 'times'], [badge, 'badge']]) if (el && !el.locked) el.style = { ...el.style, ...styled({ fill: null, border: null, borderW: 0, hug: 0, padding: 0, radius: 0, ...S[key] }), ...(key === 'times' ? { part: 'both' } : {}) };
   if (!keepBrand && brand.type === 'text') brand.style = { ...brand.style, ...styled(S.brand) };
 
   // Places, in every shape; the map framed on the weather in the design's room for it.
   const layoutIn = (f) => {
     const L = design.shapes[f];
     if (!keyedIn || !L.keyed) return { L, decor: L.decor || [] };
-    const K = keyedFor(L.keyed, keyStyle || {}, !briefing);
+    const K = keyedFor(L.keyed, keyStyle || {}, !briefing && !forecast);
     const decor = [...(L.decor || []).filter((d) => !K.decor.some((x) => x.name === d.name)), ...K.decor];
     return { L: { ...L, map: { ...L.map, box: K.map || L.map.box, room: K.room || L.map.room }, legend: K.key }, decor };
   };
@@ -173,6 +219,9 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
   }));
   for (const f of shapes) {
     const { L, decor: dec } = layoutIn(f);
+    const F = (forecast && L.fc) || {};
+    // The weather's room, clear of the forecast's designation and times.
+    const roomOf = (r) => clearOf(r, [F.badge, F.times]);
     const [W, H] = sizeIn(doc, f);
     if (f !== main) variants[f] = { ...(variants[f] || {}), size: [W, H], k: Math.min(W, H) / Math.min(W0, H0), boxes: { ...(variants[f]?.boxes || {}) }, views: { ...(variants[f]?.views || {}) } };
     const set = (el, b, page = false) => {
@@ -187,7 +236,7 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
       const panes = maps.length === 1 ? [L.map.box] : paneRects(L.map.box, maps.length);
       maps.forEach((m, i) => {
         const box = panes[i];
-        const room = maps.length === 1 ? L.map.room || box : box;
+        const room = roomOf(maps.length === 1 ? L.map.room || box : box);
         set(m, box);
         const ext0 = extentOf(m);
         // An image that is the map (Satellite) fills its room: cropped to it, never framed with
@@ -208,7 +257,7 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
         const cb = boxIn(doc, doc.elements.find((e) => e.id === c.id), f);
         const view = f === main ? maps[i].map.view : variants[f].views[maps[i].id];
         if (!old || !nb || !cb || !view) continue;
-        const room = maps.length === 1 ? L.map.room || nb : nb;
+        const room = roomOf(maps.length === 1 ? L.map.room || nb : nb);
         const k = clamp(Math.sqrt((nb.w * nb.h) / Math.max(1, old.w * old.h)), 0.6, 1.3);
         const w = Math.min(cb.w * k, room.w * 0.9);
         const h = Math.min(cb.h * k, room.h * 0.4);
@@ -216,7 +265,9 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
       }
     }
     set(headline, L.headline);
-    set(description, L.description);
+    set(description, F.description || L.description);
+    set(times, F.times);
+    set(badge, F.badge);
     if (legendIn) set(legend, L.legend);
     if (!keepBrand) set(brand, L.brand);
     set(credit, L.credit);
@@ -226,11 +277,12 @@ export function applyStart(doc, design, { weather = null, locks = {}, template =
   // Drawing order: background, cards, the maps and their callouts, shades over them, rules, the
   // design's words, then the rest of yours as it was (earlier decor that isn't locked goes: this
   // design's replaces it).
-  const gone = new Set(els.filter((e) => e.decor && !e.locked).map((e) => e.id));
+  // (An approved design's second part of the times goes too, unless the times are locked whole.)
+  const gone = new Set(els.filter((e) => !e.locked && (e.decor || (e.libraryPart && times && !times.locked))).map((e) => e.id));
   const under = decor.filter(({ d }) => !d.over && !d.line).map((x) => x.el);
   const over = decor.filter(({ d }) => d.over && !d.line).map((x) => x.el);
   const lines = decor.filter(({ d }) => d.line).map((x) => x.el);
-  const head = [bg, ...under, ...maps, ...over, ...callouts, ...lines, legendIn ? legend : null, headline, description, keepBrand ? null : brand, credit].filter(Boolean);
+  const head = [bg, ...under, ...maps, ...over, ...callouts, ...lines, legendIn ? legend : null, headline, description, times, badge, keepBrand ? null : brand, credit].filter(Boolean);
   const used = new Set(head.map((e) => e.id));
   const rest = [...els, ...added].filter((e) => !used.has(e.id) && !gone.has(e.id));
   for (const f of Object.keys(variants)) if (variants[f]?.boxes) for (const id of gone) delete variants[f].boxes[id];

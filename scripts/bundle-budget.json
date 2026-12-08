@@ -2,7 +2,7 @@
   "about": "Minified bytes per JavaScript chunk name (chunks sharing a name, such as the two radar decoder workers, are added together) (scripts/check-bundle.mjs). Set December 6, 2026 at about 5% over the sizes built from 01d025e. Raise one only on purpose, saying why in the commit.",
   "chunks": {
     "maplibre-gl": 1160000,
-    "Studio": 1010000,
+    "Studio": 1000000,
     "maplibre-gl-worker": 547000,
     "index": 492000,
     "leaflet-src": 158000,
@@ -14,7 +14,7 @@
     "record": 39000,
     "worker": 47000,
     "RemixPanel": 110000,
-    "starts": 45000
+    "starts": 70000
   },
   "otherMax": 30000,
   "totalMax": 3960000
