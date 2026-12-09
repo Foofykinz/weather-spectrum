@@ -90,6 +90,8 @@ import Section from '../components/studio/Section';
 import Timeline from '../components/studio/Timeline';
 import ProjectsPanel from '../components/studio/ProjectsPanel';
 import { putProject, getProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
+import { readGalleryPiece } from '../studio/galleryPiece';
+import { fetchBuffered } from '../utils/fetchTimeout.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, trimHistory } from '../studio/undoHistory';
 import { overBudget, audioBytes, imageBytes, AUDIO_BUDGET, IMAGE_BUDGET } from '../studio/budget';
 import useForecast from '../components/studio/forecast/useForecast';
@@ -2283,7 +2285,8 @@ function StudioEditor({ initial = null }) {
     },
     pin: (el) => {
       const s0 = statState(el);
-      const data = pinData(el.data, s0, s0.result?.provenance?.version || statIndex.current?.version || 'unknown');
+      // (A county source's version is its own: an outlook's issue time, else the day it was read. Never the records'.)
+      const data = pinData(el.data, s0, s0.result?.source ? s0.result.provenance.version || `read ${s0.result.provenance.updated}` : s0.result?.provenance?.version || statIndex.current?.version || 'unknown');
       if (!data) return;
       markUser();
       compEditor.actions.update(el.id, { data });
@@ -2367,7 +2370,10 @@ function StudioEditor({ initial = null }) {
   useEffect(() => {
     const tp = video?.parts;
     const doc = compRef.current;
-    if (!tp || !doc?.elements.some((e) => (e.type === 'callout' && e.source?.template === 'callout') || e.dataColor)) return;
+    // Only a piece that has callouts at all: a statistics or replay piece (no callout list, e.g. the
+    // template shown before a saved piece opens) never deletes yours.
+    if (!tp || !Array.isArray(tp.callouts)) return;
+    if (!doc?.elements.some((e) => (e.type === 'callout' && e.source?.template === 'callout') || e.dataColor)) return;
     const now = (tp.callouts || []).filter((c) => c.text);
     const patches = {};
     const gone = [];
@@ -2844,7 +2850,7 @@ function StudioEditor({ initial = null }) {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id, over = null) => { const d = over || remixShown.current?.doc || compRef.current; const c = d.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); if (!c) return null; drawingDoc.current = d === compRef.current ? null : d; try { return boundText(c); } finally { drawingDoc.current = null; } }, remixBaseDoc: () => remixBase().doc, statOf: (id) => { const el = compRef.current.elements.find((e) => e.id === id); const s0 = el ? statState(el) : null; return s0 && { status: s0.status, why: s0.why || null, source: s0.result?.source || null, about: s0.result?.measure.about || null, total: s0.result?.total?.value ?? null, rows: (s0.result?.allRows || s0.result?.rows || []).map((r) => [r.key, r.status, r.text]), paths: s0.result?.paths?.length || 0 }; } }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id, over = null) => { const d = over || remixShown.current?.doc || compRef.current; const c = d.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); if (!c) return null; drawingDoc.current = d === compRef.current ? null : d; try { return boundText(c); } finally { drawingDoc.current = null; } }, remixBaseDoc: () => remixBase().doc, snapshot: () => decodeSnapshot(snapRef.current.entry), statOf: (id) => { const el = compRef.current.elements.find((e) => e.id === id); const s0 = el ? statState(el) : null; return s0 && { status: s0.status, why: s0.why || null, source: s0.result?.source || null, about: s0.result?.measure.about || null, total: s0.result?.total?.value ?? null, rows: (s0.result?.allRows || s0.result?.rows || []).map((r) => [r.key, r.status, r.text]), paths: s0.result?.paths?.length || 0 }; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -3942,8 +3948,36 @@ function StudioEditor({ initial = null }) {
   // about first, and an open project is saved and left as it is (never turned into the new piece).
   const [showHome, setShowHome] = useState(false);
   const [quick, setQuick] = useState(() => initial?.from === 'radar'); // the quick bar for a warning from the radar
+  // A finished gallery design (galleryPiece.js): read from the site, opened as a new untitled piece.
+  // Only the last example asked for opens (two quick clicks never open the older one last).
+  const pieceAsked = useRef(0);
+  const openGalleryPiece = async (url) => {
+    const mine = ++pieceAsked.current;
+    setMessage('Opening the example…');
+    let text;
+    try {
+      const res = await fetchBuffered(url, { timeout: 20000 });
+      if (!res.ok) throw new Error(String(res.status));
+      text = await res.text();
+    } catch {
+      if (mine === pieceAsked.current) setMessage("This example couldn't be loaded. Check the connection and try again.");
+      return undefined;
+    }
+    if (mine !== pieceAsked.current) return undefined;
+    const got = readGalleryPiece(text, SNAPSHOT_VERSION);
+    if (got.error) return setMessage(got.error);
+    return beforeReplacing(() => {
+      newProject();
+      resetHistory();
+      applySnapshot(migrateSnapshot(got.state), true);
+      settled();
+      setTime(0);
+      setMessage(`An example, opened as a new untitled piece. ${got.data} Every part is yours to edit; the example itself is never changed.`);
+    }, 'new');
+  };
   const applyRecipe = (r) => {
     setShowHome(false);
+    if (r.piece) return openGalleryPiece(r.piece);
     if (r.project) return beforeReplacing(() => (r.edition ? newEdition(r.project) : openProject(r.project)), 'open');
     if (!r.template && !r.studio && !r.thumb) return undefined;
     const go = () => {
@@ -4051,6 +4085,7 @@ function StudioEditor({ initial = null }) {
   useEffect(() => {
     if (initialDone.current || !initial) return;
     initialDone.current = true;
+    if (initial.piece) return void openGalleryPiece(initial.piece); // a finished gallery design: the whole piece
     if (initial.data && !initial.project) applyDataSettings(initial.data); // (a gallery video: its storm day, year or date)
     if (initial.project) (initial.edition ? newEdition : openProject)(initial.project);
     else if (initial.thumb) pick('thumb');
@@ -8209,7 +8244,9 @@ export default function Studio() {
       <Suspense fallback={<div className="min-h-[60vh] bg-slate-950" />}>
         <StudioHome
           onStart={(r) => {
-            setRecipe(r);
+            // A finished design opens whole; its template is not started first (that start would
+            // otherwise land after the piece and replace it).
+            setRecipe(r?.piece ? { piece: r.piece } : r);
             setEntered(true);
           }}
         />

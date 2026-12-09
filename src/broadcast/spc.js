@@ -79,7 +79,11 @@ async function layer(day, kind, at) {
   if (!at) return getJson(`${BASE}/day${day}otlk_${kind}.lyr.geojson`, gatewayOutlook(day, kind));
   for (const name of archiveNames(day, at)) {
     const j = await getJson(`${BASE}/${name}_${kind}.lyr.geojson`);
-    if (j?.features) return j;
+    // An archive file can hold a later issuance than its name says (the 2000 file of Dec 10, 2021 is the
+    // 01Z outlook, issued 23:08Z): one issued after `at` wasn't in effect then, so the next older is read.
+    const p = j?.features?.[0]?.properties;
+    const issued = p ? when(p.ISSUE_ISO, p.ISSUE) : null;
+    if (j?.features && !(issued && issued.getTime() > at.getTime())) return j;
   }
   return null;
 }

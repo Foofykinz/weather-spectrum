@@ -8,13 +8,13 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 | L2 | "Layers and transparency" controls | Done, committed (aa81b83) |
 | L3 | Ten new starting points | Done, committed (b6e8ac0) |
 | L4 | Remix with sixteen | Committed (cf88adc) |
-| L5a | State map with your choice of data | Done (this commit) |
+| L5a | State map with your choice of data | Committed (2e061cb), pushed |
 | L5 | Element library | Committed (40e4180) |
-| L6 | Inspiration gallery | Not started |
+| L6 | Inspiration gallery | Done (this commit) |
 | L7 | Misleading-export warnings | Not started |
 | L8 | Verification | Not started |
 
-Nothing in this plan is pushed or deployed.
+L1-L5a are pushed (2e061cb, 2026-12-09). Nothing is deployed.
 
 ## L1: layered map engine
 
@@ -198,6 +198,34 @@ Built as other data for the statistics map, not a new element. The map already f
   - Clicking a county on the map to set its value (it's set from a list).
   - A colored badge in the county table's rows.
 
-## Next: L6
+## L6: Inspiration gallery
 
-- The inspiration gallery, then L7 (non-blocking misleading-export warnings) and L8 (verification).
+- **Finished designs** (`gallery.js` kind `'piece'`): seven whole Studio pieces, each saved as a file in the site (`public/studio/gallery/<id>.json` plus a 480 px `.webp` picture). They show on the home screen under a new filter, "Finished designs", and each card states its data and date.
+  - Four tornado path designs: Editorial (May 6, 2024, 4:5), Technical (April 27, 2011, 1:1), Almanac (December 10, 2021, 9:16) and Geographic (April 27, 2024, 16:9).
+  - Three county maps (L5a), each with its values kept:
+    - Oklahoma's highest surveyed rating by county, April 27-28, 2024, with the paths, a count banner and a county table (4:5).
+    - Oklahoma's tornado warnings by county, same days (1:1).
+    - Kentucky's SPC Day 1 categories, the 1630Z issuance of December 10, 2021 (issued 16:18Z), with a findings card (4:5).
+  - Every one was made in Studio by `scripts/e2e/make-gallery-pieces.mjs` (definitions in `scripts/e2e/gallery-pieces.mjs`). Each was built from the real archives, then inspected at full size.
+- **Opening one** (`src/studio/galleryPiece.js`, `openGalleryPiece` in Studio):
+  - It opens as a new, untitled piece in the shape it was made in, with every element editable. The example file is never changed.
+  - The file is checked before use: format, version, size (3 MB at most), and snapshot shape.
+  - Sound and brand kit are taken out. A piece that needs a picture from the maker's browser is refused.
+  - Reading the file has a 20 s timeout. Only the last example asked for opens.
+  - It works both from the home screen on arrival and from Home inside the editor.
+- **Defects found and fixed on the way:**
+  - SPC archive (`src/broadcast/spc.js`, `layer()`), confirmed defect: an archive file whose own issue time is later than the time asked for is now skipped. The December 10, 2021 `_2000` file actually holds the 01Z outlook, issued 23:08Z.
+  - Template callouts (Studio), confirmed defect: the callout sync read a statistics or replay piece (which has no callout list) as "the data has no callouts" and deleted a tornado path piece's callout. That happened when a saved or gallery piece opened while a statistics template was showing. It now acts only on pieces that have a callout list.
+  - Keeping a county map's values dropped its total's label (`slimResult`), so a findings card said "Total". Fixed.
+  - The pinned version for county sources showed the records' version instead of the source's own. Fixed.
+  - Parts bound to a map added a second, unpinned credit line. Fixed.
+- **Tests:**
+  - New `test-gallery` (16, no network): reading and refusing piece files, and every shipped piece opens, migrates, credits its data, has no placeholder, keeps its county values, has its map for every bound part, and has its picture.
+  - New browser suite `gallery-open` (53): every piece opened from "Finished designs" as a person would. Each must open with every element, untitled, in its shape, with its data ready, nothing loading, its credit drawn, and be editable without the example changing. One is saved as an image. A file that isn't a piece is refused.
+- **Not done:**
+  - Video pieces stay as they were (the existing gallery videos, opened from their recipes).
+  - The pieces' pictures are regenerated only by running the script again.
+
+## Next: L7
+
+- Non-blocking misleading-export warnings, then L8 (verification).

@@ -10,6 +10,11 @@
 //   (public/examples/studio). Their weather is from the day they were made; opening one starts
 //   the same template with today's data (or, for your own forecasts, an empty map to draw on).
 //
+// - kind 'piece': a finished design (plan L6), built in Studio by scripts/e2e/make-gallery-pieces.mjs
+//   from archived data on fixed past dates and saved whole (src/studio/galleryPiece.js). Opening one
+//   gives that exact piece, every part editable, as a new untitled piece. `source` says what the
+//   data is and when (the file's own credit says the same).
+//
 // No values here are typed in by hand: what a statistics picture shows comes from the records.
 
 export const GALLERY_DIR = '/studio/gallery';
@@ -30,14 +35,26 @@ export const TECHNIQUES = {
   scenes: 'Scenes and camera moves: each scene can be reordered, trimmed or given its own start and end view.',
   script: 'Script and captions written from the data: edit any line and its captions follow.',
   motion: 'Motion: elements come in and go out with the motion you pick, previewed on the canvas.',
+  start: 'A starting point: one of the sixteen designs, laid out for this weather in every shape. Remix shows the others.',
+  county: "A state, county by county: the counties shaded from official data you choose (warnings, reports, surveys, an outlook), its table, banner and card bound to the map.",
+  kept: 'Kept values: the numbers are kept as they were read, with when, so the example always shows the same weather.',
 };
 
 const stats = (id, title, recipe, techniques, blurb) => ({ id, kind: 'stats', title, blurb, recipe, techniques, preview: `${GALLERY_DIR}/${id}.webp` });
 // still: where in the video (0 to 1) the card's picture is taken.
 const video = (id, title, recipe, techniques, blurb, still = 0.5) => ({ id, kind: 'video', title, blurb, recipe, techniques, preview: `${GALLERY_DIR}/${id}.webp`, video: `${GALLERY_DIR}/${id}.mp4`, still });
 const sample = (id, title, recipe, techniques, blurb, file, note) => ({ id, kind: 'sample', title, blurb, recipe, techniques, preview: `${S}/${file}.webp`, note });
+// template: what it was made from (for "Starts from"); source: the data and its date.
+const piece = (id, title, template, techniques, blurb, source) => ({ id, kind: 'piece', title, blurb, recipe: { piece: `${GALLERY_DIR}/${id}.json`, template }, techniques, preview: `${GALLERY_DIR}/${id}.webp`, source });
 
 export const GALLERY = [
+  piece('county-surveys-ok', 'Where the tornadoes were', 'sBlank', ['county', 'kept', 'parts'], "Oklahoma's counties by their highest surveyed rating, with the paths, a count banner and a county table.", 'NWS damage surveys, storm days April 27-28, 2024 (preliminary when kept).'),
+  piece('tracks-editorial', 'Editorial tornado paths', 'bTracks', ['start', 'shapes', 'parts'], 'A magazine page: a serif headline, a narrow column and the paths laid out on the land.', 'SPC tornado record and NWS damage surveys, May 6, 2024.'),
+  piece('county-outlook-ky', 'The risk, county by county', 'sBlank', ['county', 'kept', 'cards'], "Kentucky's counties by SPC's highest category over any part of each, with a card counting the highest.", 'SPC Day 1 convective outlook issued 16:18Z, December 10, 2021.'),
+  piece('tracks-technical', 'Technical plate', 'bTracks', ['start', 'shapes'], 'A scientific plate: the map as a measured figure with a ruled column of facts.', 'SPC tornado record and NWS damage surveys, April 27, 2011.'),
+  piece('county-warnings-ok', 'Tornado warnings by county', 'sBlank', ['county', 'kept'], 'How many times each Oklahoma county was named in a tornado warning over two storm days.', 'NWS tornado warnings (VTEC archive, via the Iowa Environmental Mesonet), April 27-28, 2024.'),
+  piece('tracks-retro', 'Almanac tornado paths', 'bTracks', ['start', 'shapes'], 'A vintage almanac plate for a vertical story: double rules, a slab headline, a sepia map.', 'SPC tornado record and NWS damage surveys, December 10, 2021.'),
+  piece('tracks-geographic', 'Geographic tornado paths', 'bTracks', ['start', 'shapes'], 'The land full frame for a landscape slide, its edges sinking into the dark.', 'SPC tornado record and NWS damage surveys, April 27, 2024.'),
   stats('months-cinematic', 'Cinematic tornado season', { template: 'sMonths', theme: 'cinematic', format: '4x5', year: 2024 }, ['style', 'bound', 'chart'], 'Each month of 2024 by rating, in the Dark cinematic style.'),
   stats('hail-editorial', 'Magazine hail record map', { template: 'sHail', theme: 'editorial', format: '4x5', year: 2024 }, ['style', 'statemap', 'bound'], 'The largest hailstone reported in each state, as an editorial infographic.'),
   stats('strongest-social', 'Bold strongest-tornado map', { template: 'sStrongest', theme: 'social', format: '1x1', year: 2024 }, ['style', 'statemap', 'shapes'], 'The highest rating in every state, made for a square social post.'),

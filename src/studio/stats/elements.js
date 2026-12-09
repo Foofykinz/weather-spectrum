@@ -172,9 +172,9 @@ export const pieceTheme = (doc) => doc.elements.find((e) => isStat(e) && e.style
 // references to loaded records; the rows carry their record references).
 export function slimResult(r) {
   if (!r) return null;
-  const { q, rows, allRows, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts } = r;
+  const { q, rows, allRows, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts, totalLabel } = r;
   // (A county source's own parts, county.js: its classes, survey paths and tally, kept too.)
-  return JSON.parse(JSON.stringify({ q, rows, allRows: allRows && allRows !== rows ? allRows : undefined, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts }));
+  return JSON.parse(JSON.stringify({ q, rows, allRows: allRows && allRows !== rows ? allRows : undefined, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts, totalLabel }));
 }
 export function pinData(data, state, version, at = Date.now()) {
   if (state?.status !== 'ready') return null;
@@ -191,7 +191,8 @@ export function statCredit(items) {
   for (const { el, state } of items) {
     if (state?.status !== 'ready') continue;
     const p = state.result.provenance;
-    const pin = el.data?.mode === 'pinned' && el.data.pinned;
+    // (A part bound to a map is kept or live as its map is: the state says which.)
+    const pin = state.pinned || (el.data?.mode === 'pinned' && el.data.pinned);
     const said = p.status === 'preliminary' ? `preliminary and incomplete, as of ${p.updated}` : p.status === 'issued' ? `issued ${p.updated}` : p.status === 'yours' ? 'set by you' : p.status === 'final' && state.result.source ? `read ${p.updated}` : `${p.status}, updated ${p.updated}`;
     const line = p.status === 'yours' ? `Values set by you, not an official product${pin ? ` (kept ${new Date(pin.at).toISOString().slice(0, 10)})` : ''}` : `${p.source} (${said}${pin ? `; values kept ${new Date(pin.at).toISOString().slice(0, 10)}, data version ${pin.version}` : ''})`;
     if (!seen.has(line)) {

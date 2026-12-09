@@ -89,12 +89,13 @@ const QUESTIONS = [
 
 const GALLERY_FILTERS = [
   ['all', 'Everything'],
+  ['designs', 'Finished designs'],
   ['stats', 'Statistics and history'],
   ['live', 'Breaking and official'],
   ['own', 'Your own forecasts'],
   ['video', 'Videos'],
 ];
-const galleryGroup = (g) => (g.kind === 'video' ? 'video' : g.kind === 'stats' ? 'stats' : TEMPLATES.find((x) => x.id === g.recipe.template)?.group === 'forecast' ? 'own' : 'live');
+const galleryGroup = (g) => (g.kind === 'piece' ? 'designs' : g.kind === 'video' ? 'video' : g.kind === 'stats' ? 'stats' : TEMPLATES.find((x) => x.id === g.recipe.template)?.group === 'forecast' ? 'own' : 'live');
 
 function Preview({ src, alt, className = '' }) {
   const [bad, setBad] = useState(false);
@@ -129,13 +130,16 @@ function GalleryCard({ g, onStart }) {
           <h3 className="text-sm font-semibold text-white">{g.title}</h3>
           <p className="text-xs leading-snug text-slate-400">{g.blurb}</p>
           {g.note && <p className="mt-1 text-[11px] leading-snug text-amber-200/80">{g.note}</p>}
+          {g.source && <p className="mt-1 text-[11px] leading-snug text-slate-500">Data: {g.source}</p>}
         </div>
         {how && (
           <ul className="space-y-1 rounded-lg bg-slate-950/70 p-2 text-[11px] leading-snug text-slate-300">
             {g.techniques.map((t) => (
               <li key={t}>{TECHNIQUES[t]}</li>
             ))}
-            <li className="text-slate-500">Starts from: {labelOf(g.recipe.template)}. Opens as a new, untitled piece; this example is never changed.</li>
+            <li className="text-slate-500">
+              {g.kind === 'piece' ? `Made in Studio from ${labelOf(g.recipe.template)}, saved whole. Opens as this exact piece, new and untitled; this example is never changed.` : `Starts from: ${labelOf(g.recipe.template)}. Opens as a new, untitled piece; this example is never changed.`}
+            </li>
             {g.video && <li className="text-slate-500">Saved with Studio&apos;s Save video, then made smaller for this page (Studio saves full size).</li>}
           </ul>
         )}
