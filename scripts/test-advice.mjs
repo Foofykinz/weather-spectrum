@@ -90,6 +90,16 @@ test('a map whose layers need a key (Studio says which): warned; satellite alone
   assert.deepEqual(kinds(doc(radarMap(), t), needsKey), ['legend']);
   assert.deepEqual(kinds(doc(radarMap({ map: { view: { w: -100, e: -90, s: 30, n: 40 }, basemap: 'plain', layers: [{ ref: 'satellite' }] } }), t), needsKey), []);
 });
+test("a second map of the same data (a design's closer view) is read with the first map's key", () => {
+  const t = text('May 6, 2024');
+  const key = newElement('legend', { source: { map: 'm1' } });
+  const closer = (layers) => newElement('map', { id: 'm2', name: 'Closer view', map: { view: { w: -96, e: -94, s: 34, n: 36 }, basemap: 'plain', layers } });
+  assert.deepEqual(kinds(doc(radarMap(), key, closer([{ ref: 'radar' }]), t), needsKey), [], 'same data as the keyed map');
+  const a = exportAdvice(doc(radarMap(), key, closer([{ ref: 'radar' }, { ref: 'lightning' }]), t), needsKey);
+  assert.deepEqual(a.map((x) => [x.kind, x.id]), [['legend', 'm2']], 'data the keyed map does not show still needs its key');
+  assert.deepEqual(kinds(doc(radarMap(), closer([{ ref: 'radar' }]), t), needsKey), ['legend', 'legend'], 'no key anywhere: both said');
+  assert.deepEqual(kinds(doc(radarMap({ hidden: true }), key, closer([{ ref: 'radar' }]), t), needsKey), ['legend'], 'a hidden keyed map vouches for nothing');
+});
 
 console.log('Placeholders');
 test("an element still showing the sample words it came with: warned; once changed: not", () => {

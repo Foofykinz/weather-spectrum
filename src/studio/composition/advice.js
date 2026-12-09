@@ -84,9 +84,17 @@ export function exportAdvice(doc, { wordsOf = () => null, mapNeedsKey = () => fa
 
   // Keys: every map showing colored data has a key made for it.
   const keyed = new Set(els.filter((e) => e.type === 'legend' && e.source?.map).map((e) => e.source.map));
+  // A second map of the same data (a design's closer view, a copy of the map) is read with the
+  // first one's key: the same data, the same colors. Its layers must all be on a keyed map.
+  const layerKey = (l) => (l.template ? `t${l.pane ?? ''}` : l.forecast ? 'f' : l.ref ? `r:${l.ref}` : null);
+  const keyedData = new Set(els.filter((e) => e.type === 'map' && keyed.has(e.id)).flatMap((e) => (e.map?.layers || []).map(layerKey).filter(Boolean)));
+  const sameAsKeyed = (m) => {
+    const ks = (m.map?.layers || []).map(layerKey).filter(Boolean);
+    return ks.length > 0 && ks.every((k) => keyedData.has(k));
+  };
   for (const m of els) {
     const needs = m.type === 'statmap' || (m.type === 'map' && mapNeedsKey(m));
-    if (!needs || keyed.has(m.id)) continue;
+    if (!needs || keyed.has(m.id) || (m.type === 'map' && sameAsKeyed(m))) continue;
     out.push({ id: m.id, kind: 'legend', message: `${m.name || (m.type === 'statmap' ? 'The statistics map' : 'The map')} shows colored data with no key. Add its legend (Elements) so the colors can be read.` });
   }
 
