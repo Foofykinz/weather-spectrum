@@ -147,7 +147,10 @@ try {
   ok('SPC outlook reference: loads (or says why not)', fine('spc-cat-1', /Storm Prediction Center day 1 convective outlook|day 1 outlook has/), said('spc-cat-1'));
   // The satellite image is drawn: the map with it and without it differ at most sampled points.
   // (Not a brightness threshold: GeoColor is dark at dusk and at night, and that's still imagery.)
-  const sample = `(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); const out = []; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; out.push(d[0] + d[1] + d[2]); } return out; })()`;
+  // (Color, not brightness: clear-sky GeoColor land over the map's own land imagery can be as bright
+  // and only a different color; summing the channels counted 45 of 100 such points as unchanged on a
+  // clear December 9 morning, when 86 of 100 differed by eye and by channel.)
+  const sample = `(() => { const g = document.querySelector('canvas[aria-label^="Forecast map"]').getContext('2d'); const out = []; for (let x = 100; x < 1000; x += 90) for (let y = 300; y < 900; y += 60) { const d = g.getImageData(x, y, 1, 1).data; out.push([d[0], d[1], d[2]]); } return out; })()`;
   const setSat = (on) => b.eval(`(() => { const d = __fx.getDoc(); __fx.setDoc({ ...d, refs: d.refs.map(r => r.id === 'satellite' ? { ...r, on: ${on} } : r) }); })()`);
   await b.sleep(3000);
   const withSat = await b.eval(sample);
@@ -156,7 +159,7 @@ try {
   const withoutSat = await b.eval(sample);
   await setSat(true);
   await b.sleep(3000);
-  const differ = withSat.filter((v, i) => Math.abs(v - withoutSat[i]) > 30).length;
+  const differ = withSat.filter((v, i) => v.reduce((t, c, j) => t + Math.abs(c - withoutSat[i][j]), 0) > 30).length;
   const satLoaded = !!refState.satellite.credit;
   ok('satellite imagery shows under the forecast', !satLoaded || differ >= withSat.length * 0.6, `${differ} of ${withSat.length} sampled points change when it's turned off${satLoaded ? '' : ' (not loaded: ' + said('satellite') + ')'}`);
   await saveCanvas('m4-refs.png');
