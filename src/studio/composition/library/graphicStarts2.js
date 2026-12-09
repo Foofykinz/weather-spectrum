@@ -210,7 +210,7 @@ const infographic = {
       wf: { total: { x: 720, y: 376, w: 290, h: 100 }, words: T(720, 478, 290, 16, 1), description: T(720, 514, 290, 20, 8, 1.4), times: T(720, 760, 290, 18, 5, 1.35) },
     },
     '9x16': {
-      brand: T(60, 1800, 560, 16), headline: T(40, 170, 1000, 80, 2, 1.02), description: T(50, 470, 980, 24, 7, 1.4), credit: T(720, 1300, 290, 16, 8, 1.3),
+      brand: T(50, 117, 540, 16), headline: T(40, 170, 1000, 80, 2, 1.02), description: T(50, 470, 980, 24, 7, 1.4), credit: T(720, 1300, 290, 16, 8, 1.3),
       map: { box: { x: 40, y: 750, w: 630, h: 740 }, room: inCircle({ x: 40, y: 750, w: 630, h: 740 }), fill: 0.94 },
       decor: [rect('Head block', { x: 0, y: 0, w: 1080, h: 400 }, { fill: N.block }, false), mod('Fact module', { x: 30, y: 430, w: 1020, h: 300 }), rect('Module tab', { x: 50, y: 446, w: 48, h: 6 }, { fill: N.tab, radius: 3 }), mod('Side module', { x: 690, y: 750, w: 350, h: 740 }), rect('Side tab', { x: 720, y: 766, w: 48, h: 6 }, { fill: N.tab, radius: 3 })],
       keyed: { anchor: 'top', key: { x: 70, y: 1540, w: 940, h: 100 }, room: inCircle({ x: 40, y: 750, w: 630, h: 740 }), decor: [keyMod({ x: 40, y: 1520, w: 1000, h: 140 })] },
