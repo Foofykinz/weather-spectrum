@@ -7,9 +7,9 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 | L1 | Layered map engine | Done, committed (67e25ef) |
 | L2 | "Layers and transparency" controls | Done, committed (aa81b83) |
 | L3 | Ten new starting points | Done, committed (b6e8ac0) |
-| L4 | Remix with sixteen | Done (this commit) |
+| L4 | Remix with sixteen | Committed (cf88adc) |
 | L5a | State map with your choice of data | Planned (after L4, owner 2026-12-08) |
-| L5 | Element library | Not started |
+| L5 | Element library | Done (this commit) |
 | L6 | Inspiration gallery | Not started |
 | L7 | Misleading-export warnings | Not started |
 | L8 | Verification | Not started |
@@ -130,7 +130,31 @@ Nothing in this plan is pushed or deployed.
   Library drawers (`studio-home` "Properties opens at half height with the whole design above it",
   failing since before L1). The room above the drawer was a fixed guess at the header's height; it is
   now measured. `studio-home` 50/50; drag up/down checked by touch in Chrome's phone emulation.
+- **Remix proof**: `remix-proof` 94/94 after the L4 changes.
 
-## Next: L5
+## L5: Element library
 
-- The element library with previews, then L5a (the state map with your choice of data).
+- **22 new pieces** (presets.js), each a real picture drawn by the canvas's own renderer:
+  - Headlines: kicker and headline, on a band, editorial serif, Impact capitals, two-tone.
+  - Gradients: shades from the top, bottom and side, accent wash, gradient bar.
+  - Annotations: circle and note, numbered marker, note card, bent arrow, dashed arrow.
+  - Broadcast: ticker bar, corner name.
+  - Maps: round map.
+  - Keys: key in a card, key in a strip.
+- **Groups in a fixed order**: words first (Text, Headlines), then design pieces, then what carries data (Weather data, Maps, Statistics).
+- **Keys read the graphic's own key**: the map's legend, or the template's key when it has one. They are unavailable (with the reason) on a graphic without a key. Their library picture is gray stand-ins, never colors that could pass for data.
+- **Replace**: with one plain design piece selected (text, shape, line or group; not a map, key, credit, data value or anything locked), any design piece can take its place:
+  - It keeps the old piece's place, width and drawing order.
+  - It keeps your words, the biggest words into the biggest text, so a headline is never dropped for its kicker.
+  - It is one undo step.
+  - Maps, keys and data can't replace anything.
+- **Previews**: pieces in web fonts (Anton, Playfair) load the font and redraw. Shades are shown on a lighter ground, since dark-to-clear on the dark tile was invisible.
+- **Tests**:
+  - `test-composition` gains five tests: Replace for a text and for a piece; what can be replaced; one step in the same drawing place; fewer lines keep the biggest words; keys bound and pictured gray.
+  - New browser suite `element-library` (25 checks): group order, every new picture visible, insert as a selected editable group, Replace keeps words and undoes in one step, fonts drawn, key in a card reads the key.
+  - Changed: `stats-studio` counted the Statistics tiles by `closest('div')`, which now lands on each tile's own wrapper (added for its Replace button). It now counts the Add buttons under the group's heading. Same check, 14 pieces; not loosened.
+  - Run: `test-all` (17/17); browser `composition-b`, `composition-c`, `composition-f`, `stats-studio`, `studio-qa`, `element-library`, all passing.
+
+## Next: L5a
+
+- The state map with your choice of data, then L6 (inspiration gallery).

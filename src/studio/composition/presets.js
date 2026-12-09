@@ -7,7 +7,7 @@
 // No DOM: tested in Node (scripts/test-composition.mjs).
 
 import { newElement, newId } from './document.js';
-import { selectionBounds } from './geometry.js';
+import { selectionBounds, scaleMembers } from './geometry.js';
 import { REGIONS } from '../forecast/model.js';
 import { STAT_PRESETS, statPresetElements } from '../stats/elements.js';
 
@@ -37,6 +37,30 @@ export const PRESETS = [
   { id: 'mapPair', group: 'Maps', label: 'Two maps side by side', blurb: 'Compare two regions or products' },
   { id: 'mapFour', group: 'Maps', label: 'Four maps', blurb: 'Four panels in a grid' },
   { id: 'mapInset', group: 'Maps', label: 'Region with a local inset', blurb: 'A big map and a close-up' },
+  { id: 'mapRound', group: 'Maps', label: 'Round map', blurb: 'A map in a circle, its credit under it' },
+  // Headlines: the same words, set five ways (Replace swaps one for another and keeps your words).
+  { id: 'headlineKicker', group: 'Headlines', label: 'Kicker and headline', blurb: 'A small label over a big title' },
+  { id: 'headlineBand', group: 'Headlines', label: 'Headline on a band', blurb: 'White words on your accent, edge to edge' },
+  { id: 'headlineSerif', group: 'Headlines', label: 'Editorial headline', blurb: 'A serif title, a rule and a deck' },
+  { id: 'headlineImpact', group: 'Headlines', label: 'Impact headline', blurb: 'Huge condensed capitals' },
+  { id: 'headlineTwoTone', group: 'Headlines', label: 'Two-tone headline', blurb: 'Two lines, the second in your accent' },
+  // Keys: another place for the map's own key (it reads the map: its colors are the data's).
+  { id: 'keyCard', group: 'Keys', label: 'Key in a card', blurb: "The map's key on a dark card", needs: 'key' },
+  { id: 'keyStrip', group: 'Keys', label: 'Key in a strip', blurb: "The map's key across the bottom", needs: 'key' },
+  // Gradients: shades and washes (behind words; over a map they dim the weather, so mind where they sit).
+  { id: 'scrimTop', group: 'Gradients', label: 'Shade from the top', blurb: 'Dark to clear, for words at the top' },
+  { id: 'scrimBottom', group: 'Gradients', label: 'Shade from the bottom', blurb: 'Dark to clear, for words at the foot' },
+  { id: 'scrimSide', group: 'Gradients', label: 'Shade from the side', blurb: 'Dark to clear, for a column of words' },
+  { id: 'accentWash', group: 'Gradients', label: 'Accent wash', blurb: 'Your accent fading across a panel' },
+  { id: 'gradientBar', group: 'Gradients', label: 'Gradient bar', blurb: 'A thin bar from your accent to clear' },
+  // Annotations: pointing things out (place them yourself: they say what you type).
+  { id: 'ringNote', group: 'Annotations', label: 'Circle and note', blurb: 'A ring around something, with words' },
+  { id: 'numbered', group: 'Annotations', label: 'Numbered marker', blurb: 'A number in a dot, with a label' },
+  { id: 'noteCard', group: 'Annotations', label: 'Note card', blurb: 'A short title and a few words' },
+  { id: 'bentArrow', group: 'Annotations', label: 'Bent arrow', blurb: 'An arrow with a corner in it' },
+  { id: 'dashedArrow', group: 'Annotations', label: 'Dashed arrow', blurb: 'A dashed line with an arrowhead' },
+  { id: 'ticker', group: 'Broadcast', label: 'Ticker bar', blurb: 'A label and a line of words at the foot' },
+  { id: 'cornerBug', group: 'Broadcast', label: 'Corner name', blurb: 'Your name or site in a corner' },
   // Statistics from the historical records (stats/elements.js): in the piece's design preset.
   ...STAT_PRESETS,
 ];
@@ -216,10 +240,191 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', vie
       inset[0].style = { ...inset[0].style, stroke: '#ffffff', strokeW: 4 * u };
       return [...big, ...inset];
     }
+    case 'mapRound': {
+      const d = Math.round(Math.min(w, h) * 0.62);
+      const box = { x: cx(d), y: cy(d) - 30 * u, w: d, h: d };
+      const [map, credit] = mapWithCredit(box, REGIONS[0].box, { u, name: 'Round map' });
+      map.style = { ...map.style, radius: 0, stroke: null, strokeW: 0, mask: 'circle' };
+      credit.box = { x: box.x, y: box.y + d + 14 * u, w: d, h: 40 * u };
+      credit.style = { ...credit.style, align: 'center', radius: 8 * u };
+      return [map, credit];
+    }
+    case 'headlineKicker': {
+      const x = cx(920 * u);
+      const y = cy(220 * u);
+      return grouped('Kicker and headline', [
+        T('KICKER', { x, y, w: 920 * u, h: 48 * u }, { size: 28 * u, weight: 800, color: accent, align: 'left', letterSpacing: 4 * u, fit: 'shrink', padding: 0 }),
+        T('Headline here', { x, y: y + 56 * u, w: 920 * u, h: 164 * u }, { size: 84 * u, weight: 900, align: 'left', valign: 'top', lineHeight: 1.02, fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'headlineBand': {
+      const y = cy(170 * u);
+      return grouped('Headline on a band', [
+        newElement('rect', { name: 'Band', box: { x: 0, y, w, h: 170 * u }, style: { fill: accent, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+        T('Headline here', { x: 48 * u, y: y + 20 * u, w: w - 96 * u, h: 130 * u }, { size: 80 * u, weight: 900, color: '#ffffff', align: 'left', fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'headlineSerif': {
+      const x = cx(900 * u);
+      const y = cy(300 * u);
+      return grouped('Editorial headline', [
+        T('Headline here', { x, y, w: 900 * u, h: 170 * u }, { font: 'playfair', size: 84 * u, weight: 800, align: 'left', valign: 'top', lineHeight: 1.04, fit: 'shrink', padding: 0 }),
+        newElement('line', { name: 'Rule', box: { x, y: y + 190 * u, w: 120 * u, h: 0 }, points: [[0, 0], [1, 0]], style: { stroke: accent, strokeW: 4 * u, head: 'none', tail: 'none', shadow: false } }),
+        T('Description here', { x, y: y + 214 * u, w: 900 * u, h: 86 * u }, { font: 'playfair', size: 32 * u, weight: 400, color: '#cbd5e1', align: 'left', valign: 'top', lineHeight: 1.35, fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'headlineImpact':
+      return [T('HEADLINE HERE', { x: cx(980 * u), y: cy(300 * u), w: 980 * u, h: 300 * u }, { font: 'anton', size: 150 * u, weight: 400, align: 'left', valign: 'top', lineHeight: 0.95, fit: 'shrink', padding: 0 })];
+    case 'headlineTwoTone': {
+      const x = cx(920 * u);
+      const y = cy(220 * u);
+      return grouped('Two-tone headline', [
+        T('First line', { x, y, w: 920 * u, h: 110 * u }, { size: 88 * u, weight: 900, align: 'left', fit: 'shrink', padding: 0 }),
+        T('second line', { x, y: y + 110 * u, w: 920 * u, h: 110 * u }, { size: 88 * u, weight: 900, color: accent, align: 'left', fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'keyCard':
+    case 'keyStrip': {
+      // source: set where it's added (the piece's own key: Studio copies its binding); none here.
+      // (The card is a shape of its own under the key: a template's key draws only its swatches.)
+      const card = id === 'keyCard';
+      const box = card ? { x: cx(680 * u), y: h - 200 * u, w: 680 * u, h: 120 * u } : { x: 0, y: h - 120 * u, w, h: 96 * u };
+      const pad = 16 * u;
+      return grouped(card ? 'Key in a card' : 'Key in a strip', [
+        newElement('rect', { name: card ? 'Card' : 'Strip', box, style: { fill: card ? 'rgba(8,12,22,0.88)' : 'rgba(8,12,22,0.94)', stroke: null, strokeW: 0, radius: card ? 18 * u : 0, shadow: card } }),
+        newElement('legend', { name: 'Key', source: null, box: { x: box.x + pad, y: box.y + pad / 2, w: box.w - 2 * pad, h: box.h - pad }, style: { size: 26, scale: u, color: '#ffffff', ownColor: true, fill: null, layout: 'horizontal' } }),
+      ]);
+    }
+    case 'scrimTop':
+    case 'scrimBottom':
+    case 'scrimSide': {
+      const dark = 'rgba(2,6,16,0.85)';
+      const clear = 'rgba(2,6,16,0)';
+      const box = id === 'scrimSide' ? { x: 0, y: 0, w: Math.round(w * 0.5), h } : { x: 0, y: id === 'scrimTop' ? 0 : Math.round(h * 0.6), w, h: Math.round(h * 0.4) };
+      const angle = id === 'scrimSide' ? 0 : 90;
+      const stops = id === 'scrimBottom' ? [[0, clear], [1, dark]] : [[0, dark], [1, clear]];
+      const name = { scrimTop: 'Shade from the top', scrimBottom: 'Shade from the bottom', scrimSide: 'Shade from the side' }[id];
+      return [newElement('rect', { name, box, style: { fill: null, gradient: { angle, stops }, stroke: null, strokeW: 0, radius: 0, shadow: false } })];
+    }
+    case 'accentWash':
+      return [newElement('rect', { name: 'Accent wash', box: { x: cx(800 * u), y: cy(500 * u), w: 800 * u, h: 500 * u }, style: { fill: null, gradient: { angle: 45, stops: [[0, accent], [1, 'rgba(8,12,22,0)']] }, stroke: null, strokeW: 0, radius: 28 * u, shadow: false } })];
+    case 'gradientBar':
+      return [newElement('rect', { name: 'Gradient bar', box: { x: cx(800 * u), y: cy(12 * u), w: 800 * u, h: 12 * u }, style: { fill: null, gradient: { angle: 0, stops: [[0, accent], [1, 'rgba(255,255,255,0)']] }, stroke: null, strokeW: 0, radius: 6 * u, shadow: false } })];
+    case 'ringNote': {
+      const r = 220 * u;
+      const x = cx(r) - 160 * u;
+      const y = cy(r);
+      return grouped('Circle and note', [
+        newElement('ellipse', { name: 'Ring', box: { x, y, w: r, h: r }, style: { fill: null, stroke: accent, strokeW: 8 * u, shadow: true } }),
+        newElement('line', { name: 'Leader', box: { x: x + r, y: y + r / 2, w: 90 * u, h: 0 }, points: [[0, 0], [1, 0]], style: { stroke: accent, strokeW: 5 * u, head: 'none', tail: 'none', shadow: true } }),
+        T('What to look at', { x: x + r + 100 * u, y: y + r / 2 - 50 * u, w: 340 * u, h: 100 * u }, { size: 38 * u, weight: 800, align: 'left', fit: 'shrink', padding: 0, shadow: true }),
+      ]);
+    }
+    case 'numbered': {
+      const d = 96 * u;
+      const x = cx(d + 380 * u);
+      const y = cy(d);
+      return grouped('Numbered marker', [
+        newElement('ellipse', { name: 'Dot', box: { x, y, w: d, h: d }, style: { fill: accent, stroke: '#ffffff', strokeW: 4 * u, shadow: true } }),
+        T('1', { x, y, w: d, h: d }, { size: 56 * u, weight: 900, color: '#ffffff', fit: 'shrink', padding: 8 * u }),
+        T('Your label', { x: x + d + 20 * u, y, w: 360 * u, h: d }, { size: 40 * u, weight: 800, align: 'left', fit: 'shrink', padding: 0, shadow: true }),
+      ]);
+    }
+    case 'noteCard': {
+      const bw = 560 * u;
+      const bh = 240 * u;
+      const x = cx(bw);
+      const y = cy(bh);
+      return grouped('Note card', [
+        newElement('rect', { name: 'Card', box: { x, y, w: bw, h: bh }, style: { fill: 'rgba(8,12,22,0.9)', stroke: 'rgba(255,255,255,0.12)', strokeW: 2 * u, radius: 18 * u, shadow: true } }),
+        newElement('rect', { name: 'Rule', box: { x, y, w: 10 * u, h: bh }, style: { fill: accent, stroke: null, strokeW: 0, radius: 5 * u, shadow: false } }),
+        T('Note', { x: x + 40 * u, y: y + 26 * u, w: bw - 70 * u, h: 56 * u }, { size: 40 * u, weight: 800, align: 'left', fit: 'shrink', padding: 0 }),
+        T('A few words about it', { x: x + 40 * u, y: y + 92 * u, w: bw - 70 * u, h: 120 * u }, { size: 30 * u, weight: 500, color: '#cbd5e1', align: 'left', valign: 'top', lineHeight: 1.3, fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'bentArrow':
+      return [newElement('line', { name: 'Bent arrow', box: { x: cx(360 * u), y: cy(240 * u), w: 360 * u, h: 240 * u }, points: [[0, 0], [0, 1], [1, 1]], style: { stroke: accent, strokeW: 12 * u, head: 'arrow', tail: 'none', shadow: true } })];
+    case 'dashedArrow':
+      return [newElement('line', { name: 'Dashed arrow', box: { x: cx(420 * u), y: cy(0), w: 420 * u, h: 0 }, points: [[0, 0], [1, 0]], style: { stroke: accent, strokeW: 10 * u, head: 'arrow', tail: 'none', dash: [2, 1.6], shadow: true } })];
+    case 'ticker': {
+      const bh = 84 * u;
+      const y = h - bh - 30 * u;
+      return grouped('Ticker bar', [
+        newElement('rect', { name: 'Bar', box: { x: 0, y, w, h: bh }, style: { fill: 'rgba(8,12,22,0.94)', stroke: null, strokeW: 0, radius: 0, shadow: true } }),
+        newElement('rect', { name: 'Label box', box: { x: 0, y, w: 240 * u, h: bh }, style: { fill: accent, stroke: null, strokeW: 0, radius: 0, shadow: false } }),
+        T('LABEL', { x: 0, y, w: 240 * u, h: bh }, { size: 34 * u, weight: 900, color: '#ffffff', letterSpacing: 2 * u, fit: 'shrink', padding: 12 * u }),
+        T('Your line of words here', { x: 264 * u, y, w: w - 290 * u, h: bh }, { size: 36 * u, weight: 700, align: 'left', fit: 'shrink', padding: 0 }),
+      ]);
+    }
+    case 'cornerBug':
+      return [T('YOUR NAME', { x: w - 380 * u, y: 36 * u, w: 340 * u, h: 64 * u }, { size: 26 * u, weight: 800, letterSpacing: 3 * u, fill: 'rgba(8,12,22,0.8)', radius: 32 * u, padding: 16 * u, fit: 'shrink' })];
     default: {
       const stat = statPresetElements(id, { w, h, theme, ...(year ? { year } : {}) });
       if (stat) return stat;
       throw new Error(`Unknown preset ${id}`);
     }
   }
+}
+
+// ---------- Replace: one piece swapped for another in its place, your words kept.
+// What can be replaced, and with what: plain design pieces (words, shapes, lines, groups of them),
+// never maps, keys, data, statistics, credits or times (they carry the weather or say where it's from).
+const PLAIN = new Set(['text', 'rect', 'ellipse', 'line', 'group']);
+const NOT_REPLACERS = new Set(['forecastMap', 'map', 'mapPair', 'mapFour', 'mapInset', 'mapRound', 'keyCard', 'keyStrip', 'dataWarnings', 'dataRisk', 'dataTornado', 'dataCityHigh', 'dataHighs']);
+export const canReplaceWith = (id) => PRESETS.some((p) => p.id === id && p.group !== 'Statistics') && !NOT_REPLACERS.has(id);
+// old: the selected piece, top first, then its members (in the shape shown, with their boxes).
+export const canBeReplaced = (old) => old.length > 0 && !old[0].locked && old.every((e) => PLAIN.has(e.type) && !e.source && !e.bind && !e.startRole && !e.decor);
+
+const readingOrder = (els) => els.slice().sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+
+// -> the new piece's elements, in the old one's place: a single text takes the old text's box; a
+// piece takes the old one's width (between 0.35 and 2.5 times its own), centred on it, kept on the
+// frame. The old words go into the new piece's words in reading order (top to bottom, left to right).
+export function replacePlan(old, fresh, { w = 1080, h = 1350 } = {}) {
+  // Words pair by prominence: the biggest words you had go into the new piece's biggest text, and so on
+  // (ties in reading order), so a headline is never dropped for its kicker when the new piece has fewer lines.
+  const byProminence = (list) => readingOrder(list).map((e, i) => [e, i]).sort((a, b) => (b[0].style?.size || 0) - (a[0].style?.size || 0) || a[1] - b[1]).map(([e]) => e);
+  const oldTexts = byProminence(old.filter((e) => e.type === 'text' && String(e.text || '').trim()));
+  const tops = fresh.filter((e) => !e.parent || !fresh.some((x) => x.id === e.parent));
+  const parent = old[0].parent ?? null;
+  const scene = old[0].scene;
+  let out;
+  if (old.length === 1 && old[0].type === 'text' && fresh.length === 1 && fresh[0].type === 'text') {
+    out = [{ ...fresh[0], box: { ...old[0].box } }];
+  } else {
+    const B = old[0].type === 'group' ? old[0].box : selectionBounds(old);
+    const parts = fresh.filter((e) => e.type !== 'group');
+    const N = selectionBounds(parts);
+    const k = Math.max(0.35, Math.min(2.5, N.w > 0 ? B.w / N.w : 1));
+    let to = { x: B.x + B.w / 2 - (N.w * k) / 2, y: B.y + B.h / 2 - (N.h * k) / 2, w: N.w * k, h: N.h * k };
+    to = { ...to, x: Math.max(0, Math.min(w - to.w, to.x)), y: Math.max(0, Math.min(h - to.h, to.y)) };
+    const moved = scaleMembers(parts, N, to, true);
+    out = fresh.map((e) => (moved[e.id] ? { ...e, box: moved[e.id].box, ...(moved[e.id].style ? { style: { ...e.style, ...moved[e.id].style } } : {}) } : e));
+    const g = out.find((e) => e.type === 'group');
+    if (g) g.box = selectionBounds(out.filter((e) => e.parent === g.id));
+  }
+  byProminence(out.filter((e) => e.type === 'text')).forEach((t, i) => {
+    if (oldTexts[i]) t.text = oldTexts[i].text;
+  });
+  return out.map((e) => ({ ...e, ...(tops.some((t) => t.id === e.id) ? { parent } : {}), ...(scene ? { scene } : {}) }));
+}
+
+// The library's picture of a piece: the piece itself, except a key, which shows the map it reads
+// once added: its picture is a stand-in (gray swatches; never colors that could pass for data).
+export function previewElements(id, opts = {}) {
+  const els = presetElements(id, opts);
+  if (id !== 'keyCard' && id !== 'keyStrip') return els;
+  const k = els.find((e) => e.type === 'legend');
+  const b = k.box;
+  const u = (opts.w || 1080) / 1080;
+  const n = 5;
+  const sw = b.w / n;
+  const out = els.filter((e) => e.type === 'rect').map((e) => ({ ...e, parent: null }));
+  for (let i = 0; i < n; i++) {
+    const x = b.x + i * sw;
+    const gray = Math.round(90 + i * 30);
+    out.push(newElement('rect', { box: { x: x + 6 * u, y: b.y + b.h / 2 - 14 * u, w: 28 * u, h: 28 * u }, style: { fill: `rgb(${gray},${gray},${gray})`, stroke: null, strokeW: 0, radius: 4 * u, shadow: false } }));
+    out.push(newElement('text', { text: 'Key', box: { x: x + 40 * u, y: b.y, w: sw - 46 * u, h: b.h }, style: { size: 22 * u, weight: 600, color: '#cbd5e1', align: 'left', fit: 'shrink', padding: 0, shadow: false } }));
+  }
+  return out;
 }

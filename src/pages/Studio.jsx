@@ -51,7 +51,7 @@ import { Inspector, LayerList, MapSection } from '../components/studio/compositi
 import InlineText, { inlineEditable } from '../components/studio/composition/InlineText';
 import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
-import { presetElements } from '../studio/composition/presets';
+import { presetElements, replacePlan, canBeReplaced } from '../studio/composition/presets';
 import { createStatsStore } from '../studio/stats/store';
 import { loadEvents, paintEvents, drawEventKeys, eventWords, eventProblem } from '../studio/stats/events';
 import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
@@ -1468,18 +1468,22 @@ function StudioEditor({ initial = null }) {
     return { ...doc, canvas: { ...doc.canvas, format: shapeNow.current, w, h }, variants: {}, elements: doc.elements.map((e) => (e.type === 'template' ? { ...e, box: { x: 0, y: 0, w, h } } : e)) };
   };
   // Adds elements placed in the shape being shown (and selects them).
-  const addElements = (els) => {
+  // New elements made in the shape shown, as the document keeps them (its own shape's boxes; the
+  // shape shown keeps the exact ones).
+  const placeNew = (els) => {
     const doc = rebased(compRef.current);
     if (doc !== compRef.current) compRef.current = doc;
-    let list = els;
-    if (shapeNow.current !== doc.canvas.format) {
-      // Made in another shape than the composition's own: that shape keeps the exact box; the others get it mapped.
-      const here = sizeIn(doc, shapeNow.current);
-      list = els.map((e) => ({ ...e, box: mapBox(e.box, here, [doc.canvas.w, doc.canvas.h], e.type) }));
-      let d = doc;
-      for (const e of els) d = { ...d, variants: { ...d.variants, [shapeNow.current]: { size: here, boxes: { ...(d.variants?.[shapeNow.current]?.boxes || {}), [e.id]: e.box } } } };
-      compRef.current = d;
-    }
+    if (shapeNow.current === doc.canvas.format) return els;
+    // Made in another shape than the composition's own: that shape keeps the exact box; the others get it mapped.
+    const here = sizeIn(doc, shapeNow.current);
+    const list = els.map((e) => ({ ...e, box: mapBox(e.box, here, [doc.canvas.w, doc.canvas.h], e.type) }));
+    let d = doc;
+    for (const e of els) d = { ...d, variants: { ...d.variants, [shapeNow.current]: { size: here, boxes: { ...(d.variants?.[shapeNow.current]?.boxes || {}), [e.id]: e.box } } } };
+    compRef.current = d;
+    return list;
+  };
+  const addElements = (els) => {
+    let list = placeNew(els);
     // Weather values and tables come with one shared, required "Data sources" credit.
     const bound = list.some((e) => e.type === 'value' || e.type === 'table' || isStat(e));
     if (bound && !compRef.current.elements.some((e) => e.type === 'credit' && e.source?.data)) {
@@ -6493,8 +6497,45 @@ function StudioEditor({ initial = null }) {
     return { doc: { ...cur, kind: 'graphic', canvas: { ...cur.canvas, format: gFormat, w: L.fw, h: L.fh, background: { type: 'solid', color: style.bg || '#0b1220' } }, variants, elements: [...parts, ...mine] }, message: 'Every part of this briefing is now an element. Callouts keep pointing at their places as the map moves. Undo (Ctrl+Z) puts the template back.' };
   };
   // A library design piece, sized for this canvas, in your accent color.
+  // The piece's own key (a template's legend, or a custom forecast's): what a key piece shows again.
+  // (A template that draws its own key: its swatches, read the same way; source { template }.)
+  const ownKey = () => {
+    const el = compRef.current.elements.find((e) => e.type === 'legend' && (e.source?.template || e.source?.forecast) && e.source?.map);
+    if (el) return el;
+    const tp = !video?.forecast && templateShown() ? video?.parts : null;
+    return tp && (tp.kind === 'briefing' || tp.legendItems?.length) ? { source: { template: true } } : null;
+  };
+  // The one piece selected that Replace can swap (presets.js canBeReplaced), with its members, as shown.
+  const replaceable = () => {
+    if (selIds.length !== 1) return null;
+    const els = compEditor.view();
+    const top = els.find((e) => e.id === selIds[0]);
+    if (!top) return null;
+    const ids = new Set([top.id]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const e of els) if (e.parent && ids.has(e.parent) && !ids.has(e.id)) ids.add(e.id), (grew = true);
+    }
+    const old = [top, ...els.filter((e) => ids.has(e.id) && e.id !== top.id)];
+    return canBeReplaced(old) ? old : null;
+  };
+  const replacePreset = (id) => {
+    const old = replaceable();
+    if (!old) return;
+    const [w, h] = [canvas.current.width, canvas.current.height];
+    const fresh = presetElements(id, { w, h, accent: style.accent || T.accentSolid });
+    const planned = replacePlan(old, fresh, { w, h });
+    markUser();
+    compEditor.actions.replace([old[0].id], adopt(placeNew(planned)));
+  };
   const addPreset = (id) => {
     const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null, theme: pieceTheme(compRef.current) || 'broadcast', year: statsApi.finalYear() });
+    if (id === 'keyCard' || id === 'keyStrip') {
+      // Another place for the piece's own key: it reads the same map (its colors are the data's).
+      const key = ownKey();
+      if (!key) return setMessage('A key piece shows the key of a graphic whose map has one.');
+      els.find((e) => e.type === 'legend').source = { ...key.source };
+    }
     if (id === 'forecastMap') {
       if (!isForecast || !fx.doc) return setMessage('Your forecast on a map is added from Custom forecasts.');
       // An independent forecast always says what it is and when it's valid: once in the piece, wherever you put them.
@@ -7414,6 +7455,12 @@ function StudioEditor({ initial = null }) {
                 })()}
                 addBlocked={addBlocked}
                 onAddPreset={addPreset}
+                onReplacePreset={replacePreset}
+                replaceName={(() => {
+                  const old = replaceable();
+                  return old ? `"${old[0].name || (old[0].type === 'text' ? 'the text' : 'the selected piece')}"` : null;
+                })()}
+                hasKey={!!ownKey()}
                 inForecast={isForecast && !!fx.doc}
                 designs={designs}
                 media={mediaList}

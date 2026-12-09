@@ -1,9 +1,32 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PRESETS, presetElements } from '../../../studio/composition/presets';
+import { PRESETS, previewElements, canReplaceWith } from '../../../studio/composition/presets';
 import { newComposition } from '../../../studio/composition/document';
 import { selectionBounds } from '../../../studio/composition/geometry';
 import { createRenderContext, renderComposition } from '../../../studio/composition/render';
 import { getMedia } from '../../../studio/audio';
+import { FONTS as POST_FONTS, loadFont } from '../../../radar/post';
+import { STAT_FONTS, MORE_FONTS } from '../../../studio/stats/fonts';
+
+// The fonts a piece's picture is drawn in: the same list and loader as the canvas, so a
+// headline in Anton previews in Anton (drawn once in the fallback, then again when it's in).
+const PREVIEW_FONTS = [...POST_FONTS, ...STAT_FONTS, ...MORE_FONTS];
+const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+const previewFamily = (id) => {
+  const def = PREVIEW_FONTS.find((f) => f.id === id);
+  return def ? `${def.head || def.body}, ${SYSTEM_FONT}` : SYSTEM_FONT;
+};
+const previewFontsLoading = new Map(); // font id -> promise; at most one per font in the lists above
+const previewFontsReady = (els) => {
+  const ids = [...new Set(els.map((e) => e.style?.font).filter(Boolean))];
+  return Promise.all(
+    ids.map((id) => {
+      const def = PREVIEW_FONTS.find((f) => f.id === id);
+      if (!def?.css) return true;
+      if (!previewFontsLoading.has(id)) previewFontsLoading.set(id, loadFont(def).catch(() => false));
+      return previewFontsLoading.get(id);
+    })
+  );
+};
 
 // A small picture of a file in the media library (pictures; a mark for videos and sound).
 function MediaThumb({ item }) {
@@ -35,7 +58,15 @@ function MediaThumb({ item }) {
 // changes as their records load.)
 function PresetPreview({ id, accent, stat = null }) {
   const ref = useRef(null);
-  const els0 = useMemo(() => presetElements(id, { w: 1080, h: 1350, accent, ...(stat ? { theme: stat.theme, year: stat.year } : {}) }), [id, accent, stat?.theme, stat?.year]);
+  const els0 = useMemo(() => previewElements(id, { w: 1080, h: 1350, accent, ...(stat ? { theme: stat.theme, year: stat.year } : {}) }), [id, accent, stat?.theme, stat?.year]);
+  const [fontsIn, setFontsIn] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    previewFontsReady(els0).then(() => alive && setFontsIn((n) => n + 1));
+    return () => {
+      alive = false;
+    };
+  }, [els0]);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
@@ -45,23 +76,26 @@ function PresetPreview({ id, accent, stat = null }) {
     const w = Math.max(40, b.w + pad * 2);
     const h = Math.max(40, b.h + pad * 2);
     const moved = els.map((e) => ({ ...e, box: { ...e.box, x: e.box.x - b.x + pad, y: e.box.y - b.y + pad } }));
-    const bg = stat?.bg || '#0b1220';
+    // Shades are dark-to-clear: on the dark tile they'd vanish, so they're shown over a lighter ground.
+    const bg = stat?.bg || (PRESETS.find((p) => p.id === id)?.group === 'Gradients' ? '#64748b' : '#0b1220');
     const doc = { ...newComposition({ size: [Math.round(w), Math.round(h)] }), canvas: { w: Math.round(w), h: Math.round(h), format: 'custom', background: { type: 'solid', color: bg } }, elements: moved };
     const k = Math.min(c.width / w, c.height / h);
     const off = document.createElement('canvas');
     off.width = Math.round(w);
     off.height = Math.round(h);
-    renderComposition(createRenderContext({ ctx: off.getContext('2d'), mode: 'export', resources: stat?.resources || {} }), doc);
+    renderComposition(createRenderContext({ ctx: off.getContext('2d'), mode: 'export', resources: { fontFamily: previewFamily, ...(stat?.resources || {}) } }), doc);
     const g = c.getContext('2d');
     g.fillStyle = bg;
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(off, (c.width - w * k) / 2, (c.height - h * k) / 2, w * k, h * k);
-  }, [els0, stat?.tick, stat?.bg]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [els0, stat?.tick, stat?.bg, fontsIn]); // eslint-disable-line react-hooks/exhaustive-deps
   return <canvas ref={ref} width={168} height={96} className="block h-12 w-[84px] shrink-0 rounded border border-slate-800" aria-hidden="true" />;
 }
 
 // stat: { theme, year, bg, resources, tick } for the statistics pieces' pictures.
-export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, whyNot = () => '', onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
+// replaceName: the selected piece that Replace would swap (null: nothing to replace). hasKey: the piece
+// has a key of its own, so a key piece can show it again.
+export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, onReplacePreset, replaceName = null, hasKey = false, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, whyNot = () => '', onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
   useEffect(() => {
     if (tab === 'media') onLoadMedia?.();
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -71,7 +105,10 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
   const [q, setQ] = useState('');
   const query = q.trim().toLowerCase();
   const presets = useMemo(() => PRESETS.filter((p) => !query || `${p.label} ${p.blurb} ${p.group}`.toLowerCase().includes(query)), [query]);
-  const groups = [...new Set(presets.map((p) => p.group))];
+  // Words first, then shapes and design pieces, then what carries weather and data.
+  const ORDER = ['Text', 'Headlines', 'Shapes', 'Gradients', 'Annotations', 'Broadcast', 'Cards', 'Keys', 'Weather data', 'Maps', 'Statistics'];
+  const rank = (g) => (ORDER.includes(g) ? ORDER.indexOf(g) : ORDER.length);
+  const groups = [...new Set(presets.map((p) => p.group))].sort((a, b) => rank(a) - rank(b));
   // Your saved designs that match, and the stock pieces: "nothing matches" only when neither does (QA ST-014).
   const myMatches = designs.filter((d) => !query || d.name.toLowerCase().includes(query));
   const clearSearch = () => setQ('');
@@ -102,6 +139,7 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
       {tab === 'elements' && (
         <div className="space-y-3 px-3 py-3">
           {addBlocked && <p className="text-[11px] text-slate-500">{addBlocked}</p>}
+          {replaceName && !addBlocked && <p className="text-[11px] leading-snug text-slate-400">Replace swaps {replaceName} for a piece below, in its place, with your words.</p>}
           {myMatches.length > 0 && (
             <div>
               <h3 className="pb-1 text-xs font-semibold text-slate-500">Yours</h3>
@@ -136,15 +174,27 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
               <div className="space-y-1">
                 {presets
                   .filter((p) => p.group === g)
-                  .map((p) => (
-                    <button key={p.id} type="button" disabled={!!addBlocked || (p.needs === 'forecast' && !inForecast)} onClick={() => onAddPreset(p.id)} className="flex w-full items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1 text-left hover:border-slate-700 hover:bg-slate-900 disabled:opacity-40" title={p.needs === 'forecast' && !inForecast ? `${p.label}: open Custom forecasts to use it` : `Add: ${p.label}`}>
-                      <PresetPreview id={p.id} accent={accent} stat={p.group === 'Statistics' ? stat : null} />
-                      <span className="min-w-0">
-                        <span className="block text-sm text-slate-200">{p.label}</span>
-                        <span className="block text-[11px] leading-snug text-slate-500">{p.blurb}</span>
-                      </span>
-                    </button>
-                  ))}
+                  .map((p) => {
+                    const off = (p.needs === 'forecast' && !inForecast) || (p.needs === 'key' && !hasKey);
+                    const why = p.needs === 'forecast' ? `${p.label}: open Custom forecasts to use it` : `${p.label}: for a graphic whose map has a key`;
+                    const swap = replaceName && onReplacePreset && canReplaceWith(p.id) && !addBlocked;
+                    return (
+                      <div key={p.id} className="flex items-center gap-1 rounded-md border border-transparent hover:border-slate-700 hover:bg-slate-900">
+                        <button type="button" disabled={!!addBlocked || off} onClick={() => onAddPreset(p.id)} className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-left disabled:opacity-40" title={off ? why : `Add: ${p.label}`}>
+                          <PresetPreview id={p.id} accent={accent} stat={p.group === 'Statistics' ? stat : null} />
+                          <span className="min-w-0">
+                            <span className="block text-sm text-slate-200">{p.label}</span>
+                            <span className="block text-[11px] leading-snug text-slate-500">{p.blurb}</span>
+                          </span>
+                        </button>
+                        {swap && (
+                          <button type="button" onClick={() => onReplacePreset(p.id)} className="mr-1 shrink-0 rounded border border-slate-700/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800" title={`Replace ${replaceName} with ${p.label} (your words are kept)`} aria-label={`Replace with ${p.label}`} data-replace={p.id}>
+                            Replace
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           ))}

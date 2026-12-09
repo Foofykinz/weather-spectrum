@@ -82,6 +82,16 @@ export function applyCommand(doc, cmd) {
       const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !ids.has(id))) }]));
       return { ...doc, elements: doc.elements.filter((e) => !ids.has(e.id)), variants };
     }
+    // One piece for another, in the same place in the drawing order (Undo brings the old one back).
+    case 'replace': {
+      const ids = withDescendants(doc, cmd.ids);
+      const at = doc.elements.findIndex((e) => ids.has(e.id));
+      if (at < 0 || !cmd.elements?.length) return doc;
+      const variants = Object.fromEntries(Object.entries(doc.variants || {}).map(([f, v]) => [f, { ...v, boxes: Object.fromEntries(Object.entries(v.boxes || {}).filter(([id]) => !ids.has(id))) }]));
+      const rest = doc.elements.filter((e) => !ids.has(e.id));
+      const before = doc.elements.slice(0, at).filter((e) => !ids.has(e.id)).length;
+      return { ...doc, elements: [...rest.slice(0, before), ...cmd.elements, ...rest.slice(before)], variants };
+    }
     case 'move': {
       if (!cmd.dx && !cmd.dy) return doc;
       const ids = withDescendants(doc, cmd.ids);

@@ -56,7 +56,8 @@ try {
   // ---------- The library's statistics pieces, drawn from the records.
   await clickText('[role=tab]', 'Elements');
   await b.waitFor(`[...document.querySelectorAll('h3')].some(x => x.textContent === 'Statistics')`, 10000).catch(() => {});
-  const n0 = await b.eval(`[...document.querySelectorAll('button')].filter(x => /^Add: /.test(x.title) && x.closest('div')?.previousElementSibling?.textContent === 'Statistics').length`);
+  // (Counted under the group's heading: since L5 each tile has its own wrapper, for its Replace button.)
+  const n0 = await b.eval(`(() => { const h = [...document.querySelectorAll('h3')].find(x => x.textContent === 'Statistics'); return h ? [...h.parentElement.querySelectorAll('button')].filter(x => /^Add: /.test(x.title)).length : 0; })()`);
   ok('the element library has a Statistics group of fourteen pieces', n0 === 14, String(n0));
   await b.sleep(6000);
   const thumbs = await b.eval(`[...document.querySelectorAll('button')].filter(x => x.title === 'Add: Map by state' || x.title === 'Add: Column chart').map(x => { const c = x.querySelector('canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; const seen = new Set(); for (let i = 0; i < d.length; i += 4 * 7) seen.add(d[i] >> 4 << 8 | d[i + 1] >> 4 << 4 | d[i + 2] >> 4); return seen.size; })`);

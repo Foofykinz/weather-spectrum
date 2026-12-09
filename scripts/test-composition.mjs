@@ -9,7 +9,7 @@ import { compositionFromSnapshot, toSnapshotV3, elementFromLayer } from '../src/
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, historyBytes, trimHistory } from '../src/studio/undoHistory.js';
 import { migrateSnapshot } from '../src/studio/projects.js';
 import { createCompositionEditor } from '../src/studio/composition/editor.js';
-import { PRESETS, presetElements } from '../src/studio/composition/presets.js';
+import { PRESETS, presetElements, replacePlan, canBeReplaced, canReplaceWith, previewElements } from '../src/studio/composition/presets.js';
 import { createMapData } from '../src/studio/composition/mapData.js';
 import { alphaOf, veils, veilBox } from '../src/studio/composition/veils.js';
 import { frameProblems, contrast, rgbaOf } from '../src/studio/composition/integrity.js';
@@ -605,6 +605,78 @@ test('customize layout: a forecast becomes editable parts, inside the canvas in 
     assert.deepEqual(map.box, { ...L.map });
     assert.ok(map.map.layers.some((l) => l.forecast) && map.map.layers.some((l) => l.ref === 'spc-cat-1') && !map.map.layers.some((l) => l.ref === 'radar')); // only what's in the image
     assert.deepEqual(map.map.view, doc.view);
+  }
+});
+// (Added 2026-12-08, element library L5: Replace, keys and their pictures.)
+test('Replace: a text for a text keeps its place and words; a piece for a piece keeps the words in reading order', () => {
+  const old = presetElements('headline', { w: 1080, h: 1350 });
+  old[0].text = 'Storms tonight';
+  old[0].box = { x: 60, y: 100, w: 700, h: 120 };
+  const one = replacePlan(old, presetElements('headlineImpact', { w: 1080, h: 1350 }), { w: 1080, h: 1350 });
+  assert.equal(one.length, 1);
+  assert.deepEqual(one[0].box, old[0].box);
+  assert.equal(one[0].text, 'Storms tonight');
+  assert.equal(one[0].style.font, 'anton');
+  // A lower third (headline, second line) into a note card (title, words): both kept, in order.
+  const lt = presetElements('lowerThird', { w: 1080, h: 1350 });
+  const words = lt.filter((e) => e.type === 'text');
+  words[0].text = 'Flooding in the valley';
+  words[1].text = 'Roads closed until morning';
+  const card = replacePlan(lt, presetElements('noteCard', { w: 1080, h: 1350 }), { w: 1080, h: 1350 });
+  const said = card.filter((e) => e.type === 'text').sort((a, b) => a.box.y - b.box.y).map((e) => e.text);
+  assert.deepEqual(said, ['Flooding in the valley', 'Roads closed until morning']);
+  const g = card.find((e) => e.type === 'group');
+  assert.ok(g && card.filter((e) => e.parent === g.id).length === card.length - 1, 'one group holding the rest');
+  for (const e of card) assert.ok(e.box.x >= -1 && e.box.y >= -1 && e.box.x + e.box.w <= 1081 && e.box.y + e.box.h <= 1351, `inside: ${JSON.stringify(e.box)}`);
+  // Centred on the old piece, about as wide.
+  const B = lt[0].box;
+  assert.ok(Math.abs(g.box.x + g.box.w / 2 - (B.x + B.w / 2)) < 2 && Math.abs(g.box.w - lt.find((e) => e.type === 'group').box.w) < 2);
+});
+test('Replace: into a piece with fewer lines, the biggest words are the ones kept (never the kicker over its headline)', () => {
+  const kh = presetElements('headlineKicker', { w: 1080, h: 1350 });
+  const texts = kh.filter((e) => e.type === 'text').sort((a, b) => (b.style.size || 0) - (a.style.size || 0));
+  texts[0].text = 'Storms this evening';
+  texts[1].text = 'TONIGHT';
+  const band = replacePlan(kh, presetElements('headlineBand', { w: 1080, h: 1350 }), { w: 1080, h: 1350 });
+  const said = band.filter((e) => e.type === 'text').map((e) => e.text);
+  assert.ok(said.includes('Storms this evening'), JSON.stringify(said));
+});
+test('Replace: only plain design pieces are swapped, and never for maps, keys or data', () => {
+  assert.ok(canBeReplaced(presetElements('headline', {})));
+  assert.ok(canBeReplaced(presetElements('lowerThird', {})));
+  assert.ok(!canBeReplaced(presetElements('map', {})), 'a map');
+  assert.ok(!canBeReplaced(presetElements('dataWarnings', {})), 'a value bound to data');
+  assert.ok(!canBeReplaced([newElement('credit', { text: 'Data: NOAA' })]), 'a credit');
+  assert.ok(!canBeReplaced([{ ...presetElements('headline', {})[0], locked: true }]), 'locked');
+  for (const id of ['map', 'mapRound', 'keyCard', 'dataHighs', 'statMap']) assert.ok(!canReplaceWith(id), id);
+  for (const id of ['headlineBand', 'scrimTop', 'noteCard', 'ticker']) assert.ok(canReplaceWith(id), id);
+});
+test('Replace: one step in the same drawing place, and Undo brings the old piece back', () => {
+  const base = applyCommand(newComposition({ format: '4x5' }), { type: 'add', elements: [newElement('rect', { id: 'under', box: { x: 0, y: 0, w: 10, h: 10 } }), ...presetElements('lowerThird', {}), newElement('rect', { id: 'over', box: { x: 0, y: 0, w: 10, h: 10 } })] });
+  const h = hostFor(base);
+  const lt = base.elements.filter((e) => e.type === 'group' || e.parent);
+  const fresh = replacePlan(lt, presetElements('ticker', {}), { w: 1080, h: 1350 });
+  h.ed.actions.replace([lt[0].id], fresh);
+  const doc = h.doc;
+  assert.equal(h.steps.length, 1, 'one step (one Undo)');
+  assert.deepEqual(checkComposition(doc), []);
+  assert.equal(doc.elements[0].id, 'under');
+  assert.equal(doc.elements[doc.elements.length - 1].id, 'over');
+  assert.ok(!doc.elements.some((e) => lt.some((x) => x.id === e.id)), 'the old piece is gone');
+  assert.equal(doc.elements.length, 2 + fresh.length);
+  assert.deepEqual(h.ed.state.sel, [fresh.find((e) => e.type === 'group').id]);
+});
+test('Keys: a key piece is bound where it is added, and its library picture shows no data colors', () => {
+  for (const id of ['keyCard', 'keyStrip']) {
+    const k = presetElements(id, {}).find((e) => e.type === 'legend');
+    assert.equal(k.source, null);
+    assert.equal(k.style.fill, null, 'its card is a shape of its own');
+    const pic = previewElements(id, {});
+    assert.ok(!pic.some((e) => e.type === 'legend'));
+    for (const e of pic.filter((x) => x.type === 'rect' && /^rgb\(/.test(x.style.fill || ''))) {
+      const [r, g, b] = e.style.fill.match(/\d+/g).map(Number);
+      assert.ok(r === g && g === b, `gray: ${e.style.fill}`);
+    }
   }
 });
 test('presets use your accent color and make new ids each time', () => {

@@ -464,6 +464,14 @@ export function createCompositionEditor(host) {
         const ids = st.sel.filter((id) => !locked.has(id));
         return ids.length ? run(doc, { type: 'updateMany', patches: Object.fromEntries(ids.map((id) => [id, patch])) }) : doc;
       }),
+    // One piece for another (presets.js replacePlan made the new one); the new piece comes selected.
+    replace: (ids, els) =>
+      apply((doc) => {
+        if (refuseLocked(doc, ids).length) return doc;
+        const next = run(doc, { type: 'replace', ids, elements: els });
+        if (next !== doc) st.sel = els.filter((e) => !els.some((x) => x.id === e.parent)).map((e) => e.id);
+        return next;
+      }),
     add: (els, select = true) =>
       apply((doc) => {
         const next = run(doc, { type: 'add', elements: els });
