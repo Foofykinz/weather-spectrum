@@ -226,6 +226,26 @@ Built as other data for the statistics map, not a new element. The map already f
   - Video pieces stay as they were (the existing gallery videos, opened from their recipes).
   - The pieces' pictures are regenerated only by running the script again.
 
+### December 9: the replays' frame check
+
+After L6, `tornado-replay` (3.31%) and `outbreak-replay` (3.95%) failed their "the file's frame matches the preview" check (limit 3%). Neither L6 nor the sixteen work caused it. The cause was found by running the check on older commits:
+
+| Commit | Result |
+|---|---|
+| f422285 | 1.17% |
+| e9260fb | 1.48% |
+| f619569 and every commit since | 3.31% |
+
+The app was right:
+- At full size the saved frame matches the preview to within 2.08%, H.264 included.
+- Both shrunk with the same filter, they are 0.93% apart.
+
+The test was wrong. It shrank the file with ffmpeg's area average and the preview with the browser's `drawImage`, and Chrome's resampling path for the preview changed (at f619569 it behaved close to nearest-pixel). That is the same thing remix-proof found and fixed in f619569.
+
+Both tests now shrink both pictures with ffmpeg. The limit is unchanged. `tornado-replay` also moves the timeline to the moment first, as `outbreak-replay` already did.
+
+Checked that the measure still catches a wrong frame: the right moment is 1.76%, 5.0 s against 6.5 s is 7.84%, and 2.0 s is 9.4%. After the change: outbreak-replay 37/37, tornado-replay 28/28.
+
 ## Next: L7
 
 - Non-blocking misleading-export warnings, then L8 (verification).

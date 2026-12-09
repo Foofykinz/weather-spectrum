@@ -170,16 +170,20 @@ try {
         await drawn(at);
         await b.sleep(500);
       }
-      const pv = await b.eval(`(() => { const c = document.querySelector('[aria-label="Preview"] canvas'); const o = document.createElement('canvas'); o.width = ${W}; o.height = ${H}; const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, ${W}, ${H}); return [...g.getImageData(0, 0, ${W}, ${H}).data]; })()`);
+      // Both pictures shrunk by the same filter (ffmpeg's area average). Shrinking the preview with
+      // the browser's drawImage measured Chrome's resampler instead: its path changes with how the
+      // canvas is backed, and read 3.3% apart on frames 0.9% apart (2026-12-09, as remix-proof found).
+      const png = Buffer.from((await b.eval(`document.querySelector('[aria-label="Preview"] canvas').toDataURL('image/png')`)).split(',')[1], 'base64');
+      const pv = execFileSync('ffmpeg', ['-v', 'error', '-i', '-', '-vf', `scale=${W}:${H}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { input: png, maxBuffer: 1 << 26 });
       let d = 0;
-      for (let i = 0, j = 0; i < fr.length; i += 3, j += 4) d += (Math.abs(fr[i] - pv[j]) + Math.abs(fr[i + 1] - pv[j + 1]) + Math.abs(fr[i + 2] - pv[j + 2])) / 3;
+      for (let i = 0; i < fr.length; i += 3) d += (Math.abs(fr[i] - pv[i]) + Math.abs(fr[i + 1] - pv[i + 1]) + Math.abs(fr[i + 2] - pv[i + 2])) / 3;
       d = (d / (W * H) / 255) * 100;
       ok(`the file's frame matches the preview at ${at} s (${d.toFixed(2)}% average difference)`, d < 3, String(d));
       // Both pictures kept when they differ, to see why (CI uploads the scratch folder's PNGs).
       if (d >= 3) {
         const toPng = (rgb, name) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${W}x${H}`, '-i', '-', `${OUT}/${name}.png`], { input: rgb });
         toPng(fr, 'frame-file');
-        toPng(Buffer.from(pv.filter((_, i) => i % 4 !== 3)), 'frame-preview');
+        toPng(pv, 'frame-preview');
         writeFileSync(`${OUT}/frame-diff.txt`, `${d}\n`);
       }
     }
