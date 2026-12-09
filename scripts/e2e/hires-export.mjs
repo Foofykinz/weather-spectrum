@@ -52,7 +52,15 @@ try {
     await b.sleep(500);
     // (A statistics piece counts as work: the unsaved-work guard asks first. Nothing here is kept.)
     await b.eval(`(() => { const x = [...document.querySelectorAll('[role=alertdialog] button')].find((e) => e.textContent.trim() === 'Discard changes'); x?.click(); return !!x; })()`);
-    await b.waitFor(`[...document.querySelectorAll('[data-export] button')].some((x) => x.textContent.trim() === 'Save image' && !x.disabled)`, 90000);
+    // Live data: on a day SPC draws no risk or threat area the piece says so and offers nothing to save.
+    // That's the honest result, not a failure of large images: the case is skipped, said aloud.
+    const ready = `[...document.querySelectorAll('[data-export] button')].some((x) => x.textContent.trim() === 'Save image' && !x.disabled)`;
+    const none = `/SPC shows no [a-z]+ threat area|No severe risk in this outlook/.test(document.body.innerText)`;
+    await b.waitFor(`${ready} || ${none}`, 90000);
+    if (!(await b.eval(ready)) && (await b.eval(none))) {
+      console.log(`(skipped: ${what}: today's live SPC outlook has no area to show, so there is nothing to save)`);
+      continue;
+    }
     await b.sleep(3000);
     const made = await b.eval(`window.__studio.video?.fileBase || ''`);
     ok(`${what}: the graphic is the one asked for (${made})`, made && made !== lastMade, made);

@@ -297,6 +297,29 @@ Fixed by moving code that Studio's main chunk doesn't need at first into chunks 
 
 Studio went from 1065.4 KB to 1010.3 KB, under its 1040 KB budget. The total budget was raised by 20 KB (4080 to 4100 KB; now 4087.5 KB) for the code L5-L7 added, with the reason recorded in `scripts/bundle-budget.json`. Tests after: 20 unit suites, and 9 browser suites covering those panels.
 
+### December 9: the full browser run
+
+- **Full dev browser run (5199): 54 of 56 suites passed.**
+  - **csp-report: 9 failures.** All of them come from the dev server's own inline react-refresh script, which the built site doesn't have. Against the built site (5200) it passes, 4 of 4.
+  - **hires-export: 2 failures**, investigated below.
+- **CI's offline browser set, replicated exactly:** the built test site (`VITE_E2E=1 VITE_DATA_GATEWAY=off`, `vite preview` on 5200) plus the dev server on 5199. **31 of 31 suites passed.**
+- **Unit suites:** 20 of 20 passed.
+
+#### hires-export
+
+- **"Timed out waiting for Save image" on the SPC threat briefing.** Same cause on later runs for the SPC outlook map.
+  - It is not a product defect. Today's live SPC outlook has general thunderstorms only.
+  - Studio correctly says "SPC shows no tornado threat area for today." and "No severe risk in this outlook (general thunderstorms only)." It offers nothing to save.
+  - The test assumed live SPC always has an area. It now reports those cases as **skipped, with the reason**, and goes on to the remaining cases. Before, the timeout ended the run.
+  - This is a test change: the intended behavior didn't change; the test was wrong about live data.
+  - This also explains the open finding from December 7.
+- **"Statistics chart: real extra detail 1.12x" against a limit of > 1.12.**
+  - The December 8 code (7c13f45), run on the same day and data, reads exactly 1.12 too. It is not a regression from this work.
+  - The large chart was inspected at full size: its text, hatching and bar edges are drawn at 2x.
+  - The measure is weak for this kind of piece. It sums neighbor differences, and a smoothly scaled-up wide edge keeps about the same sum, so a chart of flat bars can only gain from its text.
+  - **Left failing, not loosened.** A better sharpness measure (for example squared differences, which blur lowers) would need new limits for every case. That is a separate change.
+
 ## Next: L8
 
-- Verification: contact sheets, full browser run, parity, bundle budget, docs.
+- The rest of the verification: contact sheets, parity and docs.
+- The hires-export sharpness measure (above).
