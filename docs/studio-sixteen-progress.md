@@ -11,10 +11,10 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 | L5a | State map with your choice of data | Committed (2e061cb), pushed |
 | L5 | Element library | Committed (40e4180) |
 | L6 | Inspiration gallery | Committed (383b6ac), pushed |
-| L7 | Misleading-export warnings | Done (this commit) |
-| L8 | Verification | Not started |
+| L7 | Misleading-export warnings | Done (1eb62d0), pushed |
+| L8 | Verification | Done (see L8 below) |
 
-L1-L6 are pushed (00978c8, 2026-12-09). Nothing is deployed.
+L1-L7 are pushed (546c872, 2026-12-09; CI green). The L8 fixes after that are committed, not pushed. Nothing is deployed.
 
 ## L1: layered map engine
 
@@ -285,7 +285,9 @@ Checked that the measure still catches a wrong frame: the right moment is 1.76%,
   - Changed: `element-library` waits up to 15 s for the Anton font before checking it. It failed once under parallel load and passed alone twice.
 - **Not done:** the save panel lists the warnings; there is no prompt on pressing Save (by design: nothing interrupts saving).
 
-## L8 (in progress): bundle budget
+## L8: verification
+
+### Bundle budget
 
 CI's "Production build and bundle budget" job **failed on the two pushes of December 9** (2e061cb, 00978c8). Because of that, CI's browser suites were skipped. Studio was 1059.7 KB, then 1061.5 KB, against its budget of 1040 KB. The last green run was 7c13f45. This was missed when pushing: the local checks run did not include the build.
 
@@ -319,7 +321,40 @@ Studio went from 1065.4 KB to 1010.3 KB, under its 1040 KB budget. The total bud
   - The measure is weak for this kind of piece. It sums neighbor differences, and a smoothly scaled-up wide edge keeps about the same sum, so a chart of flat bars can only gain from its text.
   - **Left failing, not loosened.** A better sharpness measure (for example squared differences, which blur lowers) would need new limits for every case. That is a separate change.
 
-## Next: L8
+### Render parity
 
-- The rest of the verification: contact sheets, parity and docs.
-- The hires-export sharpness measure (above).
+`scripts/e2e/render-parity.mjs` against the pre-L1 reference (captured December 8 at 7c13f45): **48 of 48 renders at 0.000%**. These are three statistics videos at three moments each and three custom forecasts, in four shapes. Pieces made before this work draw exactly as they did.
+
+### Contact sheets
+
+- **Rendered:** all sixteen starting points in four shapes, in Chrome, on December 9 live data:
+  - Warnings & advisories (NWS flood warnings), Rain totals (WPC, Dec 9-12), Tornado tracks (preliminary NWS surveys, Dec 7): 192 renders;
+  - re-rendered after the fixes below: tracks (64), and rain, flooding rain risk and snow chances (192).
+- **Gallery:** the seven finished designs were checked as shipped.
+- **Flooding rain risk:** today WPC has no risk areas, and Studio says "WPC has no flooding rain risk areas for day 1."; there was nothing to render.
+- **Notes on every render:** no time notes and no save blocks. Sample-wording notes are expected, since starting points come with sample words.
+
+**Fixed from the sheets** (each with a test where the code allows one):
+
+| Found | Fix | Commit |
+|---|---|---|
+| Split raised "shows colored data with no key" on every graphic: its closer view is a second map of the same data | A map whose layers are all on a keyed map is read with that key. 4 new cases in test-advice. | e7e37ce |
+| Infographic 9:16: the brand was white on the light page, nearly invisible | In the dark head block beside the time tag, as in the other shapes | 7414912 |
+| Callouts shrank each time a design was switched, until their words overflowed (Infographic, Photographic, Retro, Luxury) | Sized from a fixed reference: the size before any design, or yours once resized. test-library fails without the fix and passes with it. | a8ee267 |
+| Rain totals, flooding rain risk and snow chances gave no weather extent, so designs framed the template's own view. In Geographic 9:16 the rain sat half under the title card. | Each gives its weather's extent (the camera's own minimum area); checked with fixture features in the browser (posts.js loads only under Vite) | fdb9740 |
+
+**Still weak (not fixed; taste or older):**
+- Photographic 16:9: the tracks callout draws at 14 px. Callouts are not required information.
+- Minimalist 9:16 (one of the six approved designs): the credit sits mid-frame above the map. This is left as approved; it is the owner's call.
+- Photographic with no photo, Infographic's empty side modules, Geographic's open map to the north: as noted at L3.
+- City names peek out from under a callout. This is older and minor.
+
+### Tests after the fixes
+
+- Unit: 20 of 20 suites.
+- Browser suites covering designs and notes (composition-a, composition-b, studio-qa, studio-home, render-overlap, element-library, gallery-open, export-advice): all pass. With the units, 28 of 28 suites.
+- Bundle: 4088.2 KB of 4100 KB; every chunk within its budget.
+
+## Next
+
+- The plan is complete. Open: a better sharpness measure for hires-export (statistics chart at 1.12, above), and the weak spots listed above.
