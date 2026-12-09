@@ -318,10 +318,17 @@ export function applyStart(doc, picked, { weather = null, locks = {}, template =
         const view = f === main ? maps[i].map.view : variants[f].views[maps[i].id];
         if (!old || !nb || !cb || !view) continue;
         const room = roomOf(maps.length === 1 ? L.map.room || nb : nb);
-        const k = clamp(Math.sqrt((nb.w * nb.h) / Math.max(1, old.w * old.h)), 0.6, 1.3);
-        const w = Math.min(cb.w * k, room.w * 0.9);
-        const h = Math.min(cb.h * k, room.h * 0.4);
+        // Sized from a fixed reference: its size beside its map before any design placed it, or
+        // yours once you resize it; never the last design's (trying designs one after another
+        // shrank it a little each time, until its words overflowed).
+        const last = c.startSize?.[f];
+        const mine = last && (Math.abs(cb.w - last.setW) > 1 || Math.abs(cb.h - last.setH) > 1);
+        const ref = last && !mine ? last : { w: cb.w, h: cb.h, a: old.w * old.h };
+        const k = clamp(Math.sqrt((nb.w * nb.h) / Math.max(1, ref.a)), 0.6, 1.3);
+        const w = Math.min(ref.w * k, room.w * 0.9);
+        const h = Math.min(ref.h * k, room.h * 0.4);
         set(c, calloutNear(c.at, view, nb, room, w, h) || { x: room.x + (room.w - w) / 2, y: room.y, w, h });
+        c.startSize = { ...(c.startSize || {}), [f]: { w: ref.w, h: ref.h, a: ref.a, setW: Math.round(w), setH: Math.round(h) } };
       }
     }
     set(headline, X.headline || L.headline);

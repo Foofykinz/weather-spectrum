@@ -529,6 +529,27 @@ test('starting points: a briefing (a warning): title band hidden, key and facts 
   }
 });
 
+test('starting points: a callout is the same size however many designs were tried before (it shrank each switch: L8 contact sheets, 2026-12-09); your own size is kept as its new reference', () => {
+  const size = (doc) => {
+    const c = doc.elements.find((e) => e.type === 'callout');
+    return Object.fromEntries(shapesOf(doc).map((f) => { const b = boxIn(doc, c, f); return [f, [Math.round(b.w), Math.round(b.h)]]; }));
+  };
+  for (const d of SEV) {
+    const fresh = size(applyStart(briefing(0), d, { template: 'bAlerts' }).doc);
+    let doc = briefing(0);
+    for (let i = 0; i < 3; i++) for (const o of SEV) doc = applyStart(doc, o, { template: 'bAlerts' }).doc;
+    assert.deepEqual(size(applyStart(doc, d, { template: 'bAlerts' }).doc), fresh, `${d.id}: after trying all the designs three times`);
+  }
+  // Resized by you (in the main shape): the next design starts from your size, not the original.
+  let doc = applyStart(briefing(0), SEV[0], { template: 'bAlerts' }).doc;
+  const c = doc.elements.find((e) => e.type === 'callout');
+  const main = doc.canvas.format;
+  const before = size(applyStart(doc, SEV[1], { template: 'bAlerts' }).doc)[main];
+  c.box = { ...c.box, w: c.box.w * 0.8, h: c.box.h * 0.8 };
+  const after = size(applyStart(doc, SEV[1], { template: 'bAlerts' }).doc)[main];
+  assert.ok(after[0] < before[0] - 2 && after[1] < before[1] - 1, `your smaller callout stays smaller (${before} -> ${after})`);
+});
+
 test('starting points: graphics that aren’t a warning keep the placeholders', () => {
   const { doc } = applyStart(briefing(0), SEV[0], { template: 'bTracks' });
   assert.equal(doc.elements.find((e) => e.startRole === 'headline').text, PLACEHOLDER.headline);
