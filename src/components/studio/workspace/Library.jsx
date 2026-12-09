@@ -95,7 +95,7 @@ function PresetPreview({ id, accent, stat = null }) {
 // stat: { theme, year, bg, resources, tick } for the statistics pieces' pictures.
 // replaceName: the selected piece that Replace would swap (null: nothing to replace). hasKey: the piece
 // has a key of its own, so a key piece can show it again.
-export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, onReplacePreset, replaceName = null, hasKey = false, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, whyNot = () => '', onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
+export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, onReplacePreset, replaceName = null, hasKey = false, hasStatMap = false, accent, addBlocked, onAddImage, onAddClip, canClip, assets = [], onReuseAsset, inForecast = false, designs = [], canApply = () => true, whyNot = () => '', onUseDesign, onDeleteDesign, media = null, onLoadMedia, onUseMedia, onRenameMedia, onDeleteMedia }) {
   useEffect(() => {
     if (tab === 'media') onLoadMedia?.();
   }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,8 +175,8 @@ export function Library({ stat = null, tab, setTab, templatesView, onAddPreset, 
                 {presets
                   .filter((p) => p.group === g)
                   .map((p) => {
-                    const off = (p.needs === 'forecast' && !inForecast) || (p.needs === 'key' && !hasKey);
-                    const why = p.needs === 'forecast' ? `${p.label}: open Custom forecasts to use it` : `${p.label}: for a graphic whose map has a key`;
+                    const off = (p.needs === 'forecast' && !inForecast) || (p.needs === 'key' && !hasKey) || (p.needs === 'statmap' && !hasStatMap);
+                    const why = p.needs === 'forecast' ? `${p.label}: open Custom forecasts to use it` : p.needs === 'statmap' ? `${p.label}: add a statistics map first` : `${p.label}: for a graphic whose map has a key`;
                     const swap = replaceName && onReplacePreset && canReplaceWith(p.id) && !addBlocked;
                     return (
                       <div key={p.id} className="flex items-center gap-1 rounded-md border border-transparent hover:border-slate-700 hover:bg-slate-900">

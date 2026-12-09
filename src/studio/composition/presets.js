@@ -81,7 +81,7 @@ const grouped = (name, members) => {
 
 // view: a starting lon/lat box for maps that follow something (your forecast's own view).
 // theme, year: a statistics piece's design preset and the year it starts on.
-export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', view = null, theme = 'broadcast', year } = {}) {
+export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', view = null, theme = 'broadcast', year, map = null } = {}) {
   const u = w / 1080; // sizes follow the canvas width
   const cx = (bw) => Math.round(w / 2 - bw / 2);
   const cy = (bh) => Math.round(h / 2 - bh / 2);
@@ -359,7 +359,7 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', vie
     case 'cornerBug':
       return [T('YOUR NAME', { x: w - 380 * u, y: 36 * u, w: 340 * u, h: 64 * u }, { size: 26 * u, weight: 800, letterSpacing: 3 * u, fill: 'rgba(8,12,22,0.8)', radius: 32 * u, padding: 16 * u, fit: 'shrink' })];
     default: {
-      const stat = statPresetElements(id, { w, h, theme, ...(year ? { year } : {}) });
+      const stat = statPresetElements(id, { w, h, theme, ...(year ? { year } : {}), ...(map ? { map } : {}) });
       if (stat) return stat;
       throw new Error(`Unknown preset ${id}`);
     }

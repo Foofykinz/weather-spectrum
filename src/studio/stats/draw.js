@@ -14,9 +14,10 @@
 // missing, unknown and zero are drawn differently and said in the legend.
 
 import { niceTicks, compact, classOf, quantileBreaks, equalBreaks, naturalBreaks, roundBreaks, classLabels, RAMPS, CATEGORICAL, rampColors, mix, inkOn, hexRgb } from './chartmath.js';
-import { projectRings, toPath, labelSpots, MAP_EXTENT, insetBoxes, partOf, ringsBox } from './geo.js';
+import { projectRings, toPath, labelSpots, MAP_EXTENT, insetBoxes, partOf, ringsBox, project } from './geo.js';
 import { combinedLabel, ratingLabel, unitLabel } from './catalog.js';
 import { unknownText } from './query.js';
+import { tallyWords } from './county.js';
 
 const FALLBACK = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 const fam = (env, id) => env.fontFamily?.(id) || FALLBACK;
@@ -148,6 +149,8 @@ function waiting(ctx, b, state, st, env, k) {
 // Short notes that travel with a value (the element's footnote, when "auto").
 export function shortNote(result) {
   if (!result?.provenance) return '';
+  // A county source (county.js): its time frame, and preliminary when it is.
+  if (result.source) return [result.provenance.when, result.provenance.status === 'preliminary' ? 'Preliminary' : result.provenance.status === 'yours' ? 'Your own values' : ''].filter(Boolean).join(' · ');
   const q = result.q;
   const out = [];
   const lim = result.provenance.limitations.join(' ');
@@ -786,8 +789,20 @@ export function mapScale(el, result) {
   // Under a size, speed or rating limit, "none" means none that qualify, not none at all.
   const limited = result?.q.min != null || result?.q.max != null;
   const noneText = limited ? { tornado: 'None this strong', hail: 'None this large', wind: 'None this fast' }[result.q.hazard] : result?.q.hazard === 'tornado' ? 'No tornadoes' : 'No reports';
-  if (seen.has('zero') || el.smap?.level === 'county') statuses.push({ status: 'zero', label: zeroText === 'None' ? noneText : '0', color: st.zero });
-  if (seen.has('unknown')) statuses.push({ status: 'unknown', label: rows.length ? textUnknown(result) : textUnknown(result), color: st.unknown, hatch: true });
+  // A county source (county.js) words its own statuses (its zero row says what none means there).
+  const srcText = (status) => (result?.source ? (result.allRows || result.rows).find((r) => r.status === status)?.text : null);
+  if (seen.has('pending')) statuses.push({ status: 'pending', label: 'Pending', color: st.zero, hatch: true });
+  if (seen.has('zero') || (el.smap?.level === 'county' && !(result?.source && !seen.has('zero')))) statuses.push({ status: 'zero', label: srcText('zero') || (zeroText === 'None' ? noneText : '0'), color: st.zero });
+  if (seen.has('unknown')) statuses.push({ status: 'unknown', label: srcText('unknown') || textUnknown(result), color: st.unknown, hatch: true });
+  if (seen.has('nodata') && result?.source) statuses.push({ status: 'nodata', label: srcText('nodata') || 'No data', color: st.nodata || 'transparent' });
+  if (result?.measure.what === 'category' && result.classes) {
+    // Categories (an outlook, warned or not, your own): the product's own colors, or the ones you chose
+    // for your own values. An official product's classes show only where they're on the map; yours all show.
+    const present = new Set(rows.map((r) => r.value));
+    const all = result.source === 'own' || sm.allClasses;
+    const classes = result.classes.map((c, i) => ({ color: c.color, label: c.label, value: i, key: `c${i}` })).filter((c) => all || present.has(c.value));
+    return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? result.classes[r.value]?.color || statusColor(r, st) : statusColor(r, st)) };
+  }
   if (rating) {
     // One class per rating (ordinal).
     const present = [...new Set(rows.map((r) => r.value))].sort((a, b) => a - b);
@@ -823,7 +838,22 @@ export function mapScale(el, result) {
   return { classes, statuses, colorOf: (r) => (r.status === 'ok' ? colors[classOf(r.unitValue, breaks)] : statusColor(r, st)), breaks };
 }
 const textUnknown = (result) => unknownText({ ...result.q, measure: 'max' });
-const statusColor = (r, st) => (r.status === 'zero' ? st.zero || '#1a2a4d' : r.status === 'unknown' ? st.unknown || '#3b4a6b' : st.nodata || 'transparent');
+const statusColor = (r, st) => (r.status === 'zero' || r.status === 'pending' ? st.zero || '#1a2a4d' : r.status === 'unknown' ? st.unknown || '#3b4a6b' : st.nodata || 'transparent');
+// Hatching over a filled shape (unknown, pending): in map units, lw(px) a line width.
+function hatchShape(ctx, path, bb, st, lw) {
+  ctx.save();
+  ctx.clip(path, 'evenodd');
+  ctx.strokeStyle = st.mode === 'light' ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = lw(1.5);
+  const step = lw(7);
+  for (let d = -bb.h; d < bb.w + bb.h; d += step) {
+    ctx.beginPath();
+    ctx.moveTo(bb.x + d, bb.y + bb.h);
+    ctx.lineTo(bb.x + d + bb.h, bb.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 
 // Map features in map units, built once per outline set: { st: { path, rings, box } }.
 const featureCache = new WeakMap();
@@ -843,12 +873,14 @@ function features(geoJson, kind) {
 }
 
 // The part of the map a statistical map frames: the nation (with insets), or the states asked for.
-function frameOf(el, stateF, result) {
+// (A county source's neighboring counties, q.extra, are framed too: countyF given.)
+function frameOf(el, stateF, result, countyF = null) {
   const focus = el.smap?.focus || result?.q.states || null;
   if (!focus?.length) return { box: { x: 0, y: 0, w: MAP_EXTENT.w + 70, h: MAP_EXTENT.h }, nationwide: true, show: null };
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const s of focus) {
-    const b = stateF[s]?.box;
+  const extra = countyF && result?.source ? (result.q.extra || []).filter((key) => countyF[key]) : [];
+  for (const s of [...focus, ...extra]) {
+    const b = (s.length > 2 ? countyF[s] : stateF[s])?.box;
     if (!b) continue;
     x0 = Math.min(x0, b.x);
     y0 = Math.min(y0, b.y);
@@ -857,7 +889,7 @@ function frameOf(el, stateF, result) {
   }
   if (!Number.isFinite(x0)) return { box: { x: 0, y: 0, w: MAP_EXTENT.w, h: MAP_EXTENT.h }, nationwide: true, show: null };
   const pad = Math.max(x1 - x0, y1 - y0) * 0.04;
-  return { box: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 }, nationwide: false, show: new Set(focus) };
+  return { box: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 }, nationwide: false, show: new Set(focus), extra: new Set(extra) };
 }
 
 function drawStatMap(ctx, el, b, state, env) {
@@ -874,7 +906,7 @@ function drawStatMap(ctx, el, b, state, env) {
   const countyF = county ? features(env.geo?.counties, 'counties') : null;
   if (county && !countyF) return waiting(ctx, area, { status: 'loading' }, st, env, k);
   const scale = mapScale(el, result);
-  const frame = frameOf(el, stateF, result);
+  const frame = frameOf(el, stateF, result, countyF);
   const fb = frame.box;
   const s = Math.min(area.w / fb.w, area.h / fb.h);
   const ox = area.x + (area.w - fb.w * s) / 2 - fb.x * s;
@@ -901,20 +933,46 @@ function drawStatMap(ctx, el, b, state, env) {
   const fade = (i, nn) => easeOut(clamp01(reveal * 1.6 - (i / Math.max(1, nn)) * 0.6));
   if (county) {
     // Counties: filled by their value (zero where none was recorded), state lines on top.
-    const list = Object.entries(countyF).filter(([, f]) => shown(f.st));
+    const list = Object.entries(countyF).filter(([id, f]) => shown(f.st) || frame.extra?.has(id));
     list.forEach(([id, f], i) => {
       const r = byKey.get(id) || zeroRow;
       ctx.globalAlpha = r.status === 'ok' ? fade(i, list.length) : 1;
       ctx.fillStyle = scale.colorOf(r);
       ctx.fill(f.path, 'evenodd');
+      // Unknown and pending are hatched, so neither reads as a value or as none.
+      if (r.status === 'unknown' || r.status === 'pending') {
+        ctx.globalAlpha = 1;
+        hatchShape(ctx, f.path, f.box, st, lw);
+      }
     });
     ctx.globalAlpha = 1;
     ctx.strokeStyle = st.line || 'rgba(0,0,0,0.6)';
-    ctx.lineWidth = lw((st.lineW || 1.2) * 0.35);
+    ctx.lineWidth = lw((st.lineW || 1.2) * (result.source ? 0.6 : 0.35));
     for (const [, f] of list) ctx.stroke(f.path);
     ctx.strokeStyle = st.borderLine || (st.mode === 'light' ? '#ffffff' : 'rgba(255,255,255,0.55)');
     ctx.lineWidth = lw(st.stateW || 1.6);
     for (const [code, f] of Object.entries(stateF)) if (shown(code)) ctx.stroke(f.path);
+    // A neighbor's counties you added: their own outline, so it's clear they're across the line.
+    if (frame.extra?.size) {
+      ctx.setLineDash([lw(5), lw(4)]);
+      for (const id of frame.extra) ctx.stroke(countyF[id].path);
+      ctx.setLineDash([]);
+    }
+    // Survey paths (damage surveys): each tornado's surveyed track, darker for a higher rating, cased so it shows on any fill.
+    if (result.paths?.length && el.smap?.paths !== false && reveal >= 0.5) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const pts = result.paths.map((t) => t.path.map(([lon, lat]) => project(lon, lat, 'conus')));
+      for (const pass of [0, 1])
+        result.paths.forEach((t, i) => {
+          const w = (st.pathW || 2.4) + Math.max(0, t.mag) * 0.6;
+          ctx.strokeStyle = pass ? st.pathColor || (st.mode === 'light' ? '#111827' : '#ffffff') : st.mode === 'light' ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.75)';
+          ctx.lineWidth = lw(pass ? w : w + 2.5);
+          ctx.beginPath();
+          pts[i].forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.stroke();
+        });
+    }
   } else {
     const list = Object.entries(stateF).filter(([code]) => shown(code));
     const order = [...list].sort((x, y) => (byKey.get(x[0])?.unitValue ?? -1) - (byKey.get(y[0])?.unitValue ?? -1));
@@ -953,6 +1011,31 @@ function drawStatMap(ctx, el, b, state, env) {
     }
   }
   ctx.restore();
+  // County names (smap.countyLabels: 'data' those with a value or pending, 'all'), where they fit.
+  const cl = county ? el.smap?.countyLabels || 'none' : 'none';
+  if (cl !== 'none' && reveal >= 0.6) {
+    ctx.save();
+    ctx.globalAlpha = clamp01((reveal - 0.6) / 0.4);
+    const px = (st.countyLabelSize || 15) * k;
+    setFont(ctx, env, st.font, 700, px);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const [id, f] of Object.entries(countyF)) {
+      if (!(shown(f.st) || frame.extra?.has(id))) continue;
+      const r = byKey.get(id) || zeroRow;
+      if (cl === 'data' && r.status !== 'ok' && r.status !== 'pending') continue;
+      const name = env.countyName?.(id) || result.allRows?.find((x) => x.key === id)?.label;
+      if (!name) continue;
+      const w = f.box.w * s;
+      if (ctx.measureText(name).width > w * 1.25 || f.box.h * s < px * 1.1) continue; // doesn't fit: left off
+      const x = ox + (f.box.x + f.box.w / 2) * s;
+      const y = oy + (f.box.y + f.box.h / 2) * s;
+      const fill = scale.colorOf(r);
+      ctx.fillStyle = inkOn(fill === 'transparent' ? (st.mode === 'light' ? '#ffffff' : '#000000') : fill);
+      ctx.fillText(name, x, y);
+    }
+    ctx.restore();
+  }
   // Labels (state abbreviations and values), in screen pixels so text stays crisp.
   const lab = el.smap?.labels ?? 'both';
   if (!county && lab !== 'none' && reveal >= 0.6) {
@@ -1091,7 +1174,7 @@ function swatch(ctx, x, y, w, h, it, st, k) {
 }
 
 // ---- data cards
-export const CARD_KINDS = ['number', 'compare', 'ranking', 'table', 'record', 'breakdown'];
+export const CARD_KINDS = ['number', 'compare', 'ranking', 'table', 'record', 'breakdown', 'tally'];
 function drawCard(ctx, el, b, state, env) {
   const st = el.style || {};
   const { k, sk } = env;
@@ -1105,10 +1188,24 @@ function drawCard(ctx, el, b, state, env) {
   ctx.save();
   if (kind === 'ranking' || kind === 'table') drawRanking(ctx, el, a, result, st, env, reveal, kind === 'table');
   else if (kind === 'breakdown') drawBreakdown(ctx, el, a, result, st, env, reveal);
+  else if (kind === 'tally') drawTally(ctx, el, { x: a.x, y: b.y, w: a.w, h: b.h }, result, st, env, reveal); // (a line: the whole height)
   else if (kind === 'compare') drawCompare(ctx, el, a, result, st, env, reveal);
   else drawNumber(ctx, el, a, result, st, env, reveal, kind === 'record');
   ctx.restore();
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+}
+// A count banner: one line, "Preliminary: 1 EF4 · 2 EF3 · 4 EF1" (county.js tallyWords; your label leads it when set).
+function drawTally(ctx, el, a, result, st, env, reveal) {
+  const { k } = env;
+  const words = tallyWords(result, el.label || null);
+  if (!words) return waiting(ctx, a, { status: 'unavailable', why: 'Nothing to count in this time frame.' }, st, env, k);
+  ctx.globalAlpha = easeOut(clamp01(reveal * 1.4));
+  const f = fitText(ctx, env, words, a.w, st.titleFont || st.font, st.titleWeight || 800, Math.min((st.labelSize || 34) * k, a.h * 0.7));
+  ctx.fillStyle = st.color;
+  ctx.textAlign = st.align || 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(f.text, st.align === 'center' ? a.x + a.w / 2 : st.align === 'right' ? a.x + a.w : a.x, a.y + a.h / 2);
+  ctx.globalAlpha = 1;
 }
 // The one value a number card shows: the total (or the first row, when sorted to a leader).
 const headRow = (result, el) => (el.card?.pick === 'first' && result.rows[0] ? result.rows[0] : result.q.group === 'none' ? result.rows[0] : result.total ? { ...result.total, status: result.total.value == null ? 'zero' : 'ok', label: 'Total' } : result.rows[0]);
@@ -1120,7 +1217,8 @@ function countUp(row, result, reveal) {
 function drawNumber(ctx, el, a, result, st, env, reveal, record) {
   const { k } = env;
   const row = headRow(result, el) || { text: '—' };
-  const label = el.label || result.measure.about;
+  // (A county source's total says what it counts: "Tornadoes surveyed", not the map's measure.)
+  const label = el.label || (result.totalLabel && row.label === 'Total' ? result.totalLabel : result.measure.about);
   const sub = el.sub === 'off' ? '' : el.sub && el.sub !== 'auto' ? el.sub : [result.provenance.where, result.provenance.when].filter(Boolean).join(' · ');
   const align = st.align || 'left';
   const x = align === 'center' ? a.x + a.w / 2 : align === 'right' ? a.x + a.w : a.x;

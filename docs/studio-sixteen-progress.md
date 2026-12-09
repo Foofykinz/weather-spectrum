@@ -8,8 +8,8 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 | L2 | "Layers and transparency" controls | Done, committed (aa81b83) |
 | L3 | Ten new starting points | Done, committed (b6e8ac0) |
 | L4 | Remix with sixteen | Committed (cf88adc) |
-| L5a | State map with your choice of data | Planned (after L4, owner 2026-12-08) |
-| L5 | Element library | Done (this commit) |
+| L5a | State map with your choice of data | Done (this commit) |
+| L5 | Element library | Committed (40e4180) |
 | L6 | Inspiration gallery | Not started |
 | L7 | Misleading-export warnings | Not started |
 | L8 | Verification | Not started |
@@ -155,6 +155,49 @@ Nothing in this plan is pushed or deployed.
   - Changed: `stats-studio` counted the Statistics tiles by `closest('div')`, which now lands on each tile's own wrapper (added for its Replace button). It now counts the Add buttons under the group's heading. Same check, 14 pieces; not loosened.
   - Run: `test-all` (17/17); browser `composition-b`, `composition-c`, `composition-f`, `stats-studio`, `studio-qa`, `element-library`, all passing.
 
-## Next: L5a
+## L5a: A state, county by county, with your choice of data
 
-- The state map with your choice of data, then L6 (inspiration gallery).
+Built as other data for the statistics map, not a new element. The map already framed one state, shaded counties, kept zero apart from no data, and had a bound legend, cards, kept values and credits. All of that now works for the new data too.
+
+- **Data** (src/studio/stats/county.js). Each source gives the statistics engine's own result shape:
+  - **NWS warnings or watches.** Tornado, severe thunderstorm and flash flood warnings; tornado and severe thunderstorm watches. Counted per county, or shown as warned or not in the NWS color. The counties are the ones each product's own county list named, from the IEM's VTEC archive (`vtec_events_bywfo.py`, per office and year, filtered by product). The offices come from the IEM county list (`api/1/nws/ugcs.json`).
+  - **Storm reports.** Tornado, hail and wind reports (IEM `lsr.geojson`), each counted in the county where it was reported. Labeled preliminary. At the service's 10,000 cap, no counts are shown (they could be short).
+  - **Damage surveys.** NWS Damage Assessment Toolkit surveys: each county's highest rating among the surveyed tracks that crossed it, with the tracks drawn. Labeled preliminary and incomplete.
+  - **An SPC outlook.** Day 1-3, the current one or the one in effect at a time: each county's highest category over any part of it (sampled every few miles), in SPC's colors.
+  - **Your own values.** You name up to 7 categories and their colors, set each county, or mark it pending. The credit says "Values set by you, not an official product".
+- **Time frames** are storm days, 12Z to 12Z, as SPC counts them; at most 366 days.
+- **Statuses stay distinct:**
+  - a value;
+  - a real zero (the data loaded and has none), in the zero color;
+  - pending, or a survey without a rating, hatched;
+  - not set, plain.
+- **Neighbors.** A neighboring state's county can be added where the data reaches across the line. It's drawn with a dashed outline.
+- **County names** can be shown: none, those with data, or all that fit.
+- **Parts bound to the map** (`data.from`), in the element library under Statistics. They follow the map's data and its date:
+  - a county table;
+  - a count banner ("Preliminary: 1 EF4 · 2 EF3 · 2 EF2 · 16 EF1 · 4 EF0");
+  - a findings card, whose total says what it counts ("Tornadoes surveyed").
+  
+  A part whose map is removed says so.
+- **Loading.**
+  - Every request has a 30 s deadline (surveys 45 s), body included.
+  - The store keeps 32 county results. A failure is never kept.
+  - Results whose dates reach into the last three days, and the current outlook, are read again after 10 minutes.
+- **Checked against the real services** (fixture `scripts/fixtures/county-ok-2024-04-27.json`, Oklahoma, April 27-28, 2024):
+  - Every one of the 86 storm reports lands in the county the report itself names.
+  - Marietta comes out EF4 (Love, Carter) and Sulphur EF3 (Murray), as the NWS rated them.
+  - The warning counts match the archive's rows.
+  - Texas County shows no outlook category: no polygon of that 20Z issuance covers it (checked directly against SPC's file).
+- **Tests:**
+  - New `test-county` (10, no network).
+  - New browser suite `state-map` (24): insert, frame, your own values (category, pending, not set), parts bound and following, live NWS warnings for the past storm day, credits, saved, a part whose map is gone.
+  - Changed: `stats-studio` now expects 18 Statistics pieces, 14 before plus the four new ones. Intended.
+- **Not done, follow-ups:**
+  - A few anchor cities on the state map.
+  - Showing the neighboring states around the chosen one (it's shown alone, as statistics maps with a focus always have been).
+  - Clicking a county on the map to set its value (it's set from a list).
+  - A colored badge in the county table's rows.
+
+## Next: L6
+
+- The inspiration gallery, then L7 (non-blocking misleading-export warnings) and L8 (verification).

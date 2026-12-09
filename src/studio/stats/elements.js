@@ -30,6 +30,10 @@ export const statLegend = (map, box, theme = 'broadcast') => newElement('legend'
 export const STAT_PRESETS = [
   { id: 'statMap', label: 'Map by state', blurb: 'Strongest tornado in each state, with its legend' },
   { id: 'statCountyMap', label: 'Map by county', blurb: 'Hail reports per county over ten years' },
+  { id: 'statOneState', label: 'A state, county by county', blurb: 'Pick the state and the data: warnings, reports, surveys, an outlook or your own' },
+  { id: 'statCountyTable', label: "A map's county table", blurb: 'Its counties ranked, from the same data', needs: 'statmap' },
+  { id: 'statCountyBanner', label: "A map's count banner", blurb: 'One line: "Preliminary: 2 EF2 · 4 EF1"', needs: 'statmap' },
+  { id: 'statCountyCard', label: "A map's findings card", blurb: 'Its total, with where and when', needs: 'statmap' },
   { id: 'statColumns', label: 'Column chart', blurb: 'Tornadoes each month, by rating' },
   { id: 'statLine', label: 'Line chart', blurb: 'Tornadoes each year since 1950' },
   { id: 'statBars', label: 'Bar chart', blurb: 'Most active states, yearly average' },
@@ -45,7 +49,9 @@ export const STAT_PRESETS = [
 ].map((p) => ({ ...p, group: 'Statistics' }));
 
 // presetElements for the statistics pieces: sized for the canvas, in a preset's look.
-export function statPresetElements(id, { w = 1080, h = 1350, theme = 'broadcast', year = FINAL_YEAR } = {}) {
+// map: for a map's parts (statCountyTable, statCountyBanner, statCountyCard), the statistics map they
+// show the data of (data.from); without one (the library's picture) they show a county statistic of their own.
+export function statPresetElements(id, { w = 1080, h = 1350, theme = 'broadcast', year = FINAL_YEAR, map: host = null } = {}) {
   const u = w / 1080;
   const S = (type, props) => {
     const d = statDefaults(type, theme);
@@ -80,6 +86,29 @@ export function statPresetElements(id, { w = 1080, h = 1350, theme = 'broadcast'
         smap: { level: county ? 'county' : 'state', labels: county ? 'none' : 'both', classes: { method: 'auto', n: 5 }, insets: true },
       });
       return [map, statLegend(map, { x: mb.x + 24 * u, y: mb.y + mb.h + 16 * u, w: mb.w - 48 * u, h: legendH }, theme)];
+    }
+    case 'statOneState': {
+      // Oklahoma's counties by default (any state can be picked): tornadoes over ten years from the
+      // records, until you choose other data on the map.
+      const legendH = 110 * u;
+      const mb = full(0.6);
+      mb.h = Math.min(mb.h, h - 160 * u - legendH);
+      mb.y = Math.round((h - mb.h - legendH - 16 * u) / 2);
+      const map = S('statmap', {
+        name: 'State map',
+        box: mb,
+        data: live({ hazard: 'tornado', group: 'county', states: ['OK'], from: `${year - 9}-01-01`, to: `${year}-12-31` }),
+        smap: { level: 'county', labels: 'none', classes: { method: 'auto', n: 5 }, insets: false },
+      });
+      return [map, statLegend(map, { x: mb.x + 24 * u, y: mb.y + mb.h + 16 * u, w: mb.w - 48 * u, h: legendH }, theme)];
+    }
+    case 'statCountyTable':
+    case 'statCountyBanner':
+    case 'statCountyCard': {
+      const data = host ? { from: host.id } : live({ hazard: 'tornado', group: 'county', states: ['OK'], from: `${year - 9}-01-01`, to: `${year}-12-31`, limit: 8 });
+      if (id === 'statCountyTable') return [S('stat', { name: 'County table', box: centered(640 * u, 620 * u), label: 'By county', card: { kind: 'table', rank: 8 }, data })];
+      if (id === 'statCountyBanner') return [S('stat', { name: 'Count banner', box: centered(960 * u, 96 * u), label: '', card: { kind: 'tally' }, data, style: { padding: 24 } })];
+      return [S('stat', { name: 'Findings card', box: centered(520 * u, 300 * u), card: { kind: 'number' }, data })];
     }
     case 'statColumns':
       return [S('chart', { name: 'Column chart', box: full(0.95), title: `Tornadoes by month, ${year}`, subtitle: 'United States, by rating', chart: { kind: 'stacked' }, data: live({ hazard: 'tornado', group: 'month', split: 'class', ...Y }) })];
@@ -143,8 +172,9 @@ export const pieceTheme = (doc) => doc.elements.find((e) => isStat(e) && e.style
 // references to loaded records; the rows carry their record references).
 export function slimResult(r) {
   if (!r) return null;
-  const { q, rows, allRows, total, measure, group, tier, records, coverage, provenance, notes } = r;
-  return JSON.parse(JSON.stringify({ q, rows, allRows: allRows && allRows !== rows ? allRows : undefined, total, measure, group, tier, records, coverage, provenance, notes }));
+  const { q, rows, allRows, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts } = r;
+  // (A county source's own parts, county.js: its classes, survey paths and tally, kept too.)
+  return JSON.parse(JSON.stringify({ q, rows, allRows: allRows && allRows !== rows ? allRows : undefined, total, measure, group, tier, records, coverage, provenance, notes, source, classes, paths, counts }));
 }
 export function pinData(data, state, version, at = Date.now()) {
   if (state?.status !== 'ready') return null;
@@ -162,7 +192,8 @@ export function statCredit(items) {
     if (state?.status !== 'ready') continue;
     const p = state.result.provenance;
     const pin = el.data?.mode === 'pinned' && el.data.pinned;
-    const line = `${p.source} (${p.status === 'preliminary' ? `preliminary and incomplete, as of ${p.updated}` : `${p.status}, updated ${p.updated}`}${pin ? `; values kept ${new Date(pin.at).toISOString().slice(0, 10)}, data version ${pin.version}` : ''})`;
+    const said = p.status === 'preliminary' ? `preliminary and incomplete, as of ${p.updated}` : p.status === 'issued' ? `issued ${p.updated}` : p.status === 'yours' ? 'set by you' : p.status === 'final' && state.result.source ? `read ${p.updated}` : `${p.status}, updated ${p.updated}`;
+    const line = p.status === 'yours' ? `Values set by you, not an official product${pin ? ` (kept ${new Date(pin.at).toISOString().slice(0, 10)})` : ''}` : `${p.source} (${said}${pin ? `; values kept ${new Date(pin.at).toISOString().slice(0, 10)}, data version ${pin.version}` : ''})`;
     if (!seen.has(line)) {
       seen.add(line);
       out.push(line);

@@ -6,6 +6,7 @@ import { normalizeQuery } from '../../../studio/stats/query';
 import { RAMPS } from '../../../studio/stats/chartmath';
 import { mapScale } from '../../../studio/stats/draw';
 import { THEMES, THEME_IDS, themeStyle } from '../../../studio/stats/themes';
+import { SourcePicker, CountyDataSection } from './CountySection';
 
 // The inspector for statistics (src/studio/stats): what a chart, map or card
 // shows (a small explorer: hazard, measure, grouping, dates, season, place,
@@ -43,6 +44,7 @@ export const CARD_LABELS = [
   ['ranking', 'Ranking'],
   ['table', 'Table'],
   ['breakdown', 'Breakdown'],
+  ['tally', 'Count banner'],
 ];
 const RATINGS = [0, 1, 2, 3, 4, 5];
 // Wind measurement types (SPC's mt, recorded from 2006): which reports a wind statistic counts.
@@ -97,8 +99,27 @@ export function StatDataSection({ el, set, stats }) {
   const what = s0.status === 'ready' ? s0.result.measure.what : null;
   const units = q.units || {};
   const disabled = pinned;
+  // A part bound to a map shows the map's data: it's changed on the map.
+  if (d.from)
+    return (
+      <Group title="Statistic">
+        <Note>Shows its map's data: select the map to change what it shows.</Note>
+        <StatStatus el={el} s0={s0} stats={stats} bound />
+      </Group>
+    );
+  // A statistics map's other data (county.js): warnings, reports, surveys, an outlook, your own.
+  if (el.type === 'statmap' && q.source && q.source !== 'records')
+    return (
+      <Group title="Statistic">
+        <SourcePicker el={el} set={set} />
+        {pinned && <Note>Kept values: what this showed on {new Date(d.pinned.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}. Go back to live to change them.</Note>}
+        <CountyDataSection el={el} set={set} countyNames={stats.countyNames?.() || null} />
+        <StatStatus el={el} s0={s0} stats={stats} />
+      </Group>
+    );
   return (
     <Group title="Statistic">
+      {el.type === 'statmap' && <SourcePicker el={el} set={set} />}
       {pinned && (
         <Note>
           Kept values: what this showed on {new Date(d.pinned.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} (data version {d.pinned.version}). Go back to live to change the statistic.
@@ -344,7 +365,7 @@ export function StatDataSection({ el, set, stats }) {
 }
 
 // Where the numbers come from, how many records, and live or kept.
-function StatStatus({ el, s0, stats }) {
+function StatStatus({ el, s0, stats, bound = false }) {
   const [open, setOpen] = useState(false);
   const d = el.data || {};
   const pinned = d.mode === 'pinned';
@@ -366,20 +387,32 @@ function StatStatus({ el, s0, stats }) {
   return (
     <div className="space-y-1.5">
       {problem && <Note warn>{problem}</Note>}
-      <Note>
-        {r.measure.about}. {p.where}, {p.when}.{p.filter ? ` ${p.filter}.` : ''} {r.tier === 'summary' ? 'From the monthly summaries' : `From ${Number(r.records || 0).toLocaleString('en-US')} individual records`}. {p.source}, {p.status} (updated {p.updated}).
-      </Note>
+      {r.source ? (
+        <Note>
+          {r.measure.about}. {[p.where, p.when].filter(Boolean).join(', ')}. {p.source}
+          {p.status === 'preliminary' ? `, preliminary (read ${p.updated})` : p.status === 'issued' ? `, issued ${p.updated}` : p.status === 'yours' ? '' : ` (read ${p.updated})`}.
+        </Note>
+      ) : (
+        <Note>
+          {r.measure.about}. {p.where}, {p.when}.{p.filter ? ` ${p.filter}.` : ''} {r.tier === 'summary' ? 'From the monthly summaries' : `From ${Number(r.records || 0).toLocaleString('en-US')} individual records`}. {p.source}, {p.status} (updated {p.updated}).
+        </Note>
+      )}
       <button type="button" className="text-[11px] text-sky-300 hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? 'Hide the method and limits' : 'Method and limits'}
       </button>
       {open && (
         <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-snug text-slate-400">
-          <li>{p.method}. Data version {p.version}.</li>
+          {p.method && (
+            <li>
+              {p.method}. Data version {p.version}.
+            </li>
+          )}
           {p.limitations.map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>
       )}
+      {!bound && (
       <Segmented
         label="Values"
         value={pinned ? 'pinned' : 'live'}
@@ -389,6 +422,7 @@ function StatStatus({ el, s0, stats }) {
         ]}
         onChange={(v) => (v === 'pinned' ? !pinned && stats.pin(el) : pinned && stats.live(el))}
       />
+      )}
     </div>
   );
 }
@@ -408,7 +442,9 @@ export function StatWordsSection({ el, set }) {
       {card && <Toggle label="Line under the label" checked={el.sub !== 'off'} onChange={(v) => set({ sub: v ? 'auto' : 'off' })} />}
       {input('note', 'Footnote', 'Period and limits (automatic)')}
       <Toggle label="Footnote" checked={el.note !== 'off'} onChange={(v) => set({ note: v ? 'auto' : 'off' })} />
-      <p className="text-[11px] leading-snug text-slate-500">Numbers come from the records and can't be typed over. The automatic footnote carries the limits that matter for this statistic.</p>
+      <p className="text-[11px] leading-snug text-slate-500">
+        {el.data?.q?.source === 'own' ? 'Your own values are set on the map, under Statistic.' : "Numbers come from the data and can't be typed over."} The automatic footnote carries the limits that matter for this statistic.
+      </p>
     </Group>
   );
 }
@@ -477,6 +513,38 @@ export function StatFormSection({ el, set, stats }) {
     const setM = (patch) => set({ smap: { ...m, ...patch } });
     const cl = m.classes || { method: 'auto', n: 5 };
     const rating = s0.status === 'ready' && s0.result.measure.what === 'rating';
+    const src = el.data?.q?.source && el.data.q.source !== 'records' ? el.data.q.source : null;
+    const category = s0.status === 'ready' && s0.result.measure.what === 'category';
+    // A county source (county.js): its classes are the product's (or yours), so only counts get class choices.
+    if (src)
+      return (
+        <Group title="Map">
+          {rating && <Toggle label="Every rating in the legend (even with none)" checked={!!m.allClasses} onChange={(v) => setM({ allClasses: v })} />}
+          {category && src !== 'own' && <Toggle label="Every category in the legend (even with none)" checked={!!m.allClasses} onChange={(v) => setM({ allClasses: v })} />}
+          {!rating && !category && (
+            <>
+              <Row label="Classes">
+                <select value={cl.method || 'auto'} onChange={(e) => setM({ classes: { ...cl, method: e.target.value } })} className={selCls} aria-label="How values are put into classes">
+                  <option value="auto">Automatic</option>
+                  <option value="natural">Natural breaks</option>
+                  <option value="quantile">Equal counts (quantiles)</option>
+                  <option value="equal">Equal steps</option>
+                  <option value="manual">My own breaks</option>
+                </select>
+              </Row>
+              {cl.method !== 'manual' && <Slider label="How many" value={cl.n || 5} min={2} max={7} step={1} onChange={(v) => setM({ classes: { ...cl, n: v } })} />}
+              {cl.method === 'manual' && (
+                <Row label="Breaks">
+                  <input defaultValue={(cl.breaks || []).join(', ')} placeholder="e.g. 1, 3, 5" onBlur={(e) => setM({ classes: { ...cl, breaks: e.target.value.split(/[,\s]+/).map(Number).filter(Number.isFinite) } })} className={inCls} aria-label="Class breaks (each value starts the next class above it)" />
+                </Row>
+              )}
+            </>
+          )}
+          <p className="text-[11px] leading-snug text-slate-500">
+            {src === 'own' ? 'Your categories and colors are set under Statistic. Pending is hatched; counties not set are left plain.' : "Colors and categories are the product's own. None (a real zero) is colored apart from hatched unknown or pending and from plain not set."}
+          </p>
+        </Group>
+      );
     return (
       <Group title="Map">
         <Segmented label="Labels" value={m.labels || 'both'} options={[['both', 'Name and value'], ['abbr', 'Name'], ['value', 'Value'], ['none', 'None']]} onChange={(v) => setM({ labels: v })} />

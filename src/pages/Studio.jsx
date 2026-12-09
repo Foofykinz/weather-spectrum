@@ -53,6 +53,7 @@ import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
 import { presetElements, replacePlan, canBeReplaced } from '../studio/composition/presets';
 import { createStatsStore } from '../studio/stats/store';
+import { isCountySource, windowOf as countyWindow } from '../studio/stats/county';
 import { loadEvents, paintEvents, drawEventKeys, eventWords, eventProblem } from '../studio/stats/events';
 import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
 import { chartProblem } from '../studio/stats/draw';
@@ -2187,18 +2188,23 @@ function StudioEditor({ initial = null }) {
   const statKey = (d) => JSON.stringify([d?.q || null, d?.qy || null]);
   // An element's statistic now: { status: 'ready' | 'loading' | 'unavailable', result, second, why }.
   const statState = (el) => {
-    const d = el.data || {};
+    // A part bound to a map (data.from: the map's id: a county table, banner or card) shows the map's data.
+    const host = el.data?.from ? (drawingDoc.current || compRef.current).elements.find((m) => m.id === el.data.from && m.type === 'statmap') : null;
+    if (el.data?.from && !host) return { status: 'unavailable', why: 'The map it was made for is gone. Remove it, or add the parts again from a map.' };
+    const d = host ? host.data || {} : el.data || {};
     if (d.mode === 'pinned' && d.pinned?.result) return { status: 'ready', result: d.pinned.result, second: d.pinned.second || null, pinned: d.pinned };
     const key = statKey(d);
     const hit = statStates.current.get(key);
-    if (hit) return hit;
-    const s0 = { status: 'loading' };
+    // (A county source with recent dates is read again after 10 minutes: the store's own freshness.)
+    if (hit && !(hit.expires && hit.expires < Date.now())) return hit;
+    const s0 = hit?.status === 'ready' ? { ...hit, expires: null } : { status: 'loading' }; // a refresh shows what it had meanwhile
     statStates.current.set(key, s0);
     const store = statsStore.current;
     Promise.all([store.query(d.q || {}), d.qy ? store.query({ ...d.q, ...d.qy }) : null, store.index().catch(() => null)]).then(([r, r2, ix]) => {
       if (ix) statIndex.current = ix;
       const err = r?.error || r2?.error;
-      statStates.current.set(key, err ? { status: 'unavailable', why: /[.!?]$/.test(err) ? err : `${err}.`, failed: !!(r?.failed || r2?.failed) } : { status: 'ready', result: r, second: r2 || null });
+      const recent = isCountySource(d.q) && (d.q.source === 'outlook' ? !d.q.at : !countyWindow(d.q).error && countyWindow(d.q).end > Date.now() - 3 * 86400e3);
+      statStates.current.set(key, err ? { status: 'unavailable', why: /[.!?]$/.test(err) ? err : `${err}.`, failed: !!(r?.failed || r2?.failed) } : { status: 'ready', result: r, second: r2 || null, ...(recent ? { expires: Date.now() + 10 * 60e3 } : {}) });
       // Results the store keeps (64): states for the queries in use stay, the oldest others go.
       while (statStates.current.size > 96) statStates.current.delete(statStates.current.keys().next().value);
       statsChanged();
@@ -2265,6 +2271,8 @@ function StudioEditor({ initial = null }) {
   const statProblem = (el, s) => (el.type === 'chart' && s.status === 'ready' ? chartProblem(el.chart?.kind || 'column', s.result) : null);
   const statsApi = {
     state: statState,
+    // County names once the outlines are in (they're asked for here): { 'OK109': 'Oklahoma', ... }.
+    countyNames: () => statGeo({ type: 'statmap', smap: { level: 'county' } }).counties?.names || null,
     problem: statProblem,
     index: () => statIndex.current,
     finalYear: () => statIndex.current?.coverage?.tornado?.last || FINAL_YEAR,
@@ -2836,7 +2844,7 @@ function StudioEditor({ initial = null }) {
     };
   }, [video, time, style, fontReady, captions, cues, capStyle, capY, watermarkImg, kit?.watermark, postView, roads, cdoc, selIds, layerImgs, clipTick, fx.doc]); // eslint-disable-line react-hooks/exhaustive-deps
   redrawNow.current = () => drawAt(time);
-  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id, over = null) => { const d = over || remixShown.current?.doc || compRef.current; const c = d.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); if (!c) return null; drawingDoc.current = d === compRef.current ? null : d; try { return boundText(c); } finally { drawingDoc.current = null; } }, remixBaseDoc: () => remixBase().doc }; // the end-to-end tests
+  if ((import.meta.env.DEV || import.meta.env.VITE_E2E) && typeof window !== 'undefined') window.__studio = { ...window.__studio, drawAt, video, setPixelRatio, pixelRatio, seek: (t) => seek(t), timeline: () => compNow.current, clock: () => clock.current, creditWords: (id, over = null) => { const d = over || remixShown.current?.doc || compRef.current; const c = d.elements.find((e) => (id ? e.id === id : e.type === 'credit' && e.source?.data)); if (!c) return null; drawingDoc.current = d === compRef.current ? null : d; try { return boundText(c); } finally { drawingDoc.current = null; } }, remixBaseDoc: () => remixBase().doc, statOf: (id) => { const el = compRef.current.elements.find((e) => e.id === id); const s0 = el ? statState(el) : null; return s0 && { status: s0.status, why: s0.why || null, source: s0.result?.source || null, about: s0.result?.measure.about || null, total: s0.result?.total?.value ?? null, rows: (s0.result?.allRows || s0.result?.rows || []).map((r) => [r.key, r.status, r.text]), paths: s0.result?.paths?.length || 0 }; } }; // the end-to-end tests
   // The end-to-end tests and benchmarks (scripts/e2e/audit-bench.mjs): how long each update took, and what's held in memory.
   useEffect(() => {
     if (!(import.meta.env.DEV || import.meta.env.VITE_E2E)) return;
@@ -6528,8 +6536,17 @@ function StudioEditor({ initial = null }) {
     markUser();
     compEditor.actions.replace([old[0].id], adopt(placeNew(planned)));
   };
+  // The statistics map a map's parts show (the selected one, else the only or first one).
+  const hostMap = () => {
+    const els = compRef.current.elements;
+    const sel = compEditor.state.sel.map((id) => els.find((e) => e.id === id)).filter(Boolean);
+    return sel.find((e) => e.type === 'statmap') || els.find((e) => e.type === 'statmap' && !e.hidden) || null;
+  };
   const addPreset = (id) => {
-    const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null, theme: pieceTheme(compRef.current) || 'broadcast', year: statsApi.finalYear() });
+    const needsMap = ['statCountyTable', 'statCountyBanner', 'statCountyCard'].includes(id);
+    const map = needsMap ? hostMap() : null;
+    if (needsMap && !map) return setMessage("A map's parts are added to a statistics map: add a map first.");
+    const els = presetElements(id, { w: canvas.current.width, h: canvas.current.height, accent: style.accent || T.accentSolid, view: fx.doc?.view || null, theme: pieceTheme(compRef.current) || 'broadcast', year: statsApi.finalYear(), map });
     if (id === 'keyCard' || id === 'keyStrip') {
       // Another place for the piece's own key: it reads the same map (its colors are the data's).
       const key = ownKey();
@@ -7461,6 +7478,7 @@ function StudioEditor({ initial = null }) {
                   return old ? `"${old[0].name || (old[0].type === 'text' ? 'the text' : 'the selected piece')}"` : null;
                 })()}
                 hasKey={!!ownKey()}
+                hasStatMap={!!hostMap()}
                 inForecast={isForecast && !!fx.doc}
                 designs={designs}
                 media={mediaList}

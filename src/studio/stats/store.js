@@ -19,12 +19,20 @@
 //
 // Results: runQuery calls are cached by their query (64 kept), so the same
 // statistic on several elements, or redrawn, is computed once.
+//
+// County sources (county.js: NWS warnings, storm reports, damage surveys, an SPC outlook, your
+// own values) are read from their services, each request within 30 s (surveys 45 s), body
+// included. Their results are kept by query (32 at most); a result whose dates reach into the
+// last three days, or the current outlook, is read again after 10 minutes (reports and surveys
+// keep arriving). A failure is never kept.
 
 import { runQuery, normalizeQuery } from './query.js';
 import { AGG_FORMAT } from './agg.js';
-import { loadPrelimTornadoes, PRELIM_SOURCE } from './prelim.js';
+import { loadPrelimTornadoes, PRELIM_SOURCE, tornadoesOf } from './prelim.js';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { STATS_BUDGET } from '../budget.js';
+import { isCountySource, countyQuery, windowOf } from './county.js';
+import { STATE_NAMES } from './catalog.js';
 
 // Preliminary tornado years are read again after this long (the surveys keep coming in).
 const PRELIM_TTL = 30 * 60e3;
@@ -183,6 +191,46 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
       return true;
     })());
   const compute = (q) => source().then((src) => runQuery(q, src));
+  const county = new Map(); // query key -> { p, fresh: ms or Infinity }
+  const json = (url) => {
+    inflight++;
+    return fetchBuffered(url, { timeout: url.includes('dat.noaa.gov') ? 45000 : 30000 })
+      .then((r) => {
+        if (!r.ok) throw new Error(`${new URL(url).hostname} returned ${r.status}. Try again later.`);
+        return r.json();
+      })
+      .finally(() => {
+        inflight--;
+        onLoad?.();
+      });
+  };
+  const loaders = {
+    json,
+    outlook: (day, at) => import('../../broadcast/spc.js').then((m) => m.fetchOutlook(day, at)),
+    tornadoesOf: (features) => tornadoesOf(features),
+  };
+  const countyResultOf = (q) => {
+    const k = JSON.stringify(q);
+    const hit = county.get(k);
+    if (hit && hit.fresh > now()) {
+      county.delete(k);
+      county.set(k, hit);
+      return hit.p;
+    }
+    const w = windowOf(q);
+    const recent = (q.source === 'outlook' && !q.at) || (!w.error && w.end > now() - 3 * 86400e3);
+    const updated = new Date(now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const p = outlines('counties')
+      .then((geoC) => countyQuery(q, geoC, loaders, { stateNames: STATE_NAMES, updated }))
+      .catch((err) => ({ error: err.message || String(err), failed: true }))
+      .then((r) => {
+        if (r?.error) county.delete(k); // a failure is never kept
+        return r;
+      });
+    county.set(k, { p, fresh: recent ? now() + 10 * 60e3 : Infinity });
+    while (county.size > 32) county.delete(county.keys().next().value);
+    return p;
+  };
   return {
     index,
     cube,
@@ -199,6 +247,7 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
     loading,
     // A statistic, computed once per distinct query (kept: 64 most recent).
     query(q) {
+      if (isCountySource(q)) return countyResultOf(q);
       const k = keyOf(q);
       if (results.has(k)) {
         const p = results.get(k);
