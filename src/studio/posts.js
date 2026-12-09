@@ -220,6 +220,9 @@ export function extentOf(features) {
   return Number.isFinite(w) ? { w, e, s, n } : null;
 }
 const usCam = () => cameraFor(LOWER_48);
+// The weather's own extent, for starting points and Remix to frame (no margin: they add their
+// own), grown to the same smallest area the post's camera shows.
+const areaExtent = (features, minW = 8, minH = 5) => (features.length ? boxOf(features.flatMap((f) => ringsOf(f.geometry)), minW, minH, [0, 0]) : { ...LOWER_48 });
 const areaCam = (features, minW = 8, minH = 5) => (features.length ? cameraFor(boxOf(features.flatMap((f) => ringsOf(f.geometry)), minW, minH, [0.8, 0.6])) : usCam());
 const hex = (c, a) => `${c}${Math.round(a * 255).toString(16).padStart(2, '0')}`;
 const fillLayer = (id, feats, colorOf, alpha = 0.55) => ({
@@ -336,6 +339,7 @@ export function buildRainPost({ features, layer }, opts, zoom = false) {
     subtitle: single ? `${shortWhen(start)} to ${shortWhen(end)} Central` : `${dateWhen(start)} to ${dateWhen(end)} Central`,
     layers: [fillLayer('qpf', feats, (f) => rainColor(f.properties.qpf), 0.62)],
     cam: zoom ? areaCam(feats.filter((f) => f.properties.qpf >= Math.min(1, max)), 6, 4) : usCam(),
+    extent: zoom ? areaExtent(feats.filter((f) => f.properties.qpf >= Math.min(1, max)), 6, 4) : { ...LOWER_48 },
     legendItems: shown.map((v) => ({ color: rainColor(v), label: `${v}"` })),
     factLines: [
       `Up to ${inches(max)} in the wettest spots`,
@@ -372,6 +376,7 @@ export function buildFloodPost({ features, day }, opts) {
     subtitle: `${top.name}, level ${top.level} of 4`,
     layers: [fillLayer('ero', feats, (f) => eroOf(f).color, 0.55)],
     cam: areaCam(feats),
+    extent: areaExtent(feats),
     legendItems: ERO.filter((e) => feats.some((f) => eroOf(f) === e)).map((e) => ({ color: e.color, label: `${e.level} ${e.key}` })),
     factLines: [
       `${top.name} of rain heavy enough to cause flash flooding`,
@@ -415,6 +420,7 @@ export function buildSnowPost({ features, day, kind }, opts) {
     subtitle: `${shortWhen(start)} to ${shortWhen(end)} Central`,
     layers: [fillLayer('snow', feats, (f) => chanceOf(f).color, 0.6)],
     cam: areaCam(feats, 7, 4.5),
+    extent: areaExtent(feats, 7, 4.5),
     legendItems: CHANCE.filter((c) => feats.some((f) => chanceOf(f) === c)).map((c) => ({ color: c.color, label: c.label })),
     factLines: [
       `Highest chance: ${top.label.toLowerCase()}`,
