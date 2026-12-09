@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { ColorField, Slider, Segmented, Toggle, Group, chipCls, labelCls } from './fields';
 import { HAZARDS, MEASURES, GROUPS, REGIONS, STATE_NAMES, MONTH_SHORT, measuresFor } from '../../../studio/stats/catalog';
 import { HAIL_EDGES, WIND_EDGES } from '../../../studio/stats/agg';
@@ -6,7 +6,9 @@ import { normalizeQuery } from '../../../studio/stats/query';
 import { RAMPS } from '../../../studio/stats/chartmath';
 import { mapScale } from '../../../studio/stats/draw';
 import { THEMES, THEME_IDS, themeStyle } from '../../../studio/stats/themes';
-import { SourcePicker, CountyDataSection } from './CountySection';
+import { SourcePicker } from './CountySource';
+// The county data panel: loaded when a county source is chosen (not in Studio's main chunk).
+const CountyDataSection = lazy(() => import('./CountySection').then((m) => ({ default: m.CountyDataSection })));
 
 // The inspector for statistics (src/studio/stats): what a chart, map or card
 // shows (a small explorer: hazard, measure, grouping, dates, season, place,
@@ -113,7 +115,9 @@ export function StatDataSection({ el, set, stats }) {
       <Group title="Statistic">
         <SourcePicker el={el} set={set} />
         {pinned && <Note>Kept values: what this showed on {new Date(d.pinned.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}. Go back to live to change them.</Note>}
-        <CountyDataSection el={el} set={set} countyNames={stats.countyNames?.() || null} />
+        <Suspense fallback={<p className="text-[11px] text-slate-500">Loading…</p>}>
+          <CountyDataSection el={el} set={set} countyNames={stats.countyNames?.() || null} />
+        </Suspense>
         <StatStatus el={el} s0={s0} stats={stats} />
       </Group>
     );

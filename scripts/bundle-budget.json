@@ -1,5 +1,5 @@
 {
-  "about": "Minified bytes per JavaScript chunk name (chunks sharing a name, such as the two radar decoder workers, are added together) (scripts/check-bundle.mjs). Set December 6, 2026 at about 5% over the sizes built from 01d025e. Raise one only on purpose, saying why in the commit. Raised December 8, 2026: Studio for the layered maps (engine and Layers controls), starts for the ten new starting points (that chunk loads only when one is picked).",
+  "about": "Minified bytes per JavaScript chunk name (chunks sharing a name, such as the two radar decoder workers, are added together) (scripts/check-bundle.mjs). Set December 6, 2026 at about 5% over the sizes built from 01d025e. Raise one only on purpose, saying why in the commit. Raised December 8, 2026: Studio for the layered maps (engine and Layers controls), starts for the ten new starting points (that chunk loads only when one is picked). Raised December 9, 2026: the total by 20 KB, for the county data sources, element library, finished-design gallery and export checks (L5-L7, about 25 KB of code; the county data, its panel, the Layers and Statistics panels and the gallery reader were moved out of Studio's main chunk into chunks loaded when first used, so Studio went from 1065 KB to 1010 KB and stays at its budget).",
   "chunks": {
     "maplibre-gl": 1160000,
     "Studio": 1040000,
@@ -17,5 +17,5 @@
     "starts": 125000
   },
   "otherMax": 30000,
-  "totalMax": 4080000
+  "totalMax": 4100000
 }

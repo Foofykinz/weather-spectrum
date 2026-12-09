@@ -31,7 +31,7 @@ import { AGG_FORMAT } from './agg.js';
 import { loadPrelimTornadoes, PRELIM_SOURCE, tornadoesOf } from './prelim.js';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { STATS_BUDGET } from '../budget.js';
-import { isCountySource, countyQuery, windowOf } from './county.js';
+import { isCountySource, windowOf } from './countyKinds.js';
 import { STATE_NAMES } from './catalog.js';
 
 // Preliminary tornado years are read again after this long (the surveys keep coming in).
@@ -221,7 +221,7 @@ export function createStatsStore({ base = '/data/stats', fetchFn = (u, o) => fet
     const recent = (q.source === 'outlook' && !q.at) || (!w.error && w.end > now() - 3 * 86400e3);
     const updated = new Date(now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const p = outlines('counties')
-      .then((geoC) => countyQuery(q, geoC, loaders, { stateNames: STATE_NAMES, updated }))
+      .then((geoC) => import('./county.js').then((m) => m.countyQuery(q, geoC, loaders, { stateNames: STATE_NAMES, updated }))) // (county.js: loaded the first time)
       .catch((err) => ({ error: err.message || String(err), failed: true }))
       .then((r) => {
         if (r?.error) county.delete(k); // a failure is never kept

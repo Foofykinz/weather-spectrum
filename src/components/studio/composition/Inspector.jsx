@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Eye, EyeOff, Lock, Unlock, ChevronUp, ChevronDown } from 'lucide-react';
 import { boxIn, newElement, REQUIRED_TYPES } from '../../../studio/composition/document';
 const NO_TYPES = new Set(); // (every element can move in a video: owner, 2026-12-08)
@@ -8,8 +8,16 @@ import { NumberField, ColorField, Slider, Segmented, Toggle, Group, chipCls } fr
 import { MAP_REGIONS } from '../../../studio/composition/presets';
 import { ENTRANCES, EXITS, animatable, KEY_SNAP } from '../../../studio/composition/animate';
 import { EventLayers } from './EventLayers';
-import { MapLayersSection } from './MapLayers';
-import { StatDataSection, StatWordsSection, StatFormSection, StatLookSection, StatLegendSection } from './StatsSection';
+// The map's Layers and transparency controls: loaded when a map is first selected (not in Studio's main chunk).
+const MapLayersSection = lazy(() => import('./MapLayers').then((m) => ({ default: m.MapLayersSection })));
+// The statistics parts' sections: loaded when one is first selected (not in Studio's main chunk).
+const stat = (name) => lazy(() => import('./StatsSection').then((m) => ({ default: m[name] })));
+const StatDataSection = stat('StatDataSection');
+const StatWordsSection = stat('StatWordsSection');
+const StatFormSection = stat('StatFormSection');
+const StatLookSection = stat('StatLookSection');
+const StatLegendSection = stat('StatLegendSection');
+const loadingNote = <p className="text-[11px] text-slate-500">Loading…</p>;
 import { DAYS, fetchOutlookText, quoteOf, quoteWords } from '../../../studio/spcText';
 
 // The properties of what's selected on the canvas, and the list of elements.
@@ -405,17 +413,25 @@ export function Inspector({ editor, doc, format, selIds, overflow = [], clipped 
       )}
       {el.type === 'group' && <GroupGeometry el={el} editor={editor} other={format !== doc.canvas.format} />}
       {el.type === 'map' && map && <MapSection el={el} set={set} map={map} />}
-      {el.type === 'map' && map && <MapLayersSection el={el} set={set} />}
+      {el.type === 'map' && map && (
+        <Suspense fallback={loadingNote}>
+          <MapLayersSection el={el} set={set} />
+        </Suspense>
+      )}
       {(el.type === 'value' || el.type === 'table') && data && <DataSection el={el} set={set} data={data} />}
       {(el.type === 'chart' || el.type === 'statmap' || el.type === 'stat') && stats && (
-        <>
+        <Suspense fallback={loadingNote}>
           <StatDataSection el={el} set={set} stats={stats} />
           <StatFormSection el={el} set={set} stats={stats} />
           <StatWordsSection el={el} set={set} />
           <StatLookSection el={el} setStyle={setStyle} stats={stats} fonts={fonts} />
-        </>
+        </Suspense>
       )}
-      {el.type === 'legend' && el.source?.stat && <StatLegendSection el={el} setStyle={setStyle} />}
+      {el.type === 'legend' && el.source?.stat && (
+        <Suspense fallback={loadingNote}>
+          <StatLegendSection el={el} setStyle={setStyle} />
+        </Suspense>
+      )}
       {el.type === 'callout' && (
         <Group title="Callout">
           <textarea value={el.text || ''} rows={2} maxLength={200} onChange={(e) => set({ text: e.target.value })} className="w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-100" aria-label="Callout text" />

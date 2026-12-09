@@ -54,7 +54,7 @@ import { Viewport, ViewportBar } from '../components/studio/workspace/Viewport';
 import { Library, ContextMenu } from '../components/studio/workspace/Library';
 import { presetElements, replacePlan, canBeReplaced } from '../studio/composition/presets';
 import { createStatsStore } from '../studio/stats/store';
-import { isCountySource, windowOf as countyWindow } from '../studio/stats/county';
+import { isCountySource, windowOf as countyWindow } from '../studio/stats/countyKinds';
 import { loadEvents, paintEvents, drawEventKeys, eventWords, eventProblem } from '../studio/stats/events';
 import { isStat, isStatLegend, pinData, liveData, statCredit, statIssues, recordDetails, pieceTheme, themePatches, FINAL_YEAR } from '../studio/stats/elements';
 import { chartProblem } from '../studio/stats/draw';
@@ -91,7 +91,6 @@ import Section from '../components/studio/Section';
 import Timeline from '../components/studio/Timeline';
 import ProjectsPanel from '../components/studio/ProjectsPanel';
 import { putProject, getProject, newProjectId, previewOf, migrateSnapshot, SNAPSHOT_VERSION } from '../studio/projects';
-import { readGalleryPiece } from '../studio/galleryPiece';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
 import { encodeSnapshot, decodeSnapshot, sameSnapshot, trimHistory } from '../studio/undoHistory';
 import { overBudget, audioBytes, imageBytes, AUDIO_BUDGET, IMAGE_BUDGET } from '../studio/budget';
@@ -3964,6 +3963,8 @@ function StudioEditor({ initial = null }) {
       if (mine === pieceAsked.current) setMessage("This example couldn't be loaded. Check the connection and try again.");
       return undefined;
     }
+    if (mine !== pieceAsked.current) return undefined;
+    const { readGalleryPiece } = await import('../studio/galleryPiece'); // (only when an example opens)
     if (mine !== pieceAsked.current) return undefined;
     const got = readGalleryPiece(text, SNAPSHOT_VERSION);
     if (got.error) return setMessage(got.error);

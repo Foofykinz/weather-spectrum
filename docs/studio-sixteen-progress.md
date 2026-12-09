@@ -285,6 +285,18 @@ Checked that the measure still catches a wrong frame: the right moment is 1.76%,
   - Changed: `element-library` waits up to 15 s for the Anton font before checking it. It failed once under parallel load and passed alone twice.
 - **Not done:** the save panel lists the warnings; there is no prompt on pressing Save (by design: nothing interrupts saving).
 
+## L8 (in progress): bundle budget
+
+CI's "Production build and bundle budget" job **failed on the two pushes of December 9** (2e061cb, 00978c8). Because of that, CI's browser suites were skipped. Studio was 1059.7 KB, then 1061.5 KB, against its budget of 1040 KB. The last green run was 7c13f45. This was missed when pushing: the local checks run did not include the build.
+
+Fixed by moving code that Studio's main chunk doesn't need at first into chunks loaded when first used:
+- the county sources' reading and results (`stats/county.js`). The light parts are in the new `stats/countyKinds.js`; county.js re-exports them.
+- the county data panel (`CountySection.jsx`). The "Data" picker is in the new `CountySource.jsx`.
+- the map's Layers controls and the Statistics sections, both in the inspector.
+- the gallery piece reader.
+
+Studio went from 1065.4 KB to 1010.3 KB, under its 1040 KB budget. The total budget was raised by 20 KB (4080 to 4100 KB; now 4087.5 KB) for the code L5-L7 added, with the reason recorded in `scripts/bundle-budget.json`. Tests after: 20 unit suites, and 9 browser suites covering those panels.
+
 ## Next: L8
 
 - Verification: contact sheets, full browser run, parity, bundle budget, docs.

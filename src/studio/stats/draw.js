@@ -17,7 +17,7 @@ import { niceTicks, compact, classOf, quantileBreaks, equalBreaks, naturalBreaks
 import { projectRings, toPath, labelSpots, MAP_EXTENT, insetBoxes, partOf, ringsBox, project } from './geo.js';
 import { combinedLabel, ratingLabel, unitLabel } from './catalog.js';
 import { unknownText } from './query.js';
-import { tallyWords } from './county.js';
+import { tallyWords } from './countyKinds.js';
 
 const FALLBACK = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 const fam = (env, id) => env.fontFamily?.(id) || FALLBACK;
