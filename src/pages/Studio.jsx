@@ -1,5 +1,5 @@
 import { hatchFor } from '../studio/hatch';
-import React, { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Home } from 'lucide-react';
 import { FIRST_YEAR, STATES, loadTornadoWarnings } from '../warnings/history';
 import { FONT, creditBox, withImagery, worldStates, graphicLayout, videoLayout, W, H, stamp, MONTHS, BACKDROPS, DEFAULT_BACKDROP, SAFE_BOTTOM, SAFE_RIGHT, loadCities, cityList, setStyle, setFrame, tilesSettled, siteLogoImage, setMapLabels, DEFAULT_STYLE, setCamAdjust, adjustCam, viewCam, collectCams, preloadBackdrop, FORMATS, setVideoFormat, captionSpot, setGraphicFormat, GRAPHIC_USES, MAP, setRoads, toFrame, setPixelRatio, tilesPending, pixelRatio, S as drawStyle } from '../studio/canvas';
@@ -418,6 +418,32 @@ function StudioEditor({ initial = null }) {
     return () => mq.removeEventListener('change', on);
   }, []);
   const halfSheet = narrow && (sheet === 'properties' || sheet === 'library') && !sheetTall;
+  // The room above a half-height drawer, measured: from the top of the preview to the drawer's top
+  // edge. (It was a fixed guess at the header's height, and once the header grew a row the design
+  // ran under the drawer.) null: not measured yet (the guess is used for the first frame).
+  const fitBox = useRef(null);
+  const [sheetRoom, setSheetRoom] = useState(null);
+  useLayoutEffect(() => {
+    if (!halfSheet) {
+      setSheetRoom(null);
+      return undefined;
+    }
+    const measure = () => {
+      const box = fitBox.current;
+      const head = [...document.querySelectorAll('[data-sheet-head]')].find((x) => x.offsetParent);
+      if (!box || !head) return;
+      // (offsetTop: where the drawer rests; its slide-in animation moves what getBoundingClientRect sees.)
+      const room = Math.floor(head.parentElement.offsetTop - box.getBoundingClientRect().top - 12);
+      setSheetRoom((r) => (r === room ? r : room));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure); // (after the drawer and the hidden bars have laid out)
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', measure);
+    };
+  }, [halfSheet, sheet]);
   const panelScroll = useRef(null); // the properties panel's scrolling part (phones: the section row)
   const [menu, setMenu] = useState(null); // { x, y }
   const [hazard, setHazard] = useState('tornado');
@@ -7496,12 +7522,13 @@ function StudioEditor({ initial = null }) {
             </div>
           )}
           <div
+            ref={fitBox}
             style={
               viewZoom === 'fit' || thumbMode
                 ? {
                     width: '100%',
                     // Phones with a half-height drawer open: the whole design fits above it (docs/studio-creative-experience-plan.md, M8).
-                    maxWidth: halfSheet ? `max(140px, calc((55dvh - 3.5rem - 11.5rem) * ${aspect}))` : `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 400 + 32 * audioRows.length : isForecast ? 370 : 250}px) * ${aspect}))`,
+                    maxWidth: halfSheet ? (sheetRoom != null ? `${Math.max(140, sheetRoom * aspect)}px` : `max(140px, calc((55dvh - 3.5rem - 11.5rem) * ${aspect}))`) : `max(260px, calc((100dvh - ${isVideo && !thumbMode ? 400 + 32 * audioRows.length : isForecast ? 370 : 250}px) * ${aspect}))`,
                   }
                 : { width: '100%' }
             }
