@@ -6,8 +6,9 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 |---|---|---|
 | L1 | Layered map engine | Done, committed (67e25ef) |
 | L2 | "Layers and transparency" controls | Done, committed (aa81b83) |
-| L3 | Ten new starting points | Done (this commit) |
-| L4 | Remix with sixteen | Next |
+| L3 | Ten new starting points | Done, committed (b6e8ac0) |
+| L4 | Remix with sixteen | Done (this commit) |
+| L5a | State map with your choice of data | Planned (after L4, owner 2026-12-08) |
 | L5 | Element library | Not started |
 | L6 | Inspiration gallery | Not started |
 | L7 | Misleading-export warnings | Not started |
@@ -100,6 +101,36 @@ Nothing in this plan is pushed or deployed.
   - **Geographic**: in 1:1 and 9:16, the weather's room sits low to clear the title card, so the top of the frame shows open map to the north.
 - **Known, pre-existing**: on the bare Severe-risk fixture, the probe reports a hidden legend's contrast for light designs (the approved Clean included), and words over the whole map when no weather box is given. Neither is a save blocker, and neither is new.
 
-## Next: L4
+## L4: Remix with sixteen
 
-- Remix offers all fifteen other starting points. Check that the Remix panel's previews stay quick with fifteen, then run `remix-proof`.
+- **Every starting point reachable.** The panel shows six at a time, and the starting-point batch
+  ignored the seed: "Remix again" showed the same first six, so most of the new ten never appeared.
+  `startBatch` now pages through the others in catalog order (`START_PAGE` = 6), wrapping past the
+  last; the panel says "Remix again shows the next ones". Never a random rearrangement.
+- **Checked in the real panel**, every shape, three pages each, on Rain totals (with a key),
+  Warnings & advisories (a briefing) and Highs and lows (no key): all sixteen offered, none held back.
+  Getting there found real defects, fixed:
+  - **Remix offered nothing in 16:9** (the six included): the quality gate measured sizes against
+    the canvas width, so 16 px words in a 1920-wide frame read as 9 px. It now uses the frame's
+    short side, as the save checks do (`integrity.js`). Pre-existing; confirmed defect.
+  - **Credits in narrow columns** wrapped to 4-5 lines of ~20 characters with a real credit, and the
+    gate held the design back: Technical 4:5 and 1:1 (now a full-width foot line), Editorial 9:16
+    (a line under the deck), Infographic 16:9 (a wider side module), Geographic 4:5 (its own card).
+  - **Too alike with a key**: the L3 wireframe check was of graphics without one. With rain's key,
+    Editorial/Infographic (4:5), Contemporary/Retro (4:5, 9:16), Split/Documentary and Dark
+    Cinematic/Geographic (1:1) fell under 0.3, and Remix hid one of each. Fixed by restructuring the
+    new designs only (the six untouched): Retro's key heads the plate in 9:16 and sits on the
+    wireframe grid in 4:5; Infographic's key and map make one column with the facts on the right
+    (4:5); Split's key runs across the top (1:1); Geographic's title card moved low left in 1:1 and
+    left in 16:9 (it read as Technical there on a briefing), its credit to its own card in 4:5.
+  - A keyed arrangement may now place the words too (`keyed.words`, starts.js; optional, additive).
+- **Tests**: `test-library` gains "Remix again pages through every other starting point" and
+  "structurally distinct with a key too"; `test-remix` gains the 16:9 size check. No test was loosened.
+- **Fixed alongside (b26d151)**: on phones the design ran under the half-height Properties and
+  Library drawers (`studio-home` "Properties opens at half height with the whole design above it",
+  failing since before L1). The room above the drawer was a fixed guess at the header's height; it is
+  now measured. `studio-home` 50/50; drag up/down checked by touch in Chrome's phone emulation.
+
+## Next: L5
+
+- The element library with previews, then L5a (the state map with your choice of data).

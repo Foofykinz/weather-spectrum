@@ -241,6 +241,7 @@ export default function RemixPanel({ base, generate = (doc, opts) => remixBatch(
                 <div>
                   <div className="mb-2 flex items-center gap-2">
                     <h3 className="flex-1 text-xs font-semibold text-slate-400">{from ? `More like "${from.label}"` : listSource === 'library' ? (starts ? 'Starting points' : 'Approved designs') : 'Alternatives'}</h3>
+                    {starts && !from && listSource === 'library' && intensity !== 'refine' && <span className="text-xs text-slate-500">Remix again shows the next ones</span>}
                     {picked && (
                       <button type="button" className={btnClass('quiet', 'sm')} onPointerDown={() => show(null)} onPointerUp={() => show(picked)} onPointerLeave={() => show(picked)} onKeyDown={(e) => e.key === ' ' && show(null)} onKeyUp={(e) => e.key === ' ' && show(picked)} title="Hold to see your piece as it is">
                         Hold to compare

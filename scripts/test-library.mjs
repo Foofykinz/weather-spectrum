@@ -13,7 +13,7 @@ import { designWith, remixBatch, hasLibrary } from '../src/studio/composition/re
 import { forecast, post, briefing, frame, FRAME_INFO } from './test-remix-fixtures.mjs';
 import { startsFor, applyStart, startOf, PLACEHOLDER, reframeStart } from '../src/studio/composition/library/starts.js';
 import { wireframe, wireDistance, DISTINCT } from '../src/studio/composition/remix/wireframe.js';
-import { startBatch, hasStarts } from '../src/studio/composition/remix/remix.js';
+import { startBatch, hasStarts, START_PAGE } from '../src/studio/composition/remix/remix.js';
 import { FORECAST_TEMPLATES } from '../src/studio/forecast/model.js';
 
 let passed = 0;
@@ -332,6 +332,42 @@ test('starting points: structurally distinct (wireframes) in every shape', () =>
   }
 });
 
+// (Added 2026-12-08: the check above is of graphics without a key. Rain totals, read through its key,
+// put several pairs under the line in Remix (Editorial/Infographic, Contemporary/Retro, Split/Documentary
+// and others), and Remix hid one of each pair.)
+// (Added 2026-12-08: a round or arched mask clips everything in the map, the weather included.
+// Infographic's rooms were wider than its circle, and the circle cut the weather's corners.)
+const inMask = (mask, b, px, py) => {
+  const e = 0.5;
+  if (px < b.x - e || px > b.x + b.w + e || py < b.y - e || py > b.y + b.h + e) return false;
+  if (mask === 'circle') return Math.hypot(px - (b.x + b.w / 2), py - (b.y + b.h / 2)) <= Math.min(b.w, b.h) / 2 + e;
+  if (mask === 'ellipse') return ((px - (b.x + b.w / 2)) / (b.w / 2)) ** 2 + ((py - (b.y + b.h / 2)) / (b.h / 2)) ** 2 <= 1 + 1e-6;
+  if (mask === 'arch') {
+    const r = Math.min(b.w / 2, b.h);
+    return py >= b.y + r - e || Math.hypot(px - (b.x + b.w / 2), py - (b.y + r)) <= b.w / 2 + e;
+  }
+  return true;
+};
+test('starting points: the weather’s room is inside the map’s mask (round, arched), in every shape', () => {
+  for (const d of SEV) {
+    const mask = d.styles.map?.map?.layering?.mask || d.styles.map?.style?.mask;
+    if (!mask || mask === 'rect') continue;
+    for (const [f, L] of Object.entries(d.shapes)) {
+      for (const [box, room, how] of [[L.map.box, L.map.room, 'plain'], ...(L.keyed ? [[L.keyed.map || L.map.box, L.keyed.room || L.map.room, 'keyed']] : [])]) {
+        const corners = [[room.x, room.y], [room.x + room.w, room.y], [room.x, room.y + room.h], [room.x + room.w, room.y + room.h]];
+        assert.ok(corners.every(([x, y]) => inMask(mask, box, x, y)), `${d.id} ${f} ${how}: room ${JSON.stringify(room)} outside its ${mask} ${JSON.stringify(box)}`);
+      }
+    }
+  }
+});
+
+test('starting points: structurally distinct with a key too (rain totals), in every shape', () => {
+  for (const f of ['4x5', '1x1', '9x16', '16x9']) {
+    const w = SEV.map((d) => [d.id, wireframe(applyStart(post(), d, { template: 'pRain' }).doc, f)]);
+    for (let i = 0; i < w.length; i++) for (let j = i + 1; j < w.length; j++) assert.ok(wireDistance(w[i][1], w[j][1]) >= DISTINCT, `${f} ${w[i][0]}/${w[j][0]} ${wireDistance(w[i][1], w[j][1]).toFixed(2)}`);
+  }
+});
+
 test('starting points: switching keeps your words, brand and additions; the legend comes and goes with the design', () => {
   let { doc } = start(post(), 'clean');
   const legend = () => doc.elements.find((e) => e.type === 'legend');
@@ -382,6 +418,25 @@ test('starting points: Remix offers the others; Refine only after you moved thin
   const via = remixBatch(doc, { template: 'pSevere', weather: WEATHER });
   assert.equal(via.source, 'library');
   assert.equal(remixBatch(doc, { template: 'pSevere', weather: WEATHER, source: 'recipes' }).source, 'recipes');
+});
+
+// (Added 2026-12-08 with the ten new starting points: the panel shows six at a time, so Remix again
+// must page through the rest in order, or most of the sixteen could never be offered.)
+test('starting points: Remix again pages through every other starting point, in order, then wraps', () => {
+  const { doc } = start(post(), 'clean');
+  const others = [...SIX, ...TEN].filter((id) => id !== 'clean').map((id) => `start:${id}`);
+  const first = (seed) => startBatch(doc, { template: 'pSevere', weather: WEATHER, seed }).candidates.map((c) => c.library);
+  const seen = new Set();
+  for (const seed of [1, 2, 3]) {
+    const got = first(seed);
+    assert.equal(got.length, others.length, 'every batch still holds all the others (the panel skips ones too alike)');
+    const at = ((seed - 1) * START_PAGE) % others.length;
+    assert.deepEqual(got, [...others.slice(at), ...others.slice(0, at)]);
+    got.slice(0, START_PAGE).forEach((id) => seen.add(id));
+  }
+  assert.equal(seen.size, others.length, 'three pages reach all fifteen');
+  const wrap = (3 * START_PAGE) % others.length; // past the last, from the first again
+  assert.deepEqual(first(4), [...others.slice(wrap), ...others.slice(0, wrap)]);
 });
 
 // (2026-12-08: this test checked the map kept its view unchanged when the weather's box isn't

@@ -129,7 +129,7 @@ const designKey = (c) => `${c.recipe.id}|${c.family?.id || '-'}`;
 export function remixBatch(doc, { level = 'everything', intensity = 'explore', locks = {}, seed = 1, selection = [], empty = [], extents = {}, source = 'auto', template = null, weather = null } = {}, n = 6) {
   if (level === 'element') return elementBatch(doc, { intensity, locks, seed, selection }, n);
   if (source !== 'recipes' && hasStarts(doc, template)) {
-    const a = startBatch(doc, { level, intensity, locks, template, weather });
+    const a = startBatch(doc, { level, intensity, locks, template, weather, seed });
     // A custom forecast's approved designs (library/forecast.js) come along after its starting points.
     if (!libraryFor(doc).some((x) => x.ok)) return a;
     const b = libraryBatch(doc, { level, intensity, locks, extents });
@@ -219,11 +219,16 @@ export function libraryBatch(doc, { level = 'everything', intensity = 'explore',
 
 // A template's starting points: Explore and Transform show the others; Refine, the one the piece is
 // in, as designed (only when you've moved things since). Your words, brand and additions are kept.
-export function startBatch(doc, { level = 'everything', intensity = 'explore', locks = {}, template, weather = null } = {}) {
+// seed: Remix again shows the next ones, in their order (a batch of `page`; past the last, from the
+// first again): every starting point is reached, never a random rearrangement.
+export const START_PAGE = 6;
+export function startBatch(doc, { level = 'everything', intensity = 'explore', locks = {}, template, weather = null, seed = 1, page = START_PAGE } = {}) {
   const lk = level === 'layout' ? { ...locks, colors: true, fonts: true } : locks;
   const cur = startOf(doc);
   const all = startsFor(template);
-  const list = intensity === 'refine' ? all.filter((d) => d.id === cur) : all.filter((d) => d.id !== cur);
+  const others = intensity === 'refine' ? all.filter((d) => d.id === cur) : all.filter((d) => d.id !== cur);
+  const at = others.length > page ? (((Math.max(1, Math.floor(seed)) - 1) * page) % others.length) : 0;
+  const list = [...others.slice(at), ...others.slice(0, at)];
   const candidates = [];
   const dropped = [];
   // The placeholders a starting point adds are the same elements in every alternative.

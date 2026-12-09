@@ -230,7 +230,8 @@ export function applyStart(doc, picked, { weather = null, locks = {}, template =
     if (!keyedIn || !L.keyed) return { L, decor: L.decor || [] };
     const K = keyedFor(L.keyed, keyStyle || {}, !briefing && !forecast && !frame);
     const decor = [...(L.decor || []).filter((d) => !K.decor.some((x) => x.name === d.name)), ...K.decor];
-    return { L: { ...L, map: { ...L.map, box: K.map || L.map.box, room: K.room || L.map.room }, legend: K.key }, decor };
+    // (words: a keyed arrangement may place the words too: headline, description, brand, credit, fc, wf.)
+    return { L: { ...L, ...(K.words || {}), map: { ...L.map, box: K.map || L.map.box, room: K.room || L.map.room }, legend: K.key }, decor };
   };
   const variants = structuredClone(doc.variants || {});
   const [W0, H0] = sizeIn(doc, main);

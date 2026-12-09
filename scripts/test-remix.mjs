@@ -263,6 +263,11 @@ test('the quality gate judges what was drawn', () => {
   assert.deepEqual(qualityProblems(doc, { ...good, overflow: [{ id: t.id }] }, { baseline: base }), []);
   // Hidden elements and unknown ids aren't judged.
   assert.deepEqual(qualityProblems(doc, { drawn: [{ id: 'nope', size: 1 }] }), []);
+  // (Added 2026-12-08.) Sizes are judged on the frame's short side, as the save checks are: 16 px words
+  // in a 1920 x 1080 frame are 16 px, not 9 (the canvas width made Remix offer nothing in 16:9).
+  const wide = { ...doc, canvas: { ...doc.canvas, format: '16x9', w: 1920, h: 1080 }, variants: {} };
+  assert.deepEqual(qualityProblems(wide, { overflow: [], clipped: [], drawn: [{ ...good.drawn[0], size: 80 }, { id: v.id, size: 16 }, { id: c.id, size: 15 }] }), []);
+  assert.deepEqual(qualityProblems(wide, { overflow: [], clipped: [], drawn: [{ ...good.drawn[0], size: 80 }, { id: v.id, size: 12 }, { id: c.id, size: 15 }] }).map((p) => p.check), ['small']);
 });
 test('the original is never changed', () => {
   const doc = briefing();

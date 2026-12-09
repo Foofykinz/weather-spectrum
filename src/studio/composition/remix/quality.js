@@ -54,18 +54,21 @@ export function mapFills(doc, f = doc.canvas.format, extents = {}) {
 // baseline: the original piece's own problems (qualityProblems of it): a remix is judged only on
 // what it adds (your own note that already overflowed is yours, not the remix's).
 export function qualityProblems(doc, report, { mapFill = null, extents = null, format = doc?.canvas?.format, baseline = [] } = {}) {
-  const all = problemsOf(doc, report, mapFill || (extents && doc ? mapFills(doc, format, extents) : []));
+  const all = problemsOf(doc, report, mapFill || (extents && doc ? mapFills(doc, format, extents) : []), format);
   // (A map's fill is always judged: Remix frames maps on their weather, so a low fill is its own.)
   const had = new Set(baseline.filter((p) => p.check !== 'fill').map((p) => `${p.check}|${p.id}`));
   return all.filter((p) => !had.has(`${p.check}|${p.id}`));
 }
 
-function problemsOf(doc, report, mapFill) {
+function problemsOf(doc, report, mapFill, format = doc?.canvas?.format) {
   const out = [];
   if (!doc || !report) return out;
   const by = new Map(doc.elements.map((e) => [e.id, e]));
   const name = (id) => by.get(id)?.name || 'An element';
-  const at1080 = 1080 / (doc.canvas?.w || 1080);
+  // "At 1080": the frame's short side, as the save checks measure (integrity.js minPx). (It was the
+  // canvas width: a 16:9 frame's 16 px words read as 9 px, and Remix offered nothing in 16:9.)
+  const [W, H] = format && doc.canvas?.format ? sizeIn(doc, format) : [doc.canvas?.w || 1080, doc.canvas?.h || 1080];
+  const at1080 = 1080 / (Math.min(W, H) || 1080);
   for (const o of report.overflow || []) if (by.has(o.id)) out.push({ check: 'overflow', id: o.id, message: `${name(o.id)}: its words don't fit.` });
   for (const o of report.clipped || []) if (by.has(o.id)) out.push({ check: 'clipped', id: o.id, message: `${name(o.id)}: cut off at the frame's edge.` });
 

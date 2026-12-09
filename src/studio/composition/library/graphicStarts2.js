@@ -75,12 +75,12 @@ const editorial = {
       wf: { total: { x: 60, y: 636, w: 290, h: 104 }, words: T(60, 744, 290, 16, 2, 1.3), times: T(60, 800, 290, 18, 4, 1.35) },
     },
     '9x16': {
-      brand: T(60, 130, 560, 16), headline: T(60, 196, 960, 96, 3, 1.02), description: T(60, 520, 640, 26, 4, 1.45), credit: T(60, 1620, 210, 16, 10, 1.3),
-      map: { box: { x: 300, y: 720, w: 780, h: 1200 }, room: { x: 330, y: 750, w: 720, h: 1000 }, fill: 0.94 },
-      decor: [line('Folio rule', { x: 60, y: 168, w: 960 }, E.ink, 2), rect('Column rule', { x: 282, y: 720, w: 1.5, h: 1120 }, { fill: E.hair }, false)],
-      keyed: { anchor: 'bottom', key: { x: 330, y: 1774, w: 720, h: 100 }, room: { x: 330, y: 750, w: 720, h: 990 }, decor: [panel('Key panel', { x: 310, y: 1764, w: 770, h: 120 }, { fill: 'rgba(243,239,230,0.95)' })] },
-      fc: { badge: { x: 640, y: 124, w: 380, h: 30 }, times: T(60, 740, 210, 18, 8, 1.35) },
-      wf: { total: { x: 60, y: 736, w: 210, h: 120 }, words: T(60, 860, 210, 16, 3, 1.3), times: T(60, 940, 210, 18, 8, 1.35) },
+      brand: T(60, 130, 560, 16), headline: T(60, 196, 960, 96, 3, 1.02), description: T(60, 520, 640, 26, 4, 1.45), credit: T(60, 684, 960, 16, 2, 1.3),
+      map: { box: { x: 300, y: 750, w: 780, h: 1170 }, room: { x: 330, y: 780, w: 720, h: 970 }, fill: 0.94 },
+      decor: [line('Folio rule', { x: 60, y: 168, w: 960 }, E.ink, 2), rect('Column rule', { x: 282, y: 750, w: 1.5, h: 1090 }, { fill: E.hair }, false)],
+      keyed: { anchor: 'bottom', key: { x: 330, y: 1774, w: 720, h: 100 }, room: { x: 330, y: 780, w: 720, h: 960 }, decor: [panel('Key panel', { x: 310, y: 1764, w: 770, h: 120 }, { fill: 'rgba(243,239,230,0.95)' })] },
+      fc: { badge: { x: 640, y: 124, w: 380, h: 30 }, times: T(60, 770, 210, 18, 8, 1.35) },
+      wf: { total: { x: 60, y: 766, w: 210, h: 120 }, words: T(60, 890, 210, 16, 3, 1.3), times: T(60, 970, 210, 18, 8, 1.35) },
     },
     '16x9': {
       brand: T(80, 64, 520, 16), headline: T(80, 130, 520, 76, 4, 1.02), description: T(1460, 130, 380, 22, 24, 1.45), credit: T(1460, 960, 380, 16, 4, 1.3),
@@ -96,7 +96,7 @@ const editorial = {
 // ---------- 8. Technical: a scientific plate. The map as a measured figure (boundaries over a dark
 // field, no ground), ticks along its edge; a spec column of ruled entries in monospace.
 const Q = { field: '#0a0e13', panel: '#0f151c', ink: '#e6edf3', muted: '#93a1ae', rule: 'rgba(140,170,190,0.45)' };
-const techPlate = { '4x5': { x: 60, y: 110, w: 700, h: 1180 }, '1x1': { x: 60, y: 96, w: 700, h: 760 }, '9x16': { x: 40, y: 180, w: 700, h: 1540 }, '16x9': { x: 60, y: 100, w: 1300, h: 840 } };
+const techPlate = { '4x5': { x: 60, y: 110, w: 700, h: 1130 }, '1x1': { x: 60, y: 96, w: 700, h: 740 }, '9x16': { x: 40, y: 180, w: 700, h: 1540 }, '16x9': { x: 60, y: 100, w: 1300, h: 840 } };
 const keyFrame = (box) => rect('Key frame', box, { fill: Q.panel, stroke: Q.rule, strokeW: 1.5 }, false);
 const technical = {
   ...named('technical'),
@@ -118,18 +118,18 @@ const technical = {
   },
   shapes: shapes4({
     '4x5': {
-      brand: T(60, 46, 600, 16), headline: T(800, 110, 220, 34, 5, 1.15), description: T(800, 350, 220, 20, 16, 1.45), credit: T(800, 866, 220, 16, 10, 1.3),
-      map: { box: techPlate['4x5'], room: { x: 80, y: 130, w: 660, h: 1140 }, fill: 0.94 },
-      decor: [line('Head rule', { x: 60, y: 80, w: 960 }, Q.rule, 1.5), line('Spec rule 1', { x: 800, y: 330, w: 220 }, Q.rule, 1.5), line('Spec rule 2', { x: 800, y: 846, w: 220 }, Q.rule, 1.5), line('Foot rule', { x: 800, y: 1290, w: 220 }, Q.rule, 1.5), ...ticks(techPlate['4x5'], Q.rule)],
-      keyed: { anchor: 'top', map: { x: 60, y: 110, w: 700, h: 1000 }, key: { x: 76, y: 1144, w: 928, h: 100 }, room: { x: 80, y: 130, w: 660, h: 960 }, decor: [keyFrame({ x: 60, y: 1134, w: 960, h: 120 }), line('Foot rule', { x: 60, y: 1290, w: 960 }, Q.rule, 1.5)] },
+      brand: T(60, 46, 600, 16), headline: T(800, 110, 220, 34, 5, 1.15), description: T(800, 350, 220, 20, 16, 1.45), credit: T(60, 1270, 960, 16, 3, 1.3),
+      map: { box: techPlate['4x5'], room: { x: 80, y: 130, w: 660, h: 1090 }, fill: 0.94 },
+      decor: [line('Head rule', { x: 60, y: 80, w: 960 }, Q.rule, 1.5), line('Spec rule 1', { x: 800, y: 330, w: 220 }, Q.rule, 1.5), line('Spec rule 2', { x: 800, y: 846, w: 220 }, Q.rule, 1.5), line('Foot rule', { x: 60, y: 1256, w: 960 }, Q.rule, 1.5), ...ticks(techPlate['4x5'], Q.rule)],
+      keyed: { anchor: 'top', map: { x: 60, y: 110, w: 700, h: 960 }, key: { x: 76, y: 1096, w: 928, h: 100 }, room: { x: 80, y: 130, w: 660, h: 920 }, decor: [keyFrame({ x: 60, y: 1086, w: 960, h: 120 })] },
       fc: { badge: { x: 640, y: 40, w: 380, h: 30 }, description: T(800, 350, 220, 20, 11, 1.45), times: T(800, 686, 220, 18, 6, 1.35) },
       wf: { description: T(800, 350, 220, 20, 8, 1.45), total: { x: 800, y: 596, w: 220, h: 96 }, words: T(800, 694, 220, 16, 2, 1.3), times: T(800, 742, 220, 18, 3, 1.35) },
     },
     '1x1': {
-      brand: T(60, 38, 600, 16), headline: T(800, 96, 220, 30, 5, 1.15), description: T(800, 306, 220, 20, 12, 1.45), credit: T(800, 692, 220, 16, 8, 1.3),
-      map: { box: techPlate['1x1'], room: { x: 80, y: 116, w: 660, h: 720 }, fill: 0.94 },
-      decor: [line('Head rule', { x: 60, y: 70, w: 960 }, Q.rule, 1.5), line('Spec rule 1', { x: 800, y: 290, w: 220 }, Q.rule, 1.5), line('Spec rule 2', { x: 800, y: 676, w: 220 }, Q.rule, 1.5), line('Foot rule', { x: 60, y: 1030, w: 960 }, Q.rule, 1.5), ...ticks(techPlate['1x1'], Q.rule)],
-      keyed: { anchor: 'top', key: { x: 76, y: 892, w: 928, h: 96 }, room: { x: 80, y: 116, w: 660, h: 720 }, decor: [keyFrame({ x: 60, y: 882, w: 960, h: 116 })] },
+      brand: T(60, 38, 600, 16), headline: T(800, 96, 220, 30, 5, 1.15), description: T(800, 306, 220, 20, 12, 1.45), credit: T(60, 1004, 960, 16, 3, 1.3),
+      map: { box: techPlate['1x1'], room: { x: 80, y: 116, w: 660, h: 700 }, fill: 0.94 },
+      decor: [line('Head rule', { x: 60, y: 70, w: 960 }, Q.rule, 1.5), line('Spec rule 1', { x: 800, y: 290, w: 220 }, Q.rule, 1.5), line('Spec rule 2', { x: 800, y: 676, w: 220 }, Q.rule, 1.5), line('Foot rule', { x: 60, y: 990, w: 960 }, Q.rule, 1.5), ...ticks(techPlate['1x1'], Q.rule)],
+      keyed: { anchor: 'top', key: { x: 76, y: 866, w: 928, h: 96 }, room: { x: 80, y: 116, w: 660, h: 700 }, decor: [keyFrame({ x: 60, y: 856, w: 960, h: 116 })] },
       fc: { badge: { x: 640, y: 32, w: 380, h: 30 }, description: T(800, 306, 220, 20, 5, 1.45), times: T(800, 466, 220, 18, 8, 1.35) },
       wf: { description: T(800, 306, 220, 20, 5, 1.45), total: { x: 800, y: 466, w: 220, h: 84 }, words: T(800, 552, 220, 16, 1), times: T(800, 584, 220, 18, 3, 1.35) },
     },
@@ -153,9 +153,17 @@ const technical = {
 };
 
 // ---------- 9. Infographic: figure-led modules. A deep block carries the headline; the key is a
-// module of its own above a round map (land on the page, no water); the facts sit in a white module.
+// module of its own beside a round map (land on the page, no water); the facts sit in a white module.
 const N = { field: '#f4f4ef', block: '#1d2742', ink: '#141a2a', muted: '#4b5368', white: '#ffffff', tab: '#7c5cff' };
 const mod = (name, box) => rect(name, box, { fill: N.white, radius: 18, stroke: 'rgba(29,39,66,0.08)', strokeW: 1.5 }, false);
+// (A key's module shrinks with a one-row key, as a panel does.)
+const keyMod = (box) => ({ ...mod('Key module', box), panel: true });
+// The weather's room inside the round map: the circle clips everything, the weather included, so the
+// room is a square well inside it (0.69 of the diameter; the inscribed square is 0.707).
+const inCircle = (b) => {
+  const s = Math.round(Math.min(b.w, b.h) * 0.69);
+  return { x: Math.round(b.x + (b.w - s) / 2), y: Math.round(b.y + (b.h - s) / 2), w: s, h: s };
+};
 const infographic = {
   ...named('infographic'),
   styles: {
@@ -177,35 +185,45 @@ const infographic = {
   shapes: shapes4({
     '4x5': {
       brand: T(60, 48, 560, 16), headline: T(60, 96, 960, 76, 3, 1.02), description: T(70, 488, 300, 22, 20, 1.4), credit: T(60, 1250, 960, 16, 3, 1.3),
-      map: { box: { x: 420, y: 480, w: 620, h: 620 }, room: { x: 500, y: 560, w: 460, h: 460 }, fill: 0.94 },
+      map: { box: { x: 420, y: 480, w: 620, h: 620 }, room: inCircle({ x: 420, y: 480, w: 620, h: 620 }), fill: 0.94 },
       decor: [rect('Head block', { x: 0, y: 0, w: 1080, h: 400 }, { fill: N.block }, false), mod('Fact module', { x: 40, y: 430, w: 360, h: 780 }), rect('Module tab', { x: 70, y: 462, w: 48, h: 6 }, { fill: N.tab, radius: 3 })],
-      keyed: { anchor: 'top', map: { x: 440, y: 574, w: 580, h: 580 }, key: { x: 422, y: 436, w: 610, h: 104 }, room: { x: 515, y: 649, w: 430, h: 430 }, decor: [mod('Key module', { x: 412, y: 426, w: 630, h: 124 })] },
+      // (With a key, the key and the map make one column on the left and the facts move right: a fact
+      // column beside a map column under the key read as Editorial's page.)
+      keyed: {
+        anchor: 'top', map: { x: 60, y: 574, w: 580, h: 580 }, key: { x: 50, y: 436, w: 600, h: 104 }, room: inCircle({ x: 60, y: 574, w: 580, h: 580 }),
+        decor: [keyMod({ x: 40, y: 426, w: 620, h: 124 }), mod('Fact module', { x: 680, y: 426, w: 360, h: 784 }), rect('Module tab', { x: 710, y: 458, w: 48, h: 6 }, { fill: N.tab, radius: 3 })],
+        words: {
+          description: T(710, 488, 300, 22, 20, 1.4),
+          fc: { badge: { x: 600, y: 40, w: 420, h: 30 }, description: T(710, 488, 300, 22, 15, 1.4), times: T(710, 980, 300, 18, 6, 1.35) },
+          wf: { total: { x: 710, y: 480, w: 300, h: 120 }, words: T(710, 604, 300, 16, 2, 1.3), description: T(710, 670, 300, 22, 10, 1.4), times: T(710, 1000, 300, 18, 5, 1.35) },
+        },
+      },
       fc: { badge: { x: 600, y: 40, w: 420, h: 30 }, description: T(70, 488, 300, 22, 15, 1.4), times: T(70, 980, 300, 18, 6, 1.35) },
       wf: { total: { x: 70, y: 480, w: 300, h: 120 }, words: T(70, 604, 300, 16, 2, 1.3), description: T(70, 670, 300, 22, 10, 1.4), times: T(70, 1000, 300, 18, 5, 1.35) },
     },
     '1x1': {
       brand: T(60, 38, 560, 16), headline: T(60, 80, 960, 64, 3, 1.02), description: T(720, 384, 290, 20, 16, 1.4), credit: T(720, 900, 290, 16, 6, 1.3),
-      map: { box: { x: 40, y: 340, w: 620, h: 700 }, room: { x: 70, y: 380, w: 560, h: 620 }, fill: 0.94 },
+      map: { box: { x: 40, y: 340, w: 620, h: 700 }, room: inCircle({ x: 40, y: 340, w: 620, h: 700 }), fill: 0.94 },
       decor: [rect('Head block', { x: 0, y: 0, w: 1080, h: 300 }, { fill: N.block }, false), mod('Fact module', { x: 690, y: 340, w: 350, h: 700 }), rect('Module tab', { x: 720, y: 360, w: 48, h: 6 }, { fill: N.tab, radius: 3 })],
-      keyed: { anchor: 'bottom', map: { x: 40, y: 340, w: 620, h: 560 }, key: { x: 45, y: 924, w: 610, h: 100 }, room: { x: 70, y: 370, w: 560, h: 500 }, decor: [mod('Key module', { x: 35, y: 914, w: 630, h: 126 })] },
+      keyed: { anchor: 'bottom', map: { x: 40, y: 340, w: 620, h: 560 }, key: { x: 45, y: 924, w: 610, h: 100 }, room: inCircle({ x: 40, y: 340, w: 620, h: 560 }), decor: [keyMod({ x: 35, y: 914, w: 630, h: 126 })] },
       fc: { badge: { x: 600, y: 30, w: 420, h: 30 }, description: T(720, 384, 290, 20, 10, 1.4), times: T(720, 690, 290, 18, 5, 1.35) },
       wf: { total: { x: 720, y: 376, w: 290, h: 100 }, words: T(720, 478, 290, 16, 1), description: T(720, 514, 290, 20, 8, 1.4), times: T(720, 760, 290, 18, 5, 1.35) },
     },
     '9x16': {
       brand: T(60, 1800, 560, 16), headline: T(40, 170, 1000, 80, 2, 1.02), description: T(50, 470, 980, 24, 7, 1.4), credit: T(720, 1300, 290, 16, 8, 1.3),
-      map: { box: { x: 40, y: 750, w: 630, h: 740 }, room: { x: 70, y: 790, w: 570, h: 660 }, fill: 0.94 },
+      map: { box: { x: 40, y: 750, w: 630, h: 740 }, room: inCircle({ x: 40, y: 750, w: 630, h: 740 }), fill: 0.94 },
       decor: [rect('Head block', { x: 0, y: 0, w: 1080, h: 400 }, { fill: N.block }, false), mod('Fact module', { x: 30, y: 430, w: 1020, h: 300 }), rect('Module tab', { x: 50, y: 446, w: 48, h: 6 }, { fill: N.tab, radius: 3 }), mod('Side module', { x: 690, y: 750, w: 350, h: 740 }), rect('Side tab', { x: 720, y: 766, w: 48, h: 6 }, { fill: N.tab, radius: 3 })],
-      keyed: { anchor: 'top', key: { x: 70, y: 1540, w: 940, h: 100 }, room: { x: 70, y: 790, w: 570, h: 660 }, decor: [mod('Key module', { x: 40, y: 1520, w: 1000, h: 140 })] },
+      keyed: { anchor: 'top', key: { x: 70, y: 1540, w: 940, h: 100 }, room: inCircle({ x: 40, y: 750, w: 630, h: 740 }), decor: [keyMod({ x: 40, y: 1520, w: 1000, h: 140 })] },
       fc: { badge: { x: 620, y: 110, w: 420, h: 30 }, description: T(50, 470, 980, 24, 5, 1.4), times: T(720, 790, 290, 18, 8, 1.35) },
       wf: { description: T(50, 470, 980, 24, 6, 1.4), total: { x: 720, y: 790, w: 290, h: 110 }, words: T(720, 902, 290, 16, 2, 1.3), times: T(720, 950, 290, 18, 6, 1.35) },
     },
     '16x9': {
-      brand: T(60, 40, 600, 16), headline: T(60, 76, 1500, 80, 2, 1.02), description: T(1020, 320, 500, 22, 20, 1.4), credit: T(1600, 320, 260, 16, 10, 1.3),
-      map: { box: { x: 60, y: 290, w: 900, h: 750 }, room: { x: 90, y: 320, w: 840, h: 690 }, fill: 0.94 },
-      decor: [rect('Head block', { x: 0, y: 0, w: 1920, h: 250 }, { fill: N.block }, false), mod('Map module', { x: 40, y: 270, w: 940, h: 790 }), mod('Fact module', { x: 1000, y: 270, w: 560, h: 790 }), rect('Module tab', { x: 1020, y: 290, w: 48, h: 6 }, { fill: N.tab, radius: 3 }), mod('Side module', { x: 1580, y: 270, w: 300, h: 790 })],
-      keyed: { anchor: 'bottom', map: { x: 60, y: 290, w: 900, h: 620 }, key: { x: 66, y: 930, w: 888, h: 100 }, room: { x: 90, y: 320, w: 840, h: 560 }, decor: [] },
-      fc: { badge: { x: 1580, y: 36, w: 300, h: 30 }, description: T(1020, 320, 500, 22, 14, 1.4), times: T(1600, 560, 260, 18, 8, 1.35) },
-      wf: { total: { x: 1600, y: 560, w: 260, h: 110 }, words: T(1600, 672, 260, 16, 2, 1.3), times: T(1600, 720, 260, 18, 6, 1.35) },
+      brand: T(60, 40, 600, 16), headline: T(60, 76, 1500, 80, 2, 1.02), description: T(1020, 320, 400, 22, 22, 1.4), credit: T(1480, 320, 380, 16, 10, 1.3),
+      map: { box: { x: 60, y: 290, w: 900, h: 750 }, room: inCircle({ x: 60, y: 290, w: 900, h: 750 }), fill: 0.94 },
+      decor: [rect('Head block', { x: 0, y: 0, w: 1920, h: 250 }, { fill: N.block }, false), mod('Map module', { x: 40, y: 270, w: 940, h: 790 }), mod('Fact module', { x: 1000, y: 270, w: 440, h: 790 }), rect('Module tab', { x: 1020, y: 290, w: 48, h: 6 }, { fill: N.tab, radius: 3 }), mod('Side module', { x: 1460, y: 270, w: 420, h: 790 })],
+      keyed: { anchor: 'bottom', map: { x: 60, y: 290, w: 900, h: 620 }, key: { x: 66, y: 930, w: 888, h: 100 }, room: inCircle({ x: 60, y: 290, w: 900, h: 620 }), decor: [] },
+      fc: { badge: { x: 1580, y: 36, w: 300, h: 30 }, description: T(1020, 320, 400, 22, 16, 1.4), times: T(1480, 560, 380, 18, 8, 1.35) },
+      wf: { total: { x: 1480, y: 560, w: 380, h: 110 }, words: T(1480, 672, 380, 16, 2, 1.3), times: T(1480, 720, 380, 18, 6, 1.35) },
     },
   }),
 };
@@ -277,7 +295,8 @@ const photographic = {
 
 // ---------- 11. Retro: an almanac plate. Cream page in a double-ruled frame, everything on one
 // centred axis: the brand and a slab headline, the map in its own ruled window (the ground in sepia,
-// the weather in its own colors), a boxed key, the words beneath.
+// the weather in its own colors), a boxed key, the words beneath. With a key, in 9:16 the key heads
+// the plate (headline over map with the key beneath read as Contemporary's frame there).
 const O = { cream: '#efe4cc', ink: '#2b2118', muted: '#5e4c3a' };
 const retroMap = { mode: 'muted', opacity: 0.9, wash: { from: '#c9a66b', to: '#8c5a3a', angle: 90, opacity: 0.16 }, gray: 1, states: { color: '#5a4a38', width: 1.3 }, labels: { color: O.ink, outline: O.cream }, shade: 0, frame: false };
 const windowRule = (b) => rect('Window rule', { x: b.x - 10, y: b.y - 10, w: b.w + 20, h: b.h + 20 }, { fill: null, stroke: O.ink, strokeW: 1 });
@@ -302,7 +321,7 @@ const retro = {
       brand: T(90, 60, 900, 16), headline: T(90, 110, 900, 84, 3, 1.05), description: T(150, 410, 780, 22, 3, 1.4), credit: T(130, 1236, 820, 16, 3, 1.3),
       map: { box: { x: 110, y: 560, w: 860, h: 640 }, room: { x: 130, y: 580, w: 820, h: 600 }, fill: 0.94 },
       decor: [...frameRules([1080, 1350], O.ink), line('Brand rule', { x: 470, y: 90, w: 140 }, O.ink, 2), line('Deck rule', { x: 490, y: 545, w: 100 }, O.ink, 2), windowRule({ x: 110, y: 560, w: 860, h: 640 })],
-      keyed: { anchor: 'top', map: { x: 110, y: 560, w: 860, h: 520 }, key: { x: 150, y: 1100, w: 780, h: 96 }, room: { x: 130, y: 580, w: 820, h: 480 }, decor: [keyBox({ x: 130, y: 1092, w: 820, h: 112 }), windowRule({ x: 110, y: 560, w: 860, h: 520 })] },
+      keyed: { anchor: 'top', map: { x: 110, y: 560, w: 860, h: 530 }, key: { x: 150, y: 1118, w: 780, h: 96 }, room: { x: 130, y: 580, w: 820, h: 490 }, decor: [{ ...keyBox({ x: 130, y: 1108, w: 820, h: 114 }), panel: true }, windowRule({ x: 110, y: 560, w: 860, h: 530 })] },
       fc: { description: T(150, 410, 780, 22, 1, 1.4), times: T(150, 450, 780, 16, 2, 1.4), badge: { x: 390, y: 504, w: 300, h: 26 } },
       wf: { headline: T(90, 110, 900, 84, 2, 1.05), description: T(150, 300, 520, 22, 4, 1.4), total: { x: 700, y: 300, w: 250, h: 100 }, words: T(700, 402, 250, 16, 1), times: T(150, 440, 520, 16, 3, 1.4) },
     },
@@ -318,7 +337,7 @@ const retro = {
       brand: T(90, 90, 900, 16), headline: T(90, 170, 900, 100, 3, 1.05), description: T(150, 540, 780, 24, 4, 1.4), credit: T(130, 1790, 820, 16, 3, 1.3),
       map: { box: { x: 110, y: 770, w: 860, h: 990 }, room: { x: 130, y: 790, w: 820, h: 950 }, fill: 0.94 },
       decor: [...frameRules([1080, 1920], O.ink), line('Brand rule', { x: 470, y: 140, w: 140 }, O.ink, 2), line('Deck rule', { x: 490, y: 728, w: 100 }, O.ink, 2), windowRule({ x: 110, y: 770, w: 860, h: 990 })],
-      keyed: { anchor: 'top', map: { x: 110, y: 770, w: 860, h: 850 }, key: { x: 160, y: 1640, w: 760, h: 100 }, room: { x: 130, y: 790, w: 820, h: 810 }, decor: [keyBox({ x: 140, y: 1632, w: 800, h: 116 }), windowRule({ x: 110, y: 770, w: 860, h: 850 })] },
+      keyed: { anchor: 'top', map: { x: 110, y: 920, w: 860, h: 840 }, key: { x: 160, y: 776, w: 760, h: 100 }, room: { x: 130, y: 940, w: 820, h: 800 }, decor: [keyBox({ x: 140, y: 768, w: 800, h: 116 }), windowRule({ x: 110, y: 920, w: 860, h: 840 })] },
       fc: { description: T(150, 540, 780, 24, 2, 1.4), times: T(150, 616, 780, 16, 2, 1.4), badge: { x: 390, y: 676, w: 300, h: 28 } },
       wf: { headline: T(90, 170, 900, 100, 2, 1.05), description: T(150, 400, 520, 24, 5, 1.4), total: { x: 700, y: 400, w: 250, h: 110 }, words: T(700, 512, 250, 16, 1), times: T(150, 590, 520, 16, 3, 1.4) },
     },
@@ -394,7 +413,7 @@ const highImpact = {
 };
 
 // ---------- 13. Geographic: the land itself, full frame (terrain imagery, its edge sinking into
-// the dark); the words float in small cards in the corners, the weather framed in the open.
+// the dark); the words float in small cards at the edges, the weather framed in the open.
 const G = { card: 'rgba(9,13,20,0.84)', ink: '#f3f5f7', muted: 'rgba(226,232,240,0.82)' };
 const card2 = (name, box) => rect(name, box, { fill: G.card, radius: 16 });
 const geographic = {
@@ -414,20 +433,21 @@ const geographic = {
   },
   shapes: shapes4({
     '4x5': {
-      headline: T(744, 70, 290, 40, 5, 1.1), description: T(744, 320, 290, 20, 22, 1.4), brand: { x: 40, y: 1262, w: 360, h: 48 }, credit: T(744, 1120, 290, 16, 6, 1.3),
-      map: { box: { x: 0, y: 0, w: 1080, h: 1350 }, room: { x: 60, y: 80, w: 640, h: 1150 }, fill: 0.94 },
-      decor: [card2('Sidebar card', { x: 720, y: 40, w: 340, h: 1270 })],
-      keyed: { anchor: 'top', key: { x: 56, y: 48, w: 628, h: 100 }, room: { x: 60, y: 190, w: 640, h: 1040 }, decor: [card2('Key card', { x: 40, y: 40, w: 660, h: 120 })] },
+      headline: T(744, 70, 290, 40, 5, 1.1), description: T(744, 320, 290, 20, 22, 1.4), brand: { x: 40, y: 1262, w: 360, h: 48 }, credit: T(64, 54, 612, 16, 3, 1.3),
+      map: { box: { x: 0, y: 0, w: 1080, h: 1350 }, room: { x: 60, y: 160, w: 640, h: 1070 }, fill: 0.94 },
+      decor: [card2('Sidebar card', { x: 720, y: 40, w: 340, h: 1270 }), card2('Credit card', { x: 40, y: 40, w: 660, h: 90 })],
+      // (The credit's own card heads the open side; with a key, the key card does, the credit's under it.)
+      keyed: { anchor: 'top', key: { x: 56, y: 48, w: 628, h: 100 }, room: { x: 60, y: 280, w: 640, h: 950 }, decor: [card2('Key card', { x: 40, y: 40, w: 660, h: 120 }), card2('Credit card', { x: 40, y: 170, w: 660, h: 90 })], words: { credit: T(64, 184, 612, 16, 3, 1.3) } },
       fc: { badge: { x: 744, y: 960, w: 290, h: 32 }, description: T(744, 320, 290, 20, 12, 1.4), times: T(744, 680, 290, 18, 8, 1.3) },
       wf: { description: T(744, 320, 290, 20, 8, 1.4), total: { x: 744, y: 560, w: 290, h: 100 }, words: T(744, 662, 290, 16, 2, 1.3), times: T(744, 710, 290, 18, 6, 1.3) },
     },
     '1x1': {
-      headline: T(646, 44, 370, 44, 3, 1.08), description: T(646, 214, 370, 20, 10, 1.4), brand: { x: 50, y: 40, w: 360, h: 48 }, credit: T(646, 520, 370, 16, 4, 1.3),
-      map: { box: { x: 0, y: 0, w: 1080, h: 1080 }, room: { x: 60, y: 650, w: 960, h: 360 }, fill: 0.94 },
-      decor: [card2('Title card', { x: 620, y: 24, w: 420, h: 600 })],
-      keyed: { anchor: 'bottom', key: { x: 66, y: 948, w: 948, h: 100 }, room: { x: 60, y: 650, w: 960, h: 270 }, decor: [card2('Key card', { x: 50, y: 940, w: 980, h: 116 })] },
-      fc: { badge: { x: 646, y: 430, w: 370, h: 32 }, description: T(646, 214, 370, 20, 4, 1.4), times: T(646, 340, 370, 18, 3, 1.3) },
-      wf: { description: T(646, 214, 370, 20, 5, 1.4), total: { x: 646, y: 360, w: 370, h: 90 }, words: T(646, 452, 370, 16, 1), times: T(646, 474, 370, 18, 2, 1.3), credit: T(646, 530, 370, 16, 4, 1.3) },
+      headline: T(56, 466, 350, 44, 3, 1.08), description: T(56, 636, 350, 20, 10, 1.4), brand: { x: 680, y: 40, w: 360, h: 48 }, credit: T(56, 942, 350, 16, 4, 1.3),
+      map: { box: { x: 0, y: 0, w: 1080, h: 1080 }, room: { x: 470, y: 120, w: 570, h: 900 }, fill: 0.94 },
+      decor: [card2('Title card', { x: 30, y: 440, w: 400, h: 610 })],
+      keyed: { anchor: 'top', key: { x: 453, y: 40, w: 600, h: 104 }, room: { x: 470, y: 190, w: 570, h: 780 }, decor: [card2('Key card', { x: 446, y: 30, w: 614, h: 124 })], words: { brand: { x: 680, y: 1002, w: 360, h: 48 } } },
+      fc: { badge: { x: 56, y: 884, w: 350, h: 32 }, description: T(56, 636, 350, 20, 4, 1.4), times: T(56, 760, 350, 18, 4, 1.3) },
+      wf: { description: T(56, 636, 350, 20, 4, 1.4), total: { x: 56, y: 756, w: 350, h: 90 }, words: T(56, 848, 350, 16, 1), times: T(56, 872, 350, 18, 2, 1.3) },
     },
     '9x16': {
       headline: T(470, 590, 540, 56, 3, 1.08), description: T(470, 800, 540, 22, 12, 1.4), brand: { x: 50, y: 60, w: 360, h: 48 }, credit: T(470, 1200, 540, 16, 4, 1.3),
@@ -438,12 +458,12 @@ const geographic = {
       wf: { description: T(470, 800, 540, 22, 4, 1.4), total: { x: 470, y: 940, w: 540, h: 110 }, words: T(470, 1052, 540, 16, 2, 1.3), times: T(470, 1110, 540, 18, 3, 1.3) },
     },
     '16x9': {
-      headline: T(1330, 80, 510, 52, 3, 1.08), description: T(1330, 270, 510, 20, 8, 1.4), brand: { x: 50, y: 990, w: 360, h: 48 }, credit: T(1330, 580, 510, 16, 6, 1.3),
-      map: { box: { x: 0, y: 0, w: 1920, h: 1080 }, room: { x: 60, y: 70, w: 1180, h: 900 }, fill: 0.94 },
-      decor: [card2('Title card', { x: 1300, y: 50, w: 570, h: 700 })],
-      keyed: { anchor: 'bottom', key: { x: 1266, y: 908, w: 600, h: 100 }, room: { x: 60, y: 70, w: 1180, h: 900 }, decor: [card2('Key card', { x: 1256, y: 900, w: 620, h: 120 })] },
-      fc: { badge: { x: 1330, y: 474, w: 400, h: 32 }, description: T(1330, 270, 510, 20, 4, 1.4), times: T(1330, 390, 510, 18, 3, 1.3) },
-      wf: { description: T(1330, 270, 510, 20, 3, 1.4), total: { x: 1330, y: 370, w: 510, h: 100 }, words: T(1330, 472, 510, 16, 1), times: T(1330, 500, 510, 18, 1, 1.3) },
+      headline: T(80, 80, 510, 52, 3, 1.08), description: T(80, 270, 510, 20, 8, 1.4), brand: { x: 1510, y: 990, w: 360, h: 48 }, credit: T(80, 580, 510, 16, 6, 1.3),
+      map: { box: { x: 0, y: 0, w: 1920, h: 1080 }, room: { x: 680, y: 70, w: 1180, h: 880 }, fill: 0.94 },
+      decor: [card2('Title card', { x: 50, y: 50, w: 570, h: 700 })],
+      keyed: { anchor: 'bottom', key: { x: 60, y: 908, w: 600, h: 100 }, room: { x: 680, y: 70, w: 1180, h: 880 }, decor: [card2('Key card', { x: 50, y: 900, w: 620, h: 120 })] },
+      fc: { badge: { x: 80, y: 474, w: 400, h: 32 }, description: T(80, 270, 510, 20, 4, 1.4), times: T(80, 390, 510, 18, 3, 1.3) },
+      wf: { description: T(80, 270, 510, 20, 3, 1.4), total: { x: 80, y: 370, w: 510, h: 100 }, words: T(80, 472, 510, 16, 1), times: T(80, 500, 510, 18, 1, 1.3) },
     },
   }),
 };
@@ -540,7 +560,7 @@ const split = {
       headline: T(40, 40, 1000, 48, 2, 1.1), description: T(660, 640, 380, 20, 7, 1.4), brand: T(660, 1012, 380, 16), credit: T(40, 990, 600, 16, 3, 1.3),
       map: { box: { x: 40, y: 180, w: 600, h: 780 }, room: { x: 60, y: 240, w: 560, h: 700 }, fill: 0.92 },
       decor: [inset({ x: 660, y: 180, w: 380, h: 380 }), tag('Overview label', 'Overview', { x: 56, y: 196, w: 200, h: 38 }), tag('Closer view label', 'Closer view', { x: 676, y: 196, w: 240, h: 38 }), line('Column rule', { x: 660, y: 600, w: 80 }, S2.frame, 2)],
-      keyed: { anchor: 'top', map: { x: 40, y: 180, w: 600, h: 640 }, key: { x: 56, y: 852, w: 968, h: 96 }, room: { x: 60, y: 240, w: 560, h: 560 }, decor: [panel('Key panel', { x: 40, y: 842, w: 1000, h: 114 }, { fill: S2.panel, radius: 14 }, false)] },
+      keyed: { anchor: 'top', map: { x: 40, y: 296, w: 600, h: 664 }, key: { x: 56, y: 172, w: 968, h: 96 }, room: { x: 60, y: 350, w: 560, h: 590 }, decor: [panel('Key panel', { x: 40, y: 162, w: 1000, h: 114 }, { fill: S2.panel, radius: 14 }, false), inset({ x: 660, y: 296, w: 380, h: 320 }), tag('Overview label', 'Overview', { x: 56, y: 312, w: 200, h: 38 }), tag('Closer view label', 'Closer view', { x: 676, y: 312, w: 240, h: 38 }), line('Column rule', { x: 660, y: 626, w: 80 }, S2.frame, 2)] },
       fc: { badge: { x: 660, y: 584, w: 380, h: 32 }, description: T(660, 640, 380, 20, 5, 1.4), times: T(660, 786, 380, 18, 2, 1.35) },
       wf: { headline: T(40, 40, 700, 48, 2, 1.1), total: { x: 760, y: 36, w: 280, h: 100 }, words: T(760, 140, 280, 16, 1), description: T(660, 584, 380, 20, 6, 1.4), times: T(660, 762, 380, 18, 3, 1.35) },
     },
