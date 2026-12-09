@@ -34,6 +34,7 @@ import { liveWarningInfo, pastWarningInfo, loadRadarScans, buildRadarWarning, RA
 import { paneRects } from '../studio/layouts';
 import { loadRadarLoop, buildRadarLoop } from '../studio/radarLoop';
 import { newComposition, newElement, boxIn, sizeIn, mapBox } from '../studio/composition/document';
+import { exportAdvice } from '../studio/composition/advice';
 import { createCompositionEditor } from '../studio/composition/editor';
 import { windowAt, poseAt, posedBox } from '../studio/composition/animate';
 import { hitTest } from '../studio/composition/geometry';
@@ -6862,6 +6863,23 @@ function StudioEditor({ initial = null }) {
   const fcRefsOn = fx.doc ? (fcRefLayout ? new Set(fcRefLayout.maps.flatMap((m) => m.refs.map((r) => r.id))).size : fx.doc.refs.filter((r) => r.on).length) : 0;
   // Official products that won't be in the file, said before Save is pressed (QA ST-117): one that
   // couldn't load (Save asks whether to leave it out or try again), and one with nothing to draw today.
+  // What could mislead in the saved piece (L7: composition/advice.js): said here, never a block.
+  const advice = (() => {
+    if (!video?.draw || thumbMode) return [];
+    const tp = video?.parts;
+    // (A template's map whose piece has a key. Forecast highs print each city's value on its dot: no key needed.)
+    const keyed = template !== 'pTemps' && ((tp?.legend || []).length > 0 || (tp?.legendItems || []).length > 0);
+    return exportAdvice(cdoc, {
+      // The words each part draws: a template's legend part also draws its fact lines (times among them).
+      wordsOf: (el) => {
+        if (el.type === 'legend' && el.source?.template) return factsOf(tp).join(' ');
+        return el.type === 'validity' || el.type === 'designation' || el.source ? boundText(el) : null;
+      },
+      mapNeedsKey: (m) => (m.map?.layers || []).some((l) => l.forecast || (l.ref && l.ref !== 'satellite') || (l.template && keyed)),
+      // A warning's radar panes are drawn with their scan time on each.
+      mapSaysWhen: (m) => (m.map?.layers || []).some((l) => l.template) && (tp?.panes || []).length > 0,
+    });
+  })();
   const refNotes = (() => {
     if (!video?.draw || thumbMode) return [];
     const out = failedLabels().map((x) => `Couldn't load ${x} Saving will ask whether to leave it out or try again.`);
@@ -7180,7 +7198,19 @@ function StudioEditor({ initial = null }) {
   const primary = 'w-full rounded-lg ws-spectrum px-4 py-2.5 font-semibold text-slate-950 disabled:opacity-60';
   const exportBlock = (
     <div className="space-y-2">
-      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [], warnings: [...new Set([...fx.problems.warnings, ...dataNotes.map((p) => p.message), ...refNotes])] }} />}
+      {isForecast && fx.doc && <ForecastChecklist problems={{ errors: [], warnings: [...new Set([...fx.problems.warnings, ...dataNotes.map((p) => p.message), ...refNotes, ...advice.map((p) => p.message)])] }} />}
+      {!isForecast && advice.length > 0 && (
+        <ul className="space-y-1 rounded-md bg-amber-400/10 px-2 py-1.5 text-xs leading-snug text-amber-200" role="status" aria-label="Check before sharing">
+          {advice.map((p) => (
+            <li key={p.kind + p.id} data-advice={p.kind}>
+              <button type="button" className="text-left hover:underline" onClick={() => compEditor.actions.select([p.id])} title="Select it">
+                {p.message}
+              </button>
+            </li>
+          ))}
+          <li className="text-[11px] text-amber-200/70">Saving still works; these are for you to decide.</li>
+        </ul>
+      )}
       {!isForecast && refNotes.length > 0 && (
         <div className="space-y-1" role="status" aria-label="Not in the saved file">
           {refNotes.map((n) => (

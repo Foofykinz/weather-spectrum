@@ -283,7 +283,9 @@ test('starting points: the sixteen for every graphic made of template parts and 
   assert.ok(hasStarts(forecast(), 'fSevere') && !hasStarts(forecast(), 'pSevere') && !hasStarts(post(), 'fSevere'));
 });
 
-test('starting points: placeholders added; the template words hidden (kept, bound), never deleted', () => {
+// (2026-12-09, L7: the template's second line is its time, and stays shown, in the design's tag
+// place: a starting point never leaves a graphic without saying when. Before, it was hidden too.)
+test('starting points: placeholders added; the template words hidden (kept, bound), never deleted; its time kept', () => {
   const base = post();
   const { doc, problems } = start(base, 'clean');
   assert.deepEqual(problems, []);
@@ -293,7 +295,10 @@ test('starting points: placeholders added; the template words hidden (kept, boun
   assert.equal(roleOf(head, doc), 'title');
   assert.equal(roleOf(desc, doc), 'subtitle');
   for (const e of base.elements) assert.ok(doc.elements.some((x) => x.id === e.id), `kept ${e.name}`);
-  for (const e of doc.elements.filter((x) => ['title', 'subtitle', 'fact'].includes(x.source?.template))) assert.ok(e.hidden && e.startHidden, e.name);
+  for (const e of doc.elements.filter((x) => ['title', 'fact'].includes(x.source?.template))) assert.ok(e.hidden && e.startHidden, e.name);
+  const time = doc.elements.find((x) => x.source?.template === 'subtitle');
+  assert.ok(time && !time.hidden, 'the second line (its time) shown');
+  for (const f of shapesOf(doc)) assert.deepEqual(boxIn(doc, time, f), SEV.find((d) => d.id === 'clean').shapes[f].fc.badge, `${f}: in the tag's place`);
   assert.equal(startOf(doc), 'clean');
 });
 
@@ -498,7 +503,8 @@ test('starting points: a briefing (a warning): title band hidden, key and facts 
   for (const d of SEV) {
     const { doc, problems } = applyStart(base, d, { template: 'bAlerts' });
     assert.deepEqual(problems, []);
-    for (const e of doc.elements.filter((x) => ['Header band', 'Accent bar'].includes(x.name) || x.source?.template === 'subtitle')) assert.ok(e.hidden && e.startHidden, `${d.id} ${e.name}`);
+    for (const e of doc.elements.filter((x) => ['Header band', 'Accent bar'].includes(x.name))) assert.ok(e.hidden && e.startHidden, `${d.id} ${e.name}`);
+    assert.ok(!doc.elements.find((x) => x.source?.template === 'subtitle').hidden, `${d.id}: the warning's time line shown (2026-12-09, L7)`);
     // The warning's name is the headline, still bound to the alert.
     const head = doc.elements.find((e) => e.startRole === 'headline');
     assert.equal(head.source?.template, 'title', d.id);

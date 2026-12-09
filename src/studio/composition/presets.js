@@ -85,7 +85,10 @@ export function presetElements(id, { w = 1080, h = 1350, accent = '#38bdf8', vie
   const u = w / 1080; // sizes follow the canvas width
   const cx = (bw) => Math.round(w / 2 - bw / 2);
   const cy = (bh) => Math.round(h / 2 - bh / 2);
-  const T = (text, box, style) => newElement('text', { text, box, style: { shadow: false, ...style } });
+  // (placeholder: the sample words it comes with, so saving can say when they're still there: advice.js.
+  // A banner's own label and a rank number are kept on purpose, not samples.)
+  const KEPT = new Set(['BREAKING WEATHER', '1']);
+  const T = (text, box, style) => newElement('text', { text, box, ...(KEPT.has(text) ? {} : { placeholder: text }), style: { shadow: false, ...style } });
   switch (id) {
     case 'headline':
       return [T('Headline here', { x: cx(900 * u), y: cy(150 * u), w: 900 * u, h: 150 * u }, { size: 88 * u, weight: 900, fit: 'shrink', shadow: true })];

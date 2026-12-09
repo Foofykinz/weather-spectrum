@@ -20,6 +20,8 @@ import { FORECAST_TEMPLATES } from '../../forecast/model.js';
 //        headline, its note (how to read the map) the description, its total the piece's number
 //        (graphicStarts.js wf), its time frame in the times' place. Its other counts, chart and
 //        states are hidden the first time (kept in Layers, bound); its presets stay as they are.
+//   ownTime: true -- the template's map prints its own time (a radar warning's panes, each with its
+//        scan time), so its second line isn't kept as the times (starts.js timeLine).
 const FORECAST = { key: 'always', headline: 'template', forecast: true };
 export const PROFILES = {
   pSevere: {},
@@ -30,7 +32,7 @@ export const PROFILES = {
   bAlerts: { key: 'always', headline: 'template' },
   bThreat: { key: 'always' },
   bSat: { basemap: 'keep', frame: 'fill' },
-  bRadar: { key: 'always', headline: 'template' },
+  bRadar: { key: 'always', headline: 'template', ownTime: true },
   bTracks: { key: 'always' },
   warnFrame: { key: 'always', timeFrame: true },
   // Custom forecasts (forecast/model.js FORECAST_TEMPLATES).

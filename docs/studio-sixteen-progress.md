@@ -10,11 +10,11 @@ Plan: [docs/studio-sixteen-plan.md](studio-sixteen-plan.md). Resume from the fir
 | L4 | Remix with sixteen | Committed (cf88adc) |
 | L5a | State map with your choice of data | Committed (2e061cb), pushed |
 | L5 | Element library | Committed (40e4180) |
-| L6 | Inspiration gallery | Done (this commit) |
-| L7 | Misleading-export warnings | Not started |
+| L6 | Inspiration gallery | Committed (383b6ac), pushed |
+| L7 | Misleading-export warnings | Done (this commit) |
 | L8 | Verification | Not started |
 
-L1-L5a are pushed (2e061cb, 2026-12-09). Nothing is deployed.
+L1-L6 are pushed (00978c8, 2026-12-09). Nothing is deployed.
 
 ## L1: layered map engine
 
@@ -246,6 +246,45 @@ Both tests now shrink both pictures with ffmpeg. The limit is unchanged. `tornad
 
 Checked that the measure still catches a wrong frame: the right moment is 1.76%, 5.0 s against 6.5 s is 7.84%, and 2.0 s is 9.4%. After the change: outbreak-replay 37/37, tornado-replay 28/28.
 
-## Next: L7
+## L7: Misleading-export warnings
 
-- Non-blocking misleading-export warnings, then L8 (verification).
+- **"Check before sharing"** in the save panel (`src/studio/composition/advice.js`, shown by Studio).
+  - It is never a block: the panel says "Saving still works", and saving goes ahead.
+  - Each line selects the element it is about.
+  - Custom forecasts show the same lines in their own checklist.
+- **Three checks:**
+  - **Time.** The piece shows weather data and nothing on it says when. These count as saying when:
+    - a times element, or a date or time in any visible words;
+    - a statistics part's period line (unless turned off);
+    - a template (it draws its own times), or a radar warning's panes (each prints its scan time);
+    - the fact lines in a "Legend and facts" part.
+    The credit line alone doesn't count: it can carry the date the data was read rather than the data's own time.
+  - **Legend.** A map shows colored data with no key made for that map. This covers official products other than satellite, forecasts, a statistics map's classes, and a template's map whose piece has a key. Forecast highs are exempt, since each dot prints its value.
+  - **Placeholder.** Text still showing the sample words it came with.
+    - Presets and starting points now record those words on the element (`placeholder`), so a sample "42" or "MONDAY" is caught while it is unchanged. A banner's own label and a rank number are not marked.
+    - Pieces made earlier are covered by Studio's known sample lines ("Headline here", "Your text"…).
+- **Defect the check found: starting points dropped the graphic's time** (from L3).
+  - Starting points hid the template's own words, including its second line, which is its time ("Radar at 7:12 AM", the rainfall's valid period, the storm day).
+  - Satellite, rainfall, snow, temperatures and tornado paths then said when only in the credit's fine print.
+  - The second line now stays shown, in the design's tag place (the place a custom forecast's designation uses, empty on these graphics), in the tag's look, in every shape.
+  - The radar warning keeps its pane times instead (`ownTime` in startList.js).
+  - Satellite's picture keeps its whole room (the tag sits on it).
+  - Wireframe distinctness still passes. The forecast times slot was tried first and brought Cinematic/Retro to 0.28, below the 0.30 threshold.
+  - Rendered and inspected:
+    - all six designs for tornado paths, rainfall, satellite and warnings in 4:5;
+    - Clean and Minimalist for tornado paths and rainfall in 1:1, 9:16 and 16:9.
+  - Small flaw left: in Minimalist's narrow column a long period can wrap between a number and "AM".
+- **Checked for false alarms:**
+  - All 48 templates as they open: only the blank statistics graphic's three sample lines show, as they should.
+  - The second starting point of every template that has them: only sample lines remain after the fix.
+- **Tests:**
+  - New `test-advice` (15, no network).
+  - New browser suite `export-advice` (13). Each warning appears and goes away when fixed, its line selects the element, and the piece saves with warnings showing.
+  - `gallery-open` now also checks that the seven finished designs raise no warning (60).
+  - Changed, intended: two `test-library` starting-point tests now expect the template's second line shown, in the tag place (it was expected hidden).
+  - Changed: `element-library` waits up to 15 s for the Anton font before checking it. It failed once under parallel load and passed alone twice.
+- **Not done:** the save panel lists the warnings; there is no prompt on pressing Save (by design: nothing interrupts saving).
+
+## Next: L8
+
+- Verification: contact sheets, full browser run, parity, bundle budget, docs.

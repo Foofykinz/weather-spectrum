@@ -44,6 +44,8 @@ try {
     const n = await tileColors(label);
     ok(`"${label}" has a picture you can see`, n >= 4, `${n} colors`);
   }
+  // (Waited for, up to 15 s: under load the font can arrive after the fixed pause above.)
+  await b.waitFor(`document.fonts.check('400 40px "Anton"')`, 15000).catch(() => {});
   ok('the Impact headline\'s picture is drawn in Anton (font loaded)', await b.eval(`document.fonts.check('400 40px "Anton"')`));
 
   // Insert: a group of editable pieces, selected.

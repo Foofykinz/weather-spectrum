@@ -79,6 +79,8 @@ try {
     await b.waitFor(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Save image' && !x.disabled)`, 90000).catch(() => {});
     const before = await b.eval(`document.querySelector('[aria-label="Before saving"]')?.innerText || ''`);
     ok(`${g.id}: ready to save, nothing still loading`, !/still loading|can't be shown/i.test(before) && (await b.eval(`[...document.querySelectorAll('button')].some(x => x.textContent.trim() === 'Save image' && !x.disabled)`)), before.slice(0, 160));
+    const advice = await b.eval(`[...document.querySelectorAll('[data-advice]')].map((x) => x.textContent.trim())`);
+    ok(`${g.id}: nothing that could mislead (its time, its keys, no sample words)`, advice.length === 0, J(advice));
     const credit = await b.eval(`(() => { const c = __studio.comp().elements.find(e => e.type === 'credit' && !e.hidden); return c ? __studio.creditWords(c.id) : ''; })()`);
     ok(`${g.id}: its source credit is drawn`, /^Data: /.test(credit || '') && (credit || '').length > 30, credit);
     // Editable: a headline changes in the piece; the example file is untouched.
