@@ -30,6 +30,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      # The unit suites run here too, and glm-worker's suite needs its own packages (as in ci.yml).
+      - run: npm ci --prefix glm-worker
       - run: VITE_E2E=1 npx vite build --outDir dist-e2e
       - run: npx vite preview --outDir dist-e2e --port 5200 --strictPort --host 127.0.0.1 > preview.log 2>&1 &
       - run: npx vite --port 5199 --strictPort --host 127.0.0.1 > dev.log 2>&1 &
