@@ -430,6 +430,15 @@ atest("IEM JSON: a 429 waits the server's Retry-After, a 5xx a growing randomize
   await assert.rejects(getJson('https://x.test/c', { get: async () => (asked++, new Response('', { status: 503 })), wait }), /503/);
   assert.deepEqual([asked, waited.length], [3, 4], 'three tries, no wait after the last');
 });
+atest("IEM JSON: a network failure on every try names the archive that couldn't be reached (not only \"Failed to fetch\")", async () => {
+  let asked = 0;
+  const get = async () => {
+    asked++;
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(getJson('https://mesonet.agron.iastate.edu/geojson/sbw.py', { get, wait: async () => {} }), (e) => /Iowa Environmental Mesonet archive \(mesonet\.agron\.iastate\.edu\) couldn't be reached after 3 tries/.test(e.message) && e.cause?.message === 'Failed to fetch');
+  assert.equal(asked, 3);
+});
 atest('IEM JSON: a cancel during the wait between tries ends it at once', async () => {
   const c = new AbortController();
   const p = getJson('https://x.test/d', { get: async () => new Response('', { status: 503 }), signal: c.signal });

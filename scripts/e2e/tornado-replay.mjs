@@ -37,6 +37,24 @@ const click = (sel, text) => b.eval(`(() => { const x = [...document.querySelect
 const preset = (label) => b.eval(`(() => { const x = [...document.querySelectorAll('[aria-label="Tornado preset"] button')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(label)})); x?.click(); return !!x; })()`);
 const found = () => b.eval(`document.querySelector('[data-replay-found]')?.textContent || ''`);
 const names = (c) => c.elements.filter((e) => e.type !== 'template').map((e) => e.name);
+// The event loaded, or the preview's own error (e.g. an archive that didn't answer) as the failure,
+// with how the IEM answered: never only "timed out".
+const iem = [];
+const iemIds = new Set();
+b.on((m) => {
+  if (m.method === 'Network.requestWillBeSent' && /mesonet\.agron\.iastate\.edu/.test(m.params.request.url)) iemIds.add(m.params.requestId);
+  if (m.method === 'Network.responseReceived' && iemIds.has(m.params.requestId)) iem.push(m.params.response.status);
+  if (m.method === 'Network.loadingFailed' && iemIds.has(m.params.requestId)) iem.push(m.params.errorText);
+});
+await b.send('Network.enable', {});
+const previewError = `[...document.querySelectorAll('.text-red-300')].map((e) => e.textContent.trim()).filter(Boolean).join(' | ')`;
+async function loaded(cond = `!!document.querySelector('[data-replay-found]')`) {
+  await b.waitFor(`(${cond}) || !!(${previewError})`, 240000).catch(() => {});
+  if (await b.eval(cond)) return;
+  const err = await b.eval(previewError);
+  const tally = Object.entries(iem.reduce((a, s) => ((a[s] = (a[s] || 0) + 1), a), {})).map(([s, n]) => `${s}×${n}`).join(', ');
+  throw new Error(`the event didn't load: ${err || 'no error shown after 4 minutes'} (IEM answers: ${tally || 'none'})`);
+}
 try {
   // ---------- From the event page.
   await b.goto(`${BASE}/events/siloam-springs-tornado-2026`);
@@ -44,7 +62,7 @@ try {
   const href = await b.eval(`[...document.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Make a video').getAttribute('href')`);
   ok(`the event page links to its video (${href})`, href === '/studio?template=tornadoReplay&event=siloam-springs-tornado-2026');
   await b.eval(`[...document.querySelectorAll('a')].find((a) => a.textContent.trim() === 'Make a video').click()`);
-  await b.waitFor(`!!document.querySelector('[data-replay-found]')`, 240000);
+  await loaded();
   await b.waitFor(`/Reflectivity: \\d+ scans/.test(document.querySelector('[data-replay-found]').textContent)`, 240000).catch(() => {});
   const f = await found();
   ok('Studio opens that event', (await b.eval(`document.querySelector('[aria-label="Tornado event"]')?.value`)) === 'siloam-springs-tornado-2026');

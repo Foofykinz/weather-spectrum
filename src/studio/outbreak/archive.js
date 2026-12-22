@@ -50,6 +50,8 @@ export async function getJson(url, { tries = 3, signal, get, wait = sleep, rando
     }
     if (k < tries - 1) await wait(after ?? backoff(k + 1, { base: 600, random }), signal);
   }
+  // A network failure ("Failed to fetch", "Load failed"): say which archive couldn't be reached.
+  if (err instanceof TypeError) throw Object.assign(new Error(`The Iowa Environmental Mesonet archive (${new URL(url).hostname}) couldn't be reached after ${tries} tries. Try again in a few minutes.`), { cause: err });
   throw err;
 }
 
