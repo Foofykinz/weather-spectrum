@@ -27,54 +27,12 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, COVERAGE_SQL, inCoverage, efcDayRecord, EFC_EVENTS_VERSION } from '../../src/studio/animation/archive/efcDay.js';
+export { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, COVERAGE_SQL, inCoverage, EFC_EVENTS_VERSION };
+
 const run = promisify(execFile);
-export const EFC_EVENTS_VERSION = 'v1';
-const PROCESSING = 'efc-swath-days-v1';
 const DB = 'hail-spectrum-storm-notifications';
 const DAY = 86400000;
-
-// Upper edge stored by Hail Spectrum -> the class's lower edge, in inches.
-export const CLASS_OF_MAX = new Map([[0.99, 0.5], [1.49, 1], [1.99, 1.5], [2.49, 2], [2.99, 2.5], [3.99, 3], [10, 4]]);
-export function classOf(maxIn) {
-  if (CLASS_OF_MAX.has(maxIn)) return CLASS_OF_MAX.get(maxIn);
-  // Unknown edges: the largest known class not above it (never invents a larger class).
-  let c = null;
-  for (const [hi, lo] of CLASS_OF_MAX) if (maxIn >= lo && hi >= maxIn) c = lo;
-  return c;
-}
-
-export const efcKey = (date, v = EFC_EVENTS_VERSION) => {
-  const [Y, M] = date.split('-');
-  return `hail/events/${v}/days/${Y}/${M}/${date}.json`;
-};
-
-export function selectFor(date) {
-  if (!/^\d{4}-\d\d-\d\d$/.test(date)) throw new Error(`Bad date ${date}`);
-  return `SELECT centroid_lon, centroid_lat, max_hail_in, start_utc, end_utc FROM hail_swaths WHERE convective_day = '${date}' AND source_dataset = 'NCEI_EFC' ORDER BY start_utc, id`;
-}
-
-// Only ever a single SELECT (the production database is read only to us).
-export function assertReadOnly(sql) {
-  const s = sql.trim();
-  if (!/^SELECT\s/i.test(s) || /;\s*\S/.test(s) || /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|PRAGMA|VACUUM)\b/i.test(s)) throw new Error('Refusing to send anything but one SELECT to Hail Spectrum.');
-  return s;
-}
-
-export function rowsToDay(date, results) {
-  const t12 = Date.parse(`${date}T12:00:00Z`);
-  const mins = (iso) => (iso ? Math.round((Date.parse(iso) - t12) / 60000) : null);
-  const rows = [];
-  let unclassified = 0;
-  for (const r of results) {
-    const cls = classOf(+r.max_hail_in);
-    if (cls == null) {
-      unclassified++;
-      continue;
-    }
-    rows.push([+(+r.centroid_lon).toFixed(3), +(+r.centroid_lat).toFixed(3), cls, mins(r.start_utc), mins(r.end_utc)]);
-  }
-  return { rows, unclassified };
-}
 
 async function query(sql) {
   const bin = resolve('glm-worker/node_modules/wrangler/bin/wrangler.js');
@@ -100,23 +58,23 @@ async function main() {
   const d0 = Date.parse(`${o.start}T00:00:00Z`), d1 = Date.parse(`${o.end}T00:00:00Z`);
   const n = Math.round((d1 - d0) / DAY) + 1;
   if (!(n >= 1 && n <= 400)) throw new Error('Choose 1 to 400 days.');
+  const [cov] = await query(COVERAGE_SQL);
+  console.log(`Hail Spectrum's EFC swaths cover ${cov?.first} to ${cov?.last}`);
   for (let i = 0; i < n; i++) {
     const date = new Date(d0 + i * DAY).toISOString().slice(0, 10);
     const file = join(o.out, efcKey(date));
+    if (!inCoverage(date, cov)) {
+      console.log(`${date}: outside the table's coverage, not written (unknown, not zero)`);
+      continue;
+    }
     if (existsSync(file) && !o.force) {
       console.log(`${date}: already done`);
       continue;
     }
     const t = Date.now();
     const results = await query(selectFor(date));
-    const { rows, unclassified } = rowsToDay(date, results);
-    const rec = {
-      format: 'ws-hail-swath-days', version: EFC_EVENTS_VERSION, date,
-      source: 'NCEI Event Footprint Catalog (MRMS hail), clustered into swaths by Hail Spectrum (spatiotemporal-graph-v1); read from Hail Spectrum',
-      processing: PROCESSING, generated: new Date().toISOString(),
-      // An empty day from a table that has the period is a real zero; the table covers 2020-10-14 onward.
-      complete: date >= '2020-10-14', unclassified, rows,
-    };
+    const rec = efcDayRecord(date, results, cov);
+    const rows = rec.rows;
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.tmp`, JSON.stringify(rec));
     await rename(`${file}.tmp`, file);

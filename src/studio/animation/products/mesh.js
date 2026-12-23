@@ -9,7 +9,7 @@
 
 import { NA5 } from '../archive/grid.js';
 import { openGrid } from '../archive/sparse.js';
-import { getArchive, archiveBase } from '../archive/fetch.js';
+import { getArchive, hailBase } from '../archive/fetch.js';
 import { regionMask, cropFrame, mergeGaps } from './lightning.js';
 
 const DAY = 86400000;
@@ -32,7 +32,7 @@ export const meshKeys = (date, v = MESH_VERSION) => {
   return { day: `hail/mesh/${v}/days/${Y}/${M}/${date}.json`, grid: `hail/mesh/${v}/days/${Y}/${M}/${date}.wsgrid.gz` };
 };
 
-export async function loadMesh({ from, to, region, base = archiveBase(), signal, onProgress, fetchImpl, inflate } = {}) {
+export async function loadMesh({ from, to, region, base = hailBase(), signal, onProgress, fetchImpl, inflate } = {}) {
   const d0 = Date.parse(`${from}T00:00:00Z`), d1 = Date.parse(`${to}T00:00:00Z`);
   if (!(d1 >= d0)) throw new Error('The end date is before the start date.');
   const n = Math.round((d1 - d0) / DAY) + 1;

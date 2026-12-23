@@ -1,0 +1,10 @@
+{
+  "name": "weather-spectrum-hail",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Read-only plugin: Animation Corner reads Hail Spectrum's MESH fields and storm swaths in place.",
+  "scripts": {
+    "test": "node test/run.test.mjs"
+  }
+}

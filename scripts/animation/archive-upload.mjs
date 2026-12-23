@@ -9,6 +9,7 @@
 //                                  approval; refused for any bucket not in ALLOWED_BUCKETS.
 //        --sql-out file.sql        also keep the registry SQL
 //        --force                   upload days already marked uploaded (corrections)
+//        --concurrency N           object uploads at a time (default 8)
 //
 // What it uploads per day: the day record (.json) and its grids (.wsgrid.gz), with Content-Type
 // and Cache-Control from the record (complete days cache long; incomplete days briefly: see
@@ -20,7 +21,7 @@
 // (production, read-only for this project), and anything else not listed below.
 import { readFileSync, writeFileSync, readdirSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -180,12 +181,44 @@ export function statsOf(r) {
   return [];
 }
 
+const WRANGLER = join(ROOT, 'glm-worker', 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 function wrangler(args, { dry }) {
-  const bin = join(ROOT, 'glm-worker', 'node_modules', 'wrangler', 'bin', 'wrangler.js');
-  const all = [bin, ...args, '--config', join(ROOT, 'archive-worker', 'wrangler.toml')];
+  const all = [WRANGLER, ...args, '--config', join(ROOT, 'archive-worker', 'wrangler.toml')];
   if (dry) return console.log(`  would run: wrangler ${args.join(' ')}`);
-  if (!existsSync(bin)) throw new Error('wrangler not found: run `npm install` in glm-worker (or archive-worker).');
+  if (!existsSync(WRANGLER)) throw new Error('wrangler not found: run `npm install` in glm-worker (or archive-worker).');
   execFileSync(process.execPath, all, { stdio: ['ignore', 'pipe', 'inherit'], cwd: join(ROOT, 'archive-worker') });
+}
+// Object uploads, several at a time (each is its own wrangler process, ~3 s). A failure is retried
+// twice with backoff; one that still fails stops the run before the registry is written, so the
+// registry never lists a day whose objects aren't all there.
+async function putAll(jobs, { dry, concurrency = 8 }) {
+  if (dry) return jobs.forEach((args) => wrangler(args, { dry }));
+  if (!existsSync(WRANGLER)) throw new Error('wrangler not found: run `npm install` in glm-worker (or archive-worker).');
+  const once = (args) =>
+    new Promise((res, rej) =>
+      execFile(process.execPath, [WRANGLER, ...args, '--config', join(ROOT, 'archive-worker', 'wrangler.toml')], { cwd: join(ROOT, 'archive-worker'), timeout: 120000, maxBuffer: 8 << 20 }, (e, _o, err) => (e ? rej(new Error(`${args[3]}: ${String(err || e.message).trim().split('\n').pop()}`)) : res())),
+    );
+  let next = 0, done = 0, failed = null;
+  const worker = async () => {
+    while (next < jobs.length && !failed) {
+      const args = jobs[next++];
+      for (let k = 0; ; k++) {
+        try {
+          await once(args);
+          break;
+        } catch (e) {
+          if (k >= 2) {
+            failed = e;
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 2000 * 2 ** k * (0.5 + Math.random())));
+        }
+      }
+      if (++done % 100 === 0 || done === jobs.length) console.log(`  ${done} of ${jobs.length} objects`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+  if (failed) throw new Error(`Upload stopped (the registry was not updated): ${failed.message}`);
 }
 
 async function main() {
@@ -230,11 +263,13 @@ async function main() {
       bytes += d.dataBytes + (d.jsonOnly ? 0 : statSync(d.metaPath).size);
     }
     console.log(`${ds.id}: ${days.length} ${ds.monthly ? 'month' : 'day'}${days.length === 1 ? '' : 's'} (${days.filter((d) => d.rec.complete).length} complete), ${(bytes / 1024).toFixed(0)} KB, ${days.length * (days[0].jsonOnly ? 1 : 2)} objects + manifest`);
+    const jobs = [];
     for (const d of days) {
       const cc = d.rec.complete ? CACHE_COMPLETE : CACHE_INCOMPLETE;
-      if (!d.jsonOnly) wrangler(['r2', 'object', 'put', `${bucket}/${d.dataKey}`, '--file', d.dataPath, '--content-type', 'application/octet-stream', '--cache-control', cc, where], { dry });
-      wrangler(['r2', 'object', 'put', `${bucket}/${d.metaKey}`, '--file', d.metaPath, '--content-type', 'application/json', '--cache-control', cc, where], { dry });
+      if (!d.jsonOnly) jobs.push(['r2', 'object', 'put', `${bucket}/${d.dataKey}`, '--file', d.dataPath, '--content-type', 'application/octet-stream', '--cache-control', cc, where]);
+      jobs.push(['r2', 'object', 'put', `${bucket}/${d.metaKey}`, '--file', d.metaPath, '--content-type', 'application/json', '--cache-control', cc, where]);
     }
+    await putAll(jobs, { dry, concurrency: Number(opt('concurrency', 8)) });
     const manPath = join(dir, 'manifests', `${ds.id}.json`);
     mkdirSync(dirname(manPath), { recursive: true });
     writeFileSync(manPath, JSON.stringify(manifestOf(ds, days), null, 1));

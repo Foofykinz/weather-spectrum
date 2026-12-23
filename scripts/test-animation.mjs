@@ -19,9 +19,9 @@ import { loadEventRecords } from '../src/studio/animation/products/events.js';
 import { createEventsView } from '../src/studio/animation/products/eventsView.js';
 import { createAnimation } from '../src/studio/animation/controller.js';
 import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/studio/animation/milestones.js';
-import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor } from './animation/efc-events.mjs';
+import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor, inCoverage, COVERAGE_SQL } from './animation/efc-events.mjs';
 import { countSwaths } from '../src/studio/animation/products/mesh.js';
-import { archiveBase, DEFAULT_ARCHIVE } from '../src/studio/animation/archive/fetch.js';
+import { archiveBase, DEFAULT_ARCHIVE, hailBase, DEFAULT_HAIL } from '../src/studio/animation/archive/fetch.js';
 import { buildMonth, dayFromBins, dailyKeys, monthsBetween, dayCoverage } from '../src/studio/animation/archive/glmDaily.js';
 import { rollMonth, staleMonths } from './animation/glm-daily.mjs';
 import { scan as uploadScan } from './animation/archive-upload.mjs';
@@ -434,6 +434,12 @@ await test('lightning daily: the builder sums days exactly, skips unchanged mont
     rmSync(out, { recursive: true, force: true });
   }
 });
+await test('EFC export: days outside the table are not written (unknown, never zero storms)', () => {
+  const cov = { first: '2020-10-14', last: '2026-09-13' };
+  assert(inCoverage('2024-05-20', cov) && inCoverage('2020-10-14', cov) && inCoverage('2026-09-13', cov));
+  assert(!inCoverage('2026-09-14', cov) && !inCoverage('2020-10-13', cov) && !inCoverage('2024-05-20', null));
+  eq(assertReadOnly(COVERAGE_SQL), COVERAGE_SQL, 'the coverage query is a single SELECT');
+});
 await test('lightning: gaps merge only when adjacent and alike', () => {
   const g = mergeGaps([{ from: 0, to: 10, why: 'a' }, { from: 10, to: 20, why: 'a' }, { from: 20, to: 30, why: 'b' }]);
   eq(g.length, 2);
@@ -697,6 +703,12 @@ await test('archive address: production reads the deployed Worker; dev and test 
   eq(archiveBase({ DEV: true }), '/archive');
   eq(archiveBase({ PROD: true, VITE_ARCHIVE_URL: 'http://127.0.0.1:8787/v1' }), 'http://127.0.0.1:8787/v1');
   assert(/^https:\/\/.+\/v1$/.test(DEFAULT_ARCHIVE));
+  // Hail: the plugin that reads Hail Spectrum in place (production only).
+  eq(hailBase({ PROD: true }), DEFAULT_HAIL);
+  eq(hailBase({ PROD: true, VITE_E2E: '1' }), '/archive');
+  eq(hailBase({ DEV: true }), '/archive');
+  eq(hailBase({ PROD: true, VITE_HAIL_URL: 'http://127.0.0.1:8788/v1' }), 'http://127.0.0.1:8788/v1');
+  assert(DEFAULT_HAIL !== DEFAULT_ARCHIVE && /\/v1$/.test(DEFAULT_HAIL));
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

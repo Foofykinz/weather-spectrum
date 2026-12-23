@@ -1,0 +1,22 @@
+# Hail plugin (Animation Corner): reads Hail Spectrum's hail data IN PLACE, copying nothing.
+# The two bindings below are Hail Spectrum's own PRODUCTION storage. This Worker's code only reads
+# them (src/index.js readOnlySource: R2 GET of two key shapes, D1 SELECT only; tests fail on any
+# write). Never deploy a version of this Worker that writes: it would break hailspectrum.com.
+# Deploys need the owner's approval.
+name = "weather-spectrum-hail"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://theweatherspectrum.com,https://www.theweatherspectrum.com,http://localhost:5173,http://127.0.0.1:5199,http://localhost:5199"
+
+# Hail Spectrum's daily MESH fields (hail-swaths/mesh-daily/v1/<date>.{bin,json}). READ ONLY.
+[[r2_buckets]]
+binding = "HAIL_SOURCE"
+bucket_name = "hail-spectrum-hail-swaths"
+
+# Hail Spectrum's storm-swath table (hail_swaths). READ ONLY.
+[[d1_databases]]
+binding = "HAIL_DB"
+database_name = "hail-spectrum-storm-notifications"
+database_id = "95060f00-99b8-456e-ad9f-cf936966c15a"

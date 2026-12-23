@@ -31,15 +31,14 @@ import { existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inflateSync, gzipSync } from 'node:zlib';
+const inflate = async (b) => inflateSync(b);
 import { createHash } from 'node:crypto';
-import { NA5, lonLatToGridXY } from '../../src/studio/animation/archive/grid.js';
-import { packGrid, frameFromEntries } from '../../src/studio/animation/archive/sparse.js';
+import { packGrid } from '../../src/studio/animation/archive/sparse.js';
+import { deriveMeshDay, meshHeader, meshRecord, MESH_PROCESSING } from '../../src/studio/animation/archive/meshDay.js';
 
 const run = promisify(execFile);
 export const MESH_ARCHIVE_VERSION = 'v1';
-const PROCESSING = 'mesh-day-na5-v1';
-const ROWS = 3500, COLS = 7000, BAND_ROWS = 100, BANDS = 35;
-const LAT0 = 54.995, LON0 = -129.995, D = 0.01;
+const PROCESSING = MESH_PROCESSING;
 const SOURCE_BUCKET = 'hail-spectrum-hail-swaths';
 
 function args(argv) {
@@ -69,90 +68,6 @@ async function r2Get(key, file) {
     if (/not found|404|does not exist/i.test(String(e.stderr || e.message))) return false;
     throw new Error(`wrangler r2 object get ${key}: ${(e.stderr || e.message).toString().split('\n').slice(-3).join(' ').slice(0, 200)}`);
   }
-}
-
-// CRC-32 (IEEE), as Hail Spectrum computes per band.
-const CRC = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-function crc32(b) {
-  let c = 0xffffffff;
-  for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-// Decode the banded daily field -> Int16Array(ROWS*COLS) of 0.1 mm. Throws on corruption.
-export function decodeMeshField(buf) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const n = dv.getUint32(0, false);
-  if (n !== BANDS) throw new Error(`MESH field has ${n} bands, expected ${BANDS}`);
-  const out = new Int16Array(ROWS * COLS);
-  for (let b = 0; b < BANDS; b++) {
-    const off = dv.getUint32(4 + b * 12, false), len = dv.getUint32(8 + b * 12, false), crc = dv.getUint32(12 + b * 12, false);
-    const bytes = buf.subarray(off, off + len);
-    if (bytes.length !== len || crc32(bytes) !== crc) throw new Error(`MESH band ${b} failed its CRC check`);
-    const raw = inflateSync(bytes);
-    if (raw.length !== BAND_ROWS * COLS * 2) throw new Error(`MESH band ${b} has ${raw.length} bytes`);
-    const v = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2);
-    out.set(v, b * BAND_ROWS * COLS);
-  }
-  return out;
-}
-
-// Exact ellipsoidal area (km²) of a 0.01° x 0.01° cell centred at lat.
-const A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), E = Math.sqrt(E2);
-const qf = (s) => (1 - E2) * (s / (1 - E2 * s * s) - (1 / (2 * E)) * Math.log((1 - E * s) / (1 + E * s)));
-const cellKm2 = (lat) => ((A * A) / 2) * (qf(Math.sin(((lat + D / 2) * Math.PI) / 180)) - qf(Math.sin(((lat - D / 2) * Math.PI) / 180))) * ((D * Math.PI) / 180) / 1e6;
-
-// Source cell -> NA5 cell index map (built once; 24.5 M entries as Int32).
-let mapCache = null;
-function sourceToNa5() {
-  if (mapCache) return mapCache;
-  const map = new Int32Array(ROWS * COLS).fill(-1);
-  for (let i = 0; i < ROWS; i++) {
-    const lat = LAT0 - i * D;
-    for (let j = 0; j < COLS; j++) {
-      const g = lonLatToGridXY(NA5, LON0 + j * D, lat);
-      if (!g) continue;
-      const c = Math.floor(g[0]), r = Math.floor(g[1]);
-      if (c >= 0 && r >= 0 && c < NA5.cols && r < NA5.rows) map[i * COLS + j] = r * NA5.cols + c;
-    }
-  }
-  return (mapCache = map);
-}
-
-export function deriveDay(field) {
-  const map = sourceToNa5();
-  const max = new Map(), a1 = new Map(), a2 = new Map();
-  let total1 = 0, total2 = 0, peak = 0;
-  for (let i = 0; i < ROWS; i++) {
-    const km2 = cellKm2(LAT0 - i * D);
-    const row = i * COLS;
-    for (let j = 0; j < COLS; j++) {
-      const v = field[row + j];
-      if (v < 127) continue; // below 0.5 in (12.7 mm): not hail-sized MESH (Hail Spectrum's floor)
-      const c = map[row + j];
-      if (c < 0) continue;
-      if (v > (max.get(c) || 0)) max.set(c, v);
-      if (v > peak) peak = v;
-      if (v >= 254) {
-        a1.set(c, (a1.get(c) || 0) + km2);
-        total1 += km2;
-      }
-      if (v >= 508) {
-        a2.set(c, (a2.get(c) || 0) + km2);
-        total2 += km2;
-      }
-    }
-  }
-  const q = (m) => frameFromEntries([...m].map(([k, v]) => [k, Math.max(1, Math.round(v * 10))]));
-  return { frames: [frameFromEntries(max), q(a1), q(a2)], stats: { km2GE1in: total1, km2GE2in: total2, peakMm: peak / 10, cells: max.size } };
 }
 
 const DAY = 86400000;
@@ -195,55 +110,15 @@ async function main() {
       }
       const side = JSON.parse(await readFile(sidePath, 'utf8'));
       const buf = new Uint8Array(await readFile(binPath));
-      const field = decodeMeshField(buf);
-      const { frames, stats } = deriveDay(field);
-      const start = Date.parse(`${date}T12:00:00Z`);
-      const header = {
-        product: 'mrms-mesh-hail-day',
-        archiveVersion: MESH_ARCHIVE_VERSION,
-        processing: PROCESSING,
-        date,
-        dayBoundary: 'convective-12Z-12Z',
-        start: new Date(start).toISOString(),
-        end: new Date(start + DAY).toISOString(),
-        grid: { id: NA5.id, cols: NA5.cols, rows: NA5.rows, cellKm: NA5.cellKm, crs: NA5.crs, x0: NA5.x0, y0: NA5.y0 },
-        frameNames: ['maxMm10', 'areaGE1in_km2x10', 'areaGE2in_km2x10'],
-        units: ['0.1 mm (maximum estimated hail size in the cell)', '0.1 km² of the cell with MESH >= 25.4 mm', '0.1 km² of the cell with MESH >= 50.8 mm'],
-        floorMm: 12.7,
-        hoursAvailable: side.hoursAvailable || [],
-        hoursMissing: side.hoursMissing || [],
-        source: 'NOAA MRMS MESH_Max_60min (Maximum Estimated Size of Hail), daily cellwise maximum prepared by Hail Spectrum (mesh-daily v1)',
-        sourceKey: `${SOURCE_BUCKET}/hail-swaths/mesh-daily/v1/${date}.bin`,
-        sourceGenerated: side.generatedAt || null,
-        credit: 'Hail: NOAA MRMS Maximum Estimated Size of Hail (radar-estimated), via Hail Spectrum',
-        generated: new Date().toISOString(),
-      };
+      const { frames, stats } = await deriveMeshDay(buf, { inflate });
+      const header = meshHeader(date, side, { sourceKey: `${SOURCE_BUCKET}/hail-swaths/mesh-daily/v1/${date}.bin` });
       const gz = gzipSync(packGrid(header, frames), { level: 9 });
       await mkdir(dirname(outBin), { recursive: true });
       await writeFile(`${outBin}.tmp`, gz);
       await rename(`${outBin}.tmp`, outBin);
-      const complete = (side.hoursAvailable || []).length === 24 && !(side.hoursMissing || []).length;
-      const rec = {
-        format: 'ws-archive-day',
-        product: header.product,
-        archiveVersion: MESH_ARCHIVE_VERSION,
-        processing: PROCESSING,
-        date,
-        grid: NA5.id,
-        hoursAvailable: header.hoursAvailable.length,
-        hoursMissing: header.hoursMissing,
-        complete,
-        km2GE1in: Math.round(stats.km2GE1in),
-        km2GE2in: Math.round(stats.km2GE2in),
-        peakMm: stats.peakMm,
-        cells: stats.cells,
-        key: `hail/mesh/${MESH_ARCHIVE_VERSION}/days/${Y}/${M}/${date}.wsgrid.gz`,
-        bytes: gz.length,
-        sha256: createHash('sha256').update(gz).digest('hex'),
-        sourceBytes: buf.length,
-        seconds: Math.round((Date.now() - t0) / 100) / 10,
-        generated: header.generated,
-      };
+      const rec = meshRecord(date, header, stats, { key: `hail/mesh/${MESH_ARCHIVE_VERSION}/days/${Y}/${M}/${date}.wsgrid.gz`, bytes: gz.length, sha256: createHash('sha256').update(gz).digest('hex'), sourceBytes: buf.length });
+      rec.seconds = Math.round((Date.now() - t0) / 100) / 10;
+      const complete = rec.complete;
       await writeFile(`${outDay}.tmp`, JSON.stringify(rec, null, 1));
       await rename(`${outDay}.tmp`, outDay);
       console.log(`${date}: peak ${(stats.peakMm / 25.4).toFixed(2)} in, ${Math.round(stats.km2GE1in).toLocaleString()} km² >= 1 in, ${(gz.length / 1024).toFixed(0)} KB, ${rec.seconds}s${complete ? '' : ' (incomplete day)'}`);

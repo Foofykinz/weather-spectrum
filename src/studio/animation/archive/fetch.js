@@ -31,6 +31,15 @@ export function archiveBase(e = (typeof import.meta !== 'undefined' && import.me
   return e.PROD && !e.VITE_E2E ? DEFAULT_ARCHIVE : '/archive';
 }
 
+// Hail comes from the hail plugin Worker (hail-plugin-worker/), which reads Hail Spectrum's MESH
+// fields and storm swaths in place (nothing copied). Development and test builds read /archive
+// (a small local sample) so tests never depend on Hail Spectrum. VITE_HAIL_URL overrides both.
+export const DEFAULT_HAIL = 'https://weather-spectrum-hail.alysonwalters22.workers.dev/v1';
+export function hailBase(e = (typeof import.meta !== 'undefined' && import.meta.env) || {}) {
+  if (e.VITE_HAIL_URL) return e.VITE_HAIL_URL;
+  return e.PROD && !e.VITE_E2E ? DEFAULT_HAIL : '/archive';
+}
+
 export async function gunzip(bytes) {
   if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress archive files.');
   const ds = new DecompressionStream('gzip');
