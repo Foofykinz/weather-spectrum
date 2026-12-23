@@ -31,6 +31,14 @@ function inRings(rings, lon, lat) {
   return hit;
 }
 
+// The area as words after a noun: "over the Lower 48", "over Kansas", "within 150 miles of
+// Oklahoma City" (prep: 'over' or 'in'). Titles and sentences read naturally in every area kind.
+export function wherePhrase(region, prep = 'over') {
+  if (!region || region.kind === 'national') return `${prep} the Lower 48`;
+  if (region.kind === 'radius') return region.label.replace(/^Within/, 'within');
+  return `${prep} ${region.label}`;
+}
+
 export function regionOf(spec, shapes = []) {
   const kind = spec?.kind || 'national';
   if (kind === 'states') {

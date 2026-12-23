@@ -12,6 +12,13 @@ const chip = (on) =>
   `rounded-md border px-2 py-1 text-xs transition ${on ? 'border-sky-400/70 bg-sky-500/15 text-sky-100' : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'}`;
 const label = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400';
 const input = 'w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 focus:border-sky-400 focus:outline-none';
+// The smallest report a template includes (data.min, in the records' own units: hail inches,
+// wind knots, tornado rating). null = every record.
+const MIN_CHOICES = {
+  hail: [[null, 'All reports'], [1, '1 in or larger'], [2, '2 in or larger (significant)'], [3, '3 in or larger']],
+  wind: [[null, 'All reports'], [50, '58 mph or more'], [65, '75 mph or more (significant)']],
+  tornado: [[null, 'All tornadoes'], [1, 'F1/EF1 or stronger'], [2, 'F2/EF2 or stronger (significant)']],
+};
 const LOWER48 = Object.keys(STATES).filter((s) => !['AK', 'HI', 'DC', 'PR'].includes(s)).sort();
 
 function Num({ value, onChange, min, max, step = 1, suffix }) {
@@ -173,6 +180,18 @@ export default function AnimationPanel({ anim, template }) {
           </div>
         )}
         {t.product === 'lightning' && <p className="mt-1 text-[11px] leading-snug text-slate-500">Times are UTC. Only days processed into the lightning archive can be shown; a day that isn't there is reported, never drawn as no lightning.</p>}
+        {MIN_CHOICES[t.product] && !(isReveal && t.product === 'tornado') && (
+          <div className="mt-2">
+            <span className="mb-1 block text-[11px] text-slate-400">{t.product === 'tornado' ? 'Weakest rating shown' : 'Smallest report shown'}</span>
+            <div className="flex flex-wrap gap-1.5" data-anim-min>
+              {MIN_CHOICES[t.product].map(([v, l]) => (
+                <button key={String(v)} type="button" className={chip((d.min ?? null) === v)} onClick={() => setData({ min: v })}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {(t.product === 'hail' || t.product === 'wind') && <p className="mt-1 text-[11px] leading-snug text-slate-500">Up to 5 years. Reports have dates but no times, so they appear a day at a time.</p>}
       </div>
 
@@ -188,11 +207,11 @@ export default function AnimationPanel({ anim, template }) {
           {isReveal && (
             <>
               <label className="flex items-center justify-between gap-2">
-                Each rating
+                {t.product === 'tornado' ? 'Each rating' : 'Each size'}
                 <Num value={pb.category} min={0.8} max={10} step={0.1} onChange={(v) => anim.update({ playback: { category: v } })} suffix="s" />
               </label>
               <label className="flex items-center justify-between gap-2">
-                All tracks
+                {t.product === 'tornado' ? 'All tracks' : 'All reports'}
                 <Num value={pb.all} min={0.5} max={10} step={0.1} onChange={(v) => anim.update({ playback: { all: v } })} suffix="s" />
               </label>
             </>
@@ -255,6 +274,10 @@ export default function AnimationPanel({ anim, template }) {
             <label className="flex items-center justify-between gap-2">
               Stays bright for
               <Num value={look.persist ?? 3} min={1} max={30} onChange={(v) => anim.update({ look: { persist: v } })} suffix={t.product === 'lightning' ? 'steps' : 'days'} />
+            </label>
+            <label className="col-span-2 flex items-center gap-2">
+              <input type="checkbox" checked={look.notes !== false} onChange={(e) => anim.update({ look: { notes: e.target.checked } })} />
+              Highlights (busiest day, largest, round counts)
             </label>
             <label className="col-span-2 flex items-center gap-2">
               <input type="checkbox" checked={look.outline !== false} onChange={(e) => anim.update({ look: { outline: e.target.checked } })} />

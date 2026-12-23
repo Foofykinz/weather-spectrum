@@ -149,11 +149,14 @@ export function paintCategoryBars(c, box, rows, { family, color, muted, max: max
   if (!rows.length) return;
   c.save();
   const rowH = box.h / rows.length;
-  const labelW = Math.min(box.w * 0.24, 92 * k);
-  const numW = Math.min(box.w * 0.22, 90 * k);
-  const barW = box.w - labelW - numW;
-  const max = maxIn || Math.max(1, ...rows.map((r) => r.value || 0));
   const size = Math.min(18 * k, rowH * 0.55);
+  // The label column fits the widest label (EF0 is short, "3 in or larger" is not), within limits.
+  font(c, size, 800, family);
+  const widest = Math.max(0, ...rows.map((r) => c.measureText(r.label).width));
+  const labelW = Math.min(box.w * 0.42, Math.max(Math.min(box.w * 0.24, 92 * k), widest + 12 * k));
+  const numW = Math.min(box.w * 0.22, 90 * k);
+  const barW = Math.max(0, box.w - labelW - numW);
+  const max = maxIn || Math.max(1, ...rows.map((r) => r.value || 0));
   rows.forEach((r, i) => {
     const y = box.y + i * rowH;
     const a = r.shown ?? 1;

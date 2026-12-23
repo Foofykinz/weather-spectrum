@@ -48,8 +48,14 @@ const PATHS = [
       { template: 'animTornadoReveal', format: '4x5', blurb: 'Every Kansas tornado since 1950, rating by rating.' },
       { template: 'animHailSwaths' },
       { template: 'animHailReports' },
+      { template: 'animHailBySize' },
+      { template: 'animSigHail' },
       { template: 'animWindReports' },
+      { template: 'animSigWind' },
       { template: 'animTornadoYear' },
+      // Warning evolution reuses Outbreak Replay and the time-frame warning map (same engine, same rules).
+      { template: 'outbreakReplay', label: 'Warning evolution: an outbreak replayed', blurb: 'Radar, tornado warnings and reports through an event, as they were issued.' },
+      { template: 'warnFrame', label: 'Warnings through a time frame', blurb: 'Every tornado warning of a day or a span, counted by hour and by state.' },
     ],
   },
   {

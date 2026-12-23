@@ -17,6 +17,8 @@ import { createDensityPainter } from '../render/density.js';
 import { paintHistogram, paintRampLegend, compact, FONT } from '../render/charts.js';
 import { rampCss } from '../ramps.js';
 import { lonLatToWorld } from '../../projection.js';
+import { wherePhrase } from '../region.js';
+import { pickMilestones, milestoneAt } from '../milestones.js';
 
 const MM_IN = 25.4;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -56,6 +58,16 @@ export function createMeshView(data, spec, { region } = {}) {
     peakPrefix.push(p);
   }
   const busiest = data.days.reduce((b, d) => (d.km2GE1in != null && (!b || d.km2GE1in > b.km2GE1in) ? d : b), null);
+  // Highlights (milestones.js): the most widespread day and the largest estimate, scoped to the
+  // chosen period. MESH is a radar estimate: the words say "estimated".
+  const milestones = (() => {
+    const c = [];
+    if (busiest && busiest.km2GE1in > 0) c.push({ at: busiest.t0 + 86400000, pr: 5, slide: 0.15, text: `Most widespread day in this period: ${fmtDay(busiest.t0)}, ${Math.round(busiest.km2GE1in).toLocaleString('en-US')} km² under 1-inch+ estimated hail` });
+    let pk = -1;
+    for (let i = 1; i < peakPrefix.length; i++) if (peakPrefix[i] > peakPrefix[i - 1] && peakPrefix[i] === peakPrefix[peakPrefix.length - 1]) { pk = i - 1; break; }
+    if (pk >= 0 && peakPrefix[pk + 1] > 0) c.push({ at: data.frames[pk].t1, pr: 6, text: `Largest radar estimate in this period: ${(peakPrefix[pk + 1] / 10 / MM_IN).toFixed(1)} in, ${fmtDay(data.frames[pk].t0)}` });
+    return pickMilestones(c, { from: data.from, to: data.to, maxN: 3, gap: 0.12 });
+  })();
   let S = spec;
   const look = () => ({ persist: 1, glow: 0.35, dim: 0.3, outline: true, ...(S.look || {}) });
   const measure = () => S.data?.measure || 'max';
@@ -122,7 +134,7 @@ export function createMeshView(data, spec, { region } = {}) {
         case 'kicker':
           return 'RADAR-ESTIMATED HAIL';
         case 'title':
-          return `Hail swaths${region?.kind === 'national' ? '' : ` over ${place}`}, ${range}`;
+          return `Hail swaths${region?.kind === 'national' ? '' : ` ${wherePhrase(region)}`}, ${range}`;
         case 'subtitle':
           return measure() === 'days' ? `Days with estimated hail of ${thrIn} in or larger, one convective day at a time` : 'The largest hail radar estimated at each place, one convective day (12Z–12Z) at a time';
         case 'place':
@@ -148,7 +160,10 @@ export function createMeshView(data, spec, { region } = {}) {
         case 'totalWords':
           return 'reached by 1-inch+ estimated hail';
         case 'summary':
-          return `Largest radar estimate ${(peakPrefix[peakPrefix.length - 1] / 10 / MM_IN).toFixed(1)} in${place ? ` over ${place}` : ''}, ${range}.`;
+          return `Largest radar estimate ${(peakPrefix[peakPrefix.length - 1] / 10 / MM_IN).toFixed(1)} in ${wherePhrase(region)}, ${range}.`;
+        case 'milestone':
+          if (S.look?.notes === false || m.kind === 'intro' || m.kind === 'outro') return '';
+          return milestoneAt(milestones, m.data, { from: data.from, to: data.to, show: 0.16 });
         case 'coverage': {
           const g = data.gaps.filter((x) => x.to <= m.data + 1);
           return g.length ? `Radar data incomplete or missing on ${g.length} day${g.length === 1 ? '' : 's'} so far: not counted as no hail.` : '';
@@ -209,6 +224,7 @@ export function createMeshView(data, spec, { region } = {}) {
     credit() {
       return 'Hail: NOAA MRMS Maximum Estimated Size of Hail (MESH, radar-estimated), daily maxima prepared by Hail Spectrum; gridded by Weather Spectrum (5 km).';
     },
+    milestones: () => milestones,
     provenance() {
       return { source: data.source, days: data.days.length, gaps: data.gaps, threshold: thrIn };
     },

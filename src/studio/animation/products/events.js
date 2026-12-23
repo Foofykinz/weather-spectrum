@@ -72,7 +72,7 @@ export async function loadEventRecords({ hazard, region, from, to, store, min = 
         const b = elat && elon ? [elon, elat] : null;
         if (states ? !(segs || []).some((s) => states.has(s[0])) : region.kind !== 'national' && !lineInside(region, a, b)) return;
         if (min != null && !(mag >= min)) return;
-        items.push({ t, day: dayStart(y, mo, dy), timeKnown: mins >= 0, y, mo, dy, a, b, mag, ef: isEF(y, mo), inj: inj || 0, fat: fat || 0, len: len || 0, wid: wid || 0, ref: [y, i] });
+        items.push({ t, day: dayStart(y, mo, dy), timeKnown: mins >= 0, y, mo, dy, st: segs?.[0]?.[0] || '', a, b, mag, ef: isEF(y, mo), inj: inj || 0, fat: fat || 0, len: len || 0, wid: wid || 0, ref: [y, i] });
       } else {
         const isHail = hazard === 'hail';
         const [mo, dy, st, , v, a5, a6, a7, a8, a9] = r;
@@ -86,5 +86,5 @@ export async function loadEventRecords({ hazard, region, from, to, store, min = 
     });
   }
   items.sort((p, q) => p.t - q.t || (p.mag ?? p.v) - (q.mag ?? q.v));
-  return { hazard, items, from: t0, to: t1, years: [y0, y1] };
+  return { hazard, items, from: t0, to: t1, years: [y0, y1], min };
 }

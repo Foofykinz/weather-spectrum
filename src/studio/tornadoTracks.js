@@ -168,7 +168,8 @@ export const trackName = (s) =>
     .trim();
 
 // Colors by rating number (-1: unknown), weakest to strongest.
-export const RATING_COLORS = ['#7dd3fc', '#4ade80', '#facc15', '#fb923c', '#ef4444', '#d946ef'];
+import { RATING_COLORS } from './tornado/ratingColors.js';
+export { RATING_COLORS };
 export const ratingColor = (mag) => (mag >= 0 ? RATING_COLORS[mag] : '#9ca3af');
 // Busiest area: the tornadoes near the one with the most others near it.
 export function busiest(tornadoes) {

@@ -101,7 +101,9 @@ export function animComposition(info, [W, H], presetId = 'cinematic') {
   // Every shape has the same elements (Studio's shape variants need that): the left shade is
   // the reading column in landscape, and sits behind the numbers at the lower left elsewhere.
   const shadeH = landscape ? 460 * u : statsBlock + footH + 140 * u;
-  scrim('Shade, left', landscape ? { x: 0, y: 0, w: 900 * u, h: H } : { x: 0, y: H - shadeH, w: W * 0.62, h: shadeH }, P.shadeA, 'rgba(0,0,0,0)', 0, 0.5);
+  // Elsewhere it fades in from the top across the full width, so no edge of it crosses the map.
+  if (landscape) scrim('Shade, left', { x: 0, y: 0, w: 900 * u, h: H }, P.shadeA, 'rgba(0,0,0,0)', 0, 0.5);
+  else add('rect', { name: 'Shade, left', box: { x: 0, y: H - shadeH, w: W, h: shadeH }, style: { fill: null, stroke: null, strokeW: 0, radius: 0, shadow: false, gradient: { angle: 90, stops: [[0, 'rgba(0,0,0,0)'], [0.45, P.shadeA], [1, P.shadeA]] } } });
   scrim('Shade, top', { x: 0, y: 0, w: W, h: landscape ? 260 * u : titleBlock + 80 * u }, P.shadeA, 'rgba(0,0,0,0)');
   scrim('Shade, bottom', { x: 0, y: H - shadeH, w: W, h: shadeH }, 'rgba(0,0,0,0)', P.shadeB);
 
@@ -110,6 +112,15 @@ export function animComposition(info, [W, H], presetId = 'cinematic') {
   text('Kicker', { x: pad, y: top, w: colW, h: 28 * u }, '', { size: 20 * u, weight: 800, color: P.accent, letterSpacing: 2.5 * u, shadow: false, case: 'upper' }, { source: { replay: 'kicker' } });
   bound('Title', 'title', { x: pad, y: top + 32 * u, w: landscape ? colW : W - pad * 2 - (tall ? 0 : 200 * u), h: titleSize * 1.15 }, { size: titleSize, weight: 800 });
   bound('Second line', 'subtitle', { x: pad, y: top + 38 * u + titleSize * 1.15, w: colW, h: 34 * u }, { size: 24 * u, weight: 500, color: P.sub, shadow: false });
+
+  // ---- Highlight (milestones.js): one short line when the animation reaches the busiest day,
+  // the largest report, a round count. Landscape: in the reading column's open space under the
+  // title; other shapes: just under the second line. A reveal has none (the reveal is the story).
+  if (!reveal)
+    bound('Highlight', 'milestone', landscape
+      ? { x: pad, y: top + 38 * u + titleSize * 1.15 + 34 * u + 64 * u, w: colW, h: 74 * u }
+      : { x: pad, y: top + 38 * u + titleSize * 1.15 + 40 * u, w: W - pad * 2, h: 34 * u },
+    { size: (landscape ? 26 : 24) * u, weight: 600, color: P.accent, shadow: P.shadow, fit: landscape ? 'wrap' : 'shrink', lineHeight: 1.3 });
 
   // ---- The moment: date (and time), the running count.
   const dateSize = (tall ? 76 : landscape ? 64 : 62) * u;

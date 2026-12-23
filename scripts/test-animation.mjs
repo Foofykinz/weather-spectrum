@@ -4,7 +4,7 @@ import { NA5, createLaea, cellOf, cellCenter, lonLatToGridXY, windowOfBox, gridP
 import { packGrid, openGrid, frameFromEntries, sumFrames, maxFrames, encodeFrame, decodeFrame, SparseFrame } from '../src/studio/animation/archive/sparse.js';
 import { createAccumulator, frameTotals } from '../src/studio/animation/accumulate.js';
 import { buildTimeline, activityWeights } from '../src/studio/animation/timeline.js';
-import { regionOf, CONUS_BOX } from '../src/studio/animation/region.js';
+import { regionOf, CONUS_BOX, wherePhrase } from '../src/studio/animation/region.js';
 import { loadLightning, cropFrame, regionMask, mergeGaps } from '../src/studio/animation/products/lightning.js';
 import { buildLookup, rasterize, normalize } from '../src/studio/animation/render/density.js';
 import { rampLut, logScale, logTicks, scaleTop } from '../src/studio/animation/ramps.js';
@@ -15,6 +15,10 @@ import { ANIM_TEMPLATES, defaultSpec } from '../src/studio/animation/templates.j
 import { phasesOf, DEFAULT_PLAYBACK } from '../src/studio/animation/controller.js';
 import { createMeshView } from '../src/studio/animation/products/meshView.js';
 import { SIZES } from '../src/studio/composition/document.js';
+import { loadEventRecords } from '../src/studio/animation/products/events.js';
+import { createEventsView } from '../src/studio/animation/products/eventsView.js';
+import { createAnimation } from '../src/studio/animation/controller.js';
+import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/studio/animation/milestones.js';
 import { assertTarget, gapsOf as uploadGaps, registrySql, DATASETS } from './animation/archive-upload.mjs';
 
 let passed = 0;
@@ -351,7 +355,7 @@ await test('ramps: monotone lightness; log scale and ticks', () => {
 });
 
 // ── layout (found in the rendered contact sheets, Dec 23) ─────────────────
-const READING = ['Kicker', 'Title', 'Second line', 'Date', 'Count', 'Count words', 'Legend', 'Activity chart', 'Data note', 'Your name', 'Data sources'];
+const READING = ['Kicker', 'Title', 'Second line', 'Highlight', 'Date', 'Count', 'Count words', 'Legend', 'Activity chart', 'Data note', 'Your name', 'Data sources'];
 const overlaps = (a, b) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1;
 await test('layout: every template is laid out for every shape (same elements: Studio switches shapes by variant)', () => {
   for (const t of ANIM_TEMPLATES) {
@@ -409,6 +413,116 @@ await test('mesh view: a full-size grid (1.4 million cells) builds without sprea
   const v = createMeshView(data, { data: { measure: 'max' }, playback: DEFAULT_PLAYBACK });
   assert(v && typeof v.words === 'function');
   v.dispose?.();
+});
+
+
+// ── storm records: filters and reveals (synthetic rows, test-only) ────────
+// Row shapes as public/data/stats/ev/<hazard>/<year>.json holds them.
+const fakeStore = (rows) => ({ records: async (h, y) => (rows[h]?.[y] || []) });
+const HAIL_ROWS = { hail: { 2024: [
+  [3, 1, 'KS', 0, 0.75, 38.5, -98.0, 0, 0],
+  [3, 2, 'KS', 0, 1.0, 38.6, -98.1, 0, 0],
+  [4, 9, 'TX', 0, 1.75, 31.0, -99.0, 0, 0],
+  [5, 5, 'TX', 0, 2.5, 31.5, -99.5, 0, 0],
+  [5, 6, 'OK', 0, 4.0, 35.5, -97.5, 0, 0],
+  [6, 1, 'NE', 0, 0, 41.0, -99.0, 0, 0],
+] } };
+await test('records: the smallest-report filter keeps exactly the reports at or above it', async () => {
+  const region = regionOf({ kind: 'national' });
+  const all = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
+  const sig = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS), min: 2 });
+  eq(all.items.length, 6, 'all');
+  eq(sig.items.length, 2, 'significant');
+  assert(sig.items.every((it) => it.v >= 2), 'only >= 2 in');
+  eq(sig.min, 2, 'filter carried');
+  const tx = await loadEventRecords({ hazard: 'hail', region: regionOf({ kind: 'states', states: ['TX'] }, [{ st: 'TX', rings: [[[-106, 26], [-93.5, 26], [-93.5, 36.5], [-106, 36.5], [-106, 26]]], box: [-106, 26, -93.5, 36.5] }]), from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
+  eq(tx.items.length, 2, 'state inclusion');
+});
+await test('records: hail by size reveals each size once, and every report ends up shown', async () => {
+  const region = regionOf({ kind: 'national' });
+  const rec = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
+  const spec = { template: 'animHailBySize', product: 'hail', kind: 'reveal', playback: { intro: 1, hold: 1, outro: 2, category: 2, all: 1 } };
+  const view = createEventsView(rec, spec, { region });
+  const anim = createAnimation(view, spec);
+  // all + 4 sizes (each has a report) + "no size recorded".
+  eq(anim.length(), 1 + 1 + 4 * 2 + 2 + 1 + 2, 'timeline length');
+  const at = (t) => anim.timeline.at(t);
+  const w = (k, t) => view.words(k, at(t));
+  eq(w('kicker', 3), 'HAIL REPORTS BY SIZE');
+  eq(w('date', 3), 'Under 1 in', 'first size stage');
+  eq(w('count', 3), '1', 'one report under 1 in');
+  eq(w('date', 9), '3 in or larger');
+  eq(w('count', 9), '1');
+  eq(w('date', 11), 'No size recorded');
+  eq(w('count', 15), '6', 'closing: every report');
+  eq(w('busiest', 15), 'Largest: 4 in');
+  // Same moment, same words, whatever was asked before (determinism).
+  const a = w('countWords', 5.5);
+  w('countWords', 14); w('countWords', 0.2);
+  eq(w('countWords', 5.5), a, 'deterministic');
+});
+await test('records: titles say the filter (significant hail, wind in mph)', async () => {
+  const region = regionOf({ kind: 'national' });
+  const rec = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS), min: 2 });
+  const spec = { product: 'hail', kind: 'reports', playback: { intro: 1, run: 10, hold: 1, outro: 2 } };
+  const view = createEventsView(rec, spec, { region });
+  const m = createAnimation(view, spec).timeline.at(13);
+  eq(view.words('kicker', m), 'SIGNIFICANT HAIL REPORTS');
+  assert(/of 2 in or larger/.test(view.words('subtitle', m)), view.words('subtitle', m));
+  eq(view.words('countWords', m), 'significant hail reports');
+  const WIND = { wind: { 2024: [[5, 1, 'KS', 0, 70, 'MG', 38, -98, 0, 0], [5, 2, 'KS', 0, 80, 'EG', 38, -97, 0, 0], [5, 3, 'KS', 0, 55, 'MG', 38, -96, 0, 0]] } };
+  const wr = await loadEventRecords({ hazard: 'wind', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(WIND), min: 65 });
+  eq(wr.items.length, 2, 'wind >= 65 kt');
+  const wv = createEventsView(wr, spec, { region });
+  const wm = createAnimation(wv, spec).timeline.at(13);
+  assert(/of 75 mph or more/.test(wv.words('subtitle', wm)), wv.words('subtitle', wm));
+  eq(wv.words('largest', wm), 'Strongest measured gust so far: 81 mph', 'measured only (the 80 kt estimate is not a measured gust)');
+});
+
+await test('region: area words read naturally for every kind of area', () => {
+  eq(wherePhrase(regionOf({ kind: 'national' })), 'over the Lower 48');
+  eq(wherePhrase(regionOf({ kind: 'radius', center: [-97.5, 35.5], miles: 50, label: 'Oklahoma City' }), 'in'), 'within 50 miles of Oklahoma City');
+  eq(wherePhrase(regionOf({ kind: 'states', states: ['KS'] }, square), 'in'), 'in Kansas');
+});
+
+await test('milestones: spaced, one at a time, deterministic, scoped (never "record")', () => {
+  const from = 0, to = 1000;
+  const c = [{ at: 100, pr: 1, text: 'a' }, { at: 120, pr: 5, text: 'b' }, { at: 600, pr: 3, text: 'c' }, { at: 2000, pr: 9, text: 'outside' }];
+  const L = pickMilestones(c, { from, to, gap: 0.1 });
+  eq(L.map((m) => m.text).join(), 'b,c', 'higher priority wins within the gap; out-of-range dropped');
+  eq(pickMilestones([...c].reverse(), { from, to, gap: 0.1 }).map((m) => m.text).join(), 'b,c', 'input order does not matter');
+  eq(milestoneAt(L, 119, { from, to }), '', 'not before it happens');
+  eq(milestoneAt(L, 150, { from, to, show: 0.12 }), 'b');
+  eq(milestoneAt(L, 260, { from, to, show: 0.12 }), '', 'gone after its time');
+  eq(milestoneAt(L, 650, { from, to, show: 0.12 }), 'c');
+  const cst = 6 * 3600000;
+  eq(scopeWord(Date.UTC(2024, 0, 1) + cst, Date.UTC(2025, 0, 1) + cst, cst), 'of 2024');
+  eq(scopeWord(Date.UTC(2024, 3, 1) + cst, Date.UTC(2024, 6, 1) + cst, cst), 'in this period');
+  eq(roundCounts(2600).join(), '1000,2000');
+  const S = pickMilestones([{ at: 500, pr: 9, text: 'top' }, { at: 520, pr: 5, text: 'past fact', slide: 0.15 }], { from, to, gap: 0.1 });
+  eq(S.map((m) => `${m.text}@${m.at}`).join(), 'top@500,past fact@600', 'a past fact waits for a clear moment');
+});
+await test('records: highlights come from the records and say what they are', async () => {
+  const region = regionOf({ kind: 'national' });
+  const rec = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
+  const spec = { product: 'hail', kind: 'reports', playback: { intro: 1, run: 10, hold: 1, outro: 2 } };
+  const view = createEventsView(rec, spec, { region });
+  const ms = view.milestones();
+  assert(ms.length >= 1 && ms.every((m) => !/record/i.test(m.text)), JSON.stringify(ms));
+  const big = ms.find((m) => /Largest hail of 2024: 4 in, May 6, Oklahoma/.test(m.text));
+  assert(big, 'largest hail highlight: ' + JSON.stringify(ms));
+  const anim = createAnimation(view, spec);
+  // Shown while the run passes it; nothing in the opening or closing; off when switched off.
+  let seen = false;
+  for (let t = 0; t <= anim.length(); t += 0.05) {
+    const m = anim.timeline.at(t);
+    const w = view.words('milestone', m);
+    if (m.kind === 'intro' || m.kind === 'outro') assert(!w, 'none in opening/closing');
+    if (w === big.text) seen = true;
+  }
+  assert(seen, 'shown during the run');
+  view.configure({ ...spec, look: { notes: false } });
+  for (let t = 0; t <= anim.length(); t += 0.25) eq(view.words('milestone', anim.timeline.at(t)), '', 'off');
 });
 
 // ── archive uploader (scripts/animation/archive-upload.mjs) ───────────────

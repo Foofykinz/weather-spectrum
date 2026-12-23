@@ -13,8 +13,11 @@ import { standardTimeline } from '../controller.js';
 import { buildTimeline } from '../timeline.js';
 import { paintHistogram, paintCategoryBars, compact, FONT } from '../render/charts.js';
 import { rampCss } from '../ramps.js';
-import { RATING_COLORS } from '../../tornadoTracks.js';
+import { RATING_COLORS } from '../../tornado/ratingColors.js';
 import { lonLatToWorld } from '../../projection.js';
+import { wherePhrase } from '../region.js';
+import { pickMilestones, milestoneAt, scopeWord, roundCounts, countWord } from '../milestones.js';
+import { STATES as STATE_NAMES } from '../../../warnings/history.js';
 
 const DAY = 86400000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -39,6 +42,8 @@ const classOf = (classes, v) => {
   return c || classes[0];
 };
 const ktToMph = (kt) => Math.round(kt * 1.15078);
+// Hail size as recorded, without padding: 4 -> "4", 1.75 -> "1.75", 2.5 -> "2.5".
+const inches = (v) => String(+(+v).toFixed(2));
 
 export function createEventsView(rec, spec, { region } = {}) {
   const hazard = rec.hazard;
@@ -61,6 +66,7 @@ export function createEventsView(rec, spec, { region } = {}) {
     return lo;
   };
   // Running statistics in show order (prefix maxima), so any moment is O(log n).
+  const bySize = Uint32Array.from(items.map((_, i) => i)).sort((a, b) => (items[a].v || 0) - (items[b].v || 0));
   const sig = (it) => (hazard === 'tornado' ? it.mag >= 2 : hazard === 'hail' ? it.v >= 2 : it.v >= 65);
   const prefixSig = new Uint32Array(n + 1);
   const prefixMax = new Float64Array(n + 1);
@@ -75,9 +81,14 @@ export function createEventsView(rec, spec, { region } = {}) {
     prefixFat[j + 1] = prefixFat[j] + (it.fat || 0);
   }
   // Categories (tornado ratings) with counts.
+  // The smallest report (or rating) the spec asked for: data.min, in the record's unit (in, kt, rating).
+  const min = rec.min ?? null;
+  const CLASSES = hazard === 'hail' ? HAIL_CLASSES : WIND_CLASSES;
+  // Classes wholly below the chosen minimum are left out of legends and reveals.
+  const classesShown = hazard === 'tornado' ? [] : CLASSES.filter((c, i) => min == null || (CLASSES[i + 1]?.lo ?? Infinity) > min);
   const cats = hazard === 'tornado'
-    ? [0, 1, 2, 3, 4, 5].map((m) => ({ mag: m, label: `${m}`, color: RATING_COLORS[m], count: items.filter((it) => it.mag === m).length }))
-    : (hazard === 'hail' ? HAIL_CLASSES : WIND_CLASSES).map((c) => ({ ...c, count: items.filter((it) => classOf(hazard === 'hail' ? HAIL_CLASSES : WIND_CLASSES, it.v) === c).length }));
+    ? [0, 1, 2, 3, 4, 5].filter((m) => min == null || m >= min).map((m) => ({ mag: m, label: `${m}`, color: RATING_COLORS[m], count: items.filter((it) => it.mag === m).length }))
+    : classesShown.map((c) => ({ ...c, count: items.filter((it) => classOf(CLASSES, it.v) === c).length }));
   const unknownCount = hazard === 'tornado' ? items.filter((it) => it.mag < 0).length : items.filter((it) => !(it.v > 0)).length;
   const eras = hazard === 'tornado' ? { f: items.some((it) => !it.ef), ef: items.some((it) => it.ef) } : null;
   const scaleWord = eras ? (eras.f && eras.ef ? 'F/EF' : eras.ef ? 'EF' : 'F') : '';
@@ -116,14 +127,65 @@ export function createEventsView(rec, spec, { region } = {}) {
   // ---- reveal stages: 'all', then each rating present, then unknown.
   const stages = [];
   if (mode === 'reveal') {
-    stages.push({ id: 'all', label: `All ${n.toLocaleString('en-US')} tornadoes` });
-    for (const c of cats) stages.push({ id: c.mag, label: `${scaleWord}${c.mag}`, count: c.count });
-    if (unknownCount) stages.push({ id: 'unknown', label: 'Unknown rating', count: unknownCount });
+    stages.push({ id: 'all', label: `All ${n.toLocaleString('en-US')} ${hazard === 'tornado' ? 'tornadoes' : 'reports'}` });
+    if (hazard === 'tornado') for (const c of cats) stages.push({ id: c.mag, label: `${scaleWord}${c.mag}`, count: c.count });
+    // Report classes with no reports are skipped (a reveal of nothing is a pause, not information).
+    else cats.forEach((c, i) => c.count && stages.push({ id: i, label: c.label, count: c.count }));
+    if (unknownCount) stages.push({ id: 'unknown', label: hazard === 'tornado' ? 'Unknown rating' : 'No size recorded', count: unknownCount });
   }
+  // The reveal stage an item belongs to.
+  const stageOf = (it) => {
+    if (hazard === 'tornado') return it.mag >= 0 ? stages.findIndex((s) => s.id === it.mag) : stages.findIndex((s) => s.id === 'unknown');
+    const c = classOf(CLASSES, it.v);
+    return c ? stages.findIndex((s) => s.id === cats.findIndex((k) => k.lo === c.lo)) : stages.findIndex((s) => s.id === 'unknown');
+  };
+  // How a revealed item looks at a reveal moment: [alpha, glow, grey?].
+  const revealLook = (st, myStage) => {
+    if (!st) return [0, 0, false];
+    if (st.done) return [0.85, 0, false];
+    if (st.i === 0) return [0.32 * Math.min(1, st.p * 3), 0, true];
+    if (myStage < st.i) return [0.55, 0, false];
+    if (myStage === st.i) return [Math.min(1, 0.3 + st.p * 2.2), Math.max(0, 1 - st.p) * 0.9 + 0.2, false];
+    return [0.14, 0, true];
+  };
 
   const ratingWord = (m) => (m < 0 ? 'unrated' : `${scaleWord}${m}`);
   const yearsWord = rec.years[0] === rec.years[1] ? `${rec.years[0]}` : `${rec.years[0]}–${rec.years[1]}`;
-  const noun = hazard === 'tornado' ? 'tornadoes' : hazard === 'hail' ? 'hail reports' : 'damaging wind reports';
+  const significant = min != null && (hazard === 'tornado' ? min >= 2 : hazard === 'hail' ? min >= 2 : min >= 65);
+  const noun = hazard === 'tornado' ? (significant ? 'significant tornadoes' : 'tornadoes') : hazard === 'hail' ? (significant ? 'significant hail reports' : 'hail reports') : significant ? 'significant wind reports' : 'damaging wind reports';
+  // The filter in words: "of 2 in or larger", "of 75 mph or more", "rated EF2 or stronger".
+  const minWord = min == null ? '' : hazard === 'hail' ? `of ${min} in or larger` : hazard === 'wind' ? `of ${ktToMph(min)} mph or more` : `rated ${scaleWord}${min} or stronger`;
+
+  // ---- Highlights (milestones.js): reached in time order, one at a time; reveals have none
+  // (the reveal itself is the story). Superlatives are scoped to the selection, never "record".
+  const scope = scopeWord(rec.from, rec.to, 6 * 3600000);
+  const stName = (st) => STATE_NAMES[st] || st || '';
+  const dayWord = (it) => `${fmt(it.day, rec.years[0] === rec.years[1] ? {} : { year: 'numeric' })}${it.st ? `, ${stName(it.st)}` : ''}`;
+  const milestones = (() => {
+    if (mode === 'reveal' || !n) return [];
+    const c = [];
+    const at = (it) => showAt[items.indexOf(it)];
+    if (busiest && busiest.v > 1) c.push({ at: busiest.t1, pr: 5, slide: 0.15, text: `Busiest ${barKind} ${scope}: ${barKind === 'day' ? fmt(busiest.t0) : barKind === 'month' ? new Date(busiest.t0 - 6 * 3600000).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' }) : new Date(busiest.t0 - 6 * 3600000).getUTCFullYear()}, ${busiest.v.toLocaleString('en-US')} ${noun}` });
+    const top = prefixMaxAt[n] >= 0 ? items[prefixMaxAt[n]] : null;
+    if (hazard === 'tornado') {
+      // Several tornadoes can share the top rating: then it is the first of them, with how many.
+      const same = top ? items.filter((it) => it.mag === top.mag).length : 0;
+      if (top && top.mag >= 1) c.push({ at: at(top), pr: 6, text: same > 1 ? `First ${ratingWord(top.mag)} ${scope} (${same} in all): ${dayWord(top)}` : `Strongest ${scope}: ${ratingWord(top.mag)}, ${dayWord(top)}` });
+      const longest = items.reduce((b, it) => (it.len > (b?.len || 0) ? it : b), null);
+      if (longest && longest.len >= 1) c.push({ at: at(longest), pr: 4, slide: 0.15, text: `Longest recorded track ${scope}: ${Math.round(longest.len)} miles, ${dayWord(longest)}` });
+      const firstSig = items.find((it) => it.mag >= 2);
+      if (!significant && firstSig && firstSig !== top) c.push({ at: at(firstSig), pr: 3, text: `First ${scaleWord}2 or stronger ${scope}: ${dayWord(firstSig)}` });
+    } else if (hazard === 'hail') {
+      if (top && top.v > 0) c.push({ at: at(top), pr: 6, text: `Largest hail ${scope}: ${inches(top.v)} in, ${dayWord(top)}` });
+      const firstSig = items.find((it) => it.v >= 2);
+      if (!significant && firstSig && firstSig !== top) c.push({ at: at(firstSig), pr: 3, text: `First report of 2 in or larger ${scope}: ${dayWord(firstSig)}` });
+    } else {
+      if (top && top.v > 0) c.push({ at: at(top), pr: 6, text: `Strongest measured gust ${scope}: ${ktToMph(top.v)} mph, ${dayWord(top)}` });
+    }
+    // Round counts (the 1,000th report...), in show order.
+    for (const v of roundCounts(n, { max: 2, atLeast: 100 })) c.push({ at: sortedShow[v - 1], pr: 2, text: `${countWord(v)} ${noun}` });
+    return pickMilestones(c, { from: rec.from, to: rec.to, maxN: 5, gap: 0.1 });
+  })();
 
   function stageAt(m) {
     if (mode !== 'reveal') return null;
@@ -146,13 +208,10 @@ export function createEventsView(rec, spec, { region } = {}) {
       let color = it.mag >= 0 ? RATING_COLORS[it.mag] : UNKNOWN;
       let alpha = 0.85, glow = 0;
       if (mode === 'reveal') {
-        const myStage = it.mag >= 0 ? stages.findIndex((s) => s.id === it.mag) : stages.findIndex((s) => s.id === 'unknown');
-        if (!st) alpha = 0;
-        else if (st.done) alpha = 0.85;
-        else if (st.i === 0) (color = '#cbd5e1'), (alpha = 0.32 * Math.min(1, st.p * 3));
-        else if (myStage < st.i) alpha = 0.55;
-        else if (myStage === st.i) (alpha = Math.min(1, 0.3 + st.p * 2.2)), (glow = Math.max(0, 1 - st.p) * 0.9 + 0.2);
-        else (color = '#cbd5e1'), (alpha = 0.14);
+        const [a, g, grey] = revealLook(st, stageOf(it));
+        alpha = a;
+        glow = g;
+        if (grey) color = '#cbd5e1';
       } else {
         const age = m.data - showAt[i];
         const fresh = Math.max(0, 1 - age / persist);
@@ -190,18 +249,31 @@ export function createEventsView(rec, spec, { region } = {}) {
 
   function drawReports(c, px, m, sc) {
     const L = look();
-    const vis = visibleCount(m.data);
+    const reveal = mode === 'reveal';
+    const st = reveal ? stageAt(m) : null;
+    const vis = reveal ? n : visibleCount(m.data);
     const persist = Math.max(1, L.persist) * DAY;
-    const classes = hazard === 'hail' ? HAIL_CLASSES : WIND_CLASSES;
+    const classes = CLASSES;
+    // A reveal draws smallest first so the large sit on top; otherwise in time order.
+    const list = reveal ? bySize : order;
     for (let j = 0; j < vis; j++) {
-      const it = items[order[j]];
+      const it = items[list[j]];
       const cls = classOf(classes, it.v);
-      const color = cls ? cls.color : UNKNOWN;
-      const age = m.data - showAt[order[j]];
-      const fresh = Math.max(0, 1 - age / persist);
+      let color = cls ? cls.color : UNKNOWN;
+      let fresh, alpha;
+      if (reveal) {
+        const [a, g, grey] = revealLook(st, stageOf(it));
+        if (a <= 0.01) continue;
+        alpha = a;
+        fresh = g;
+        if (grey) color = '#cbd5e1';
+      } else {
+        fresh = Math.max(0, 1 - (m.data - showAt[list[j]]) / persist);
+        alpha = 0.5 + 0.45 * fresh;
+      }
       const [x, y] = px(lonLatToWorld(it.p));
-      const r = (hazard === 'hail' ? 1.6 + Math.min(4, it.v || 0) * 1.1 : 1.8 + (cls ? classes.indexOf(cls) : 0) * 1.1) * sc * (1 + fresh * 0.7);
-      c.globalAlpha = 0.5 + 0.45 * fresh;
+      const r = (hazard === 'hail' ? 1.6 + Math.min(4, it.v || 0) * 1.1 : 1.8 + (cls ? classes.indexOf(cls) : 0) * 1.1) * sc * (1 + fresh * (reveal ? 0.25 : 0.7)); // a reveal brightens, it doesn't swell
+      c.globalAlpha = alpha;
       const estimated = hazard === 'wind' && !/^M/.test(it.mt || '');
       if (fresh > 0.05 && L.glow > 0) {
         c.shadowColor = color;
@@ -248,12 +320,12 @@ export function createEventsView(rec, spec, { region } = {}) {
       const sc = s;
       // A tornado record is drawn whole, but where states were chosen the part of a cross-border
       // track outside them is dimmed (it still counts once, as the statistics count it).
-      const clipRings = mode !== 'reports' && region?.kind === 'states' && region.outline?.length ? region.outline.map((r) => r.map(lonLatToWorld)) : null;
+      const clipRings = hazard === 'tornado' && region?.kind === 'states' && region.outline?.length ? region.outline.map((r) => r.map(lonLatToWorld)) : null;
       out.layers.push({
         id: `anim-${mode}`,
         key: `${m.t.toFixed(4)}|${JSON.stringify(L)}`,
         paint: (c, px) => {
-          if (mode === 'reports') return drawReports(c, px, m, sc);
+          if (hazard !== 'tornado') return drawReports(c, px, m, sc);
           if (!clipRings) return drawTracks(c, px, m, sc);
           const ring = (inside) => {
             c.beginPath();
@@ -293,19 +365,24 @@ export function createEventsView(rec, spec, { region } = {}) {
       const vis = mode === 'reveal' ? n : visibleCount(m.data);
       const st = stageAt(m);
       const place = region?.label || '';
+      // "in the Lower 48", "in Kansas", "within 150 miles of Oklahoma City", "in Custom area".
+      const where = wherePhrase(region, 'in');
+      const Noun = (x) => x[0].toUpperCase() + x.slice(1);
       switch (kind) {
         case 'kicker':
-          return hazard === 'tornado' ? (mode === 'reveal' ? 'EVERY TORNADO ON RECORD' : 'TORNADO TRACKS') : hazard === 'hail' ? 'HAIL REPORTS' : 'DAMAGING WIND REPORTS';
+          if (mode === 'reveal') return hazard === 'tornado' ? 'EVERY TORNADO ON RECORD' : hazard === 'hail' ? 'HAIL REPORTS BY SIZE' : 'WIND REPORTS BY SPEED';
+          return hazard === 'tornado' ? (significant ? 'SIGNIFICANT TORNADO TRACKS' : 'TORNADO TRACKS') : hazard === 'hail' ? (significant ? 'SIGNIFICANT HAIL REPORTS' : 'HAIL REPORTS') : significant ? 'SIGNIFICANT WIND REPORTS' : 'DAMAGING WIND REPORTS';
         case 'title':
-          return mode === 'reveal' ? `${place} tornadoes, ${yearsWord}` : `${yearsWord === String(rec.years[0]) ? `A year of ${noun}` : `${noun[0].toUpperCase()}${noun.slice(1)}, ${yearsWord}`}${region?.kind === 'national' ? '' : ` in ${place}`}`;
+          if (mode === 'reveal') return region?.kind === 'states' ? `${place} ${hazard === 'tornado' ? 'tornadoes' : noun}, ${yearsWord}` : `${Noun(hazard === 'tornado' ? 'tornadoes' : noun)} ${where}, ${yearsWord}`;
+          return mode === 'reveal' ? '' : `${yearsWord === String(rec.years[0]) ? `A year of ${noun}` : `${noun[0].toUpperCase()}${noun.slice(1)}, ${yearsWord}`}${region?.kind === 'national' ? '' : ` ${where}`}`;
         case 'subtitle':
-          return mode === 'reveal'
-            ? `By rating, ${eras.f && eras.ef ? 'F-scale through Jan 2007, EF-scale since' : eras.ef ? 'Enhanced Fujita scale' : 'Fujita scale'}`
-            : hazard === 'tornado'
-              ? 'Each track drawn from its recorded start to end point, colored by rating'
-              : hazard === 'hail'
-                ? 'Each dot a report of hail, sized by the hail, one day at a time'
-                : 'Filled: measured gust. Ring: estimated. One day at a time';
+          if (mode === 'reveal' && hazard === 'tornado') return `By rating, ${eras.f && eras.ef ? 'F-scale through Jan 2007, EF-scale since' : eras.ef ? 'Enhanced Fujita scale' : 'Fujita scale'}`;
+          if (mode === 'reveal') return hazard === 'hail' ? `Reports ${minWord || 'of hail'}, smallest to largest` : `Reports ${minWord || 'of damaging wind'}, by speed. Filled: measured. Ring: estimated`;
+          return hazard === 'tornado'
+            ? `Each track drawn from its recorded start to end point${min != null ? `, ${minWord}` : ''}, colored by rating`
+            : hazard === 'hail'
+              ? `Each dot a ${min != null ? `hail report ${minWord}` : 'report of hail'}, sized by the hail, one day at a time`
+              : `Reports${min != null ? ` ${minWord}` : ''}. Filled: measured gust. Ring: estimated. One day at a time`;
         case 'place':
           return place;
         case 'range':
@@ -325,14 +402,20 @@ export function createEventsView(rec, spec, { region } = {}) {
         }
         case 'countWords':
           if (mode === 'reveal') {
-            if (!st || st.done || st.i === 0) return `tornadoes on record${place ? ` in ${place}` : ''}`;
+            if (!st || st.done || st.i === 0) return `${hazard === 'tornado' ? 'tornadoes on record' : noun} ${where}`;
             const s = stages[st.i];
             const share = n ? Math.round(((s.count || 0) / n) * 1000) / 10 : 0;
+            if (hazard !== 'tornado') return `${s.id === 'unknown' ? 'with no size recorded' : hazard === 'hail' ? `of hail ${s.label.replace(/^Under/, 'under')}` : `of ${s.label}`} · ${share}% of all`;
             return `${s.id === 'unknown' ? 'with no rating recorded' : `rated ${s.label}`} · ${share}% of all`;
           }
+          if (significant) return noun;
           return hazard === 'tornado' ? `tornadoes${prefixSig[vis] ? ` · ${prefixSig[vis].toLocaleString('en-US')} rated ${scaleWord}2 or stronger` : ''}` : hazard === 'hail' ? `hail reports${prefixSig[vis] ? ` · ${prefixSig[vis].toLocaleString('en-US')} of 2 in or larger` : ''}` : `wind reports${prefixSig[vis] ? ` · ${prefixSig[vis].toLocaleString('en-US')} of 75 mph or more` : ''}`;
         case 'busiest':
           if (mode === 'reveal') {
+            if (hazard !== 'tornado') {
+              const i = prefixMaxAt[n];
+              return i < 0 ? '' : hazard === 'hail' ? `Largest: ${inches(items[i].v)} in` : `Strongest measured gust: ${ktToMph(items[i].v)} mph`;
+            }
             const top = [...cats].reverse().find((c) => c.count > 0);
             return top ? `Strongest on record: ${top.count} rated ${scaleWord}${top.mag}` : '';
           }
@@ -342,13 +425,16 @@ export function createEventsView(rec, spec, { region } = {}) {
         case 'totalWords':
           return noun;
         case 'largest': {
-          const i = prefixMaxAt[vis];
+          const i = prefixMaxAt[mode === 'reveal' ? n : vis];
           if (i < 0) return '';
           const it = items[i];
-          return hazard === 'hail' ? `Largest so far: ${it.v.toFixed(2).replace(/0$/, '')} in` : hazard === 'wind' ? `Strongest measured gust so far: ${ktToMph(it.v)} mph` : `Strongest so far: ${ratingWord(it.mag)}`;
+          return hazard === 'hail' ? `Largest so far: ${inches(it.v)} in` : hazard === 'wind' ? `Strongest measured gust so far: ${ktToMph(it.v)} mph` : `Strongest so far: ${ratingWord(it.mag)}`;
         }
         case 'coverage':
           return '';
+        case 'milestone':
+          if (S.look?.notes === false || m.kind === 'intro' || m.kind === 'outro') return '';
+          return milestoneAt(milestones, m.data, { from: rec.from, to: rec.to, show: 0.12 });
         case 'note':
           return hazard === 'tornado'
             ? `Tracks join each record's start and end points; real paths curve. Source: NOAA Storm Prediction Center / NCEI records.${eras.f && eras.ef ? ' F and EF ratings are different scales.' : ''}`
@@ -356,7 +442,7 @@ export function createEventsView(rec, spec, { region } = {}) {
               ? 'Reports, not storms: one hailstorm can produce many reports. Reports are placed by date; their time of day is not in these records.'
               : 'Reports, not storms: one storm can produce many reports. "Estimated" gusts were judged from damage, not measured.';
         case 'summary':
-          return `${n.toLocaleString('en-US')} ${noun}${place ? ` in ${place}` : ''}, ${yearsWord}.`;
+          return `${n.toLocaleString('en-US')} ${noun} ${where}, ${yearsWord}.`;
         default:
           return '';
       }
@@ -402,7 +488,11 @@ export function createEventsView(rec, spec, { region } = {}) {
               const shown = mode !== 'reveal' ? 1 : !s ? 0 : s.done ? 1 : si < s.i ? 1 : si === s.i ? s.p : 0;
               return { label: `${scaleWord}${cat.mag}`, value: cat.count, color: cat.color, shown, highlight: s && si === s.i };
             }), ...(unknownCount ? [{ label: '?', value: unknownCount, color: UNKNOWN, shown: mode !== 'reveal' ? 1 : s?.done || stages[s?.i]?.id === 'unknown' ? (s.done ? 1 : s.p) : 0 }] : [])]
-          : cats.map((cat) => ({ label: cat.label, value: cat.count, color: cat.color, shown: 1 }));
+          : [...cats.map((cat, ci) => {
+              const si = stages.findIndex((x) => x.id === ci);
+              const shown = mode !== 'reveal' ? 1 : !s ? 0 : s.done ? 1 : si < 0 ? 1 : si < s.i ? 1 : si === s.i ? s.p : 0;
+              return { label: cat.label, value: cat.count, color: cat.color, shown, highlight: mode === 'reveal' && s && si === s.i };
+            }), ...(mode === 'reveal' && unknownCount ? [{ label: 'No size', value: unknownCount, color: UNKNOWN, shown: s?.done || stages[s?.i]?.id === 'unknown' ? (s.done ? 1 : s.p) : 0 }] : [])];
         if (mode !== 'reveal' && kind === 'legend') {
           // A compact swatch key for reports/tracks.
           c.save();
@@ -435,6 +525,7 @@ export function createEventsView(rec, spec, { region } = {}) {
     stats(m) {
       return { count: mode === 'reveal' ? n : visibleCount(m.data) };
     },
+    milestones: () => milestones,
     provenance() {
       return { hazard, count: n, years: rec.years, eras };
     },

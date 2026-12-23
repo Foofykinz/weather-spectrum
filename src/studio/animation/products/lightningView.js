@@ -15,6 +15,8 @@ import { createDensityPainter, normalize } from '../render/density.js';
 import { scaleTop, logTicks } from '../ramps.js';
 import { paintHistogram, paintRampLegend, compact } from '../render/charts.js';
 import { lonLatToWorld } from '../../projection.js';
+import { wherePhrase } from '../region.js';
+import { pickMilestones, milestoneAt, roundCounts, countWord } from '../milestones.js';
 
 const DAY = 86400000;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -51,6 +53,27 @@ export function createLightningView(data, { region } = {}) {
   const busiestDay = data.days.reduce((best, d) => (d.flashes != null && (!best || d.flashes > best.flashes) ? d : best), null);
   const warp = activityWeights(data.steps.map((s) => s.flashes || 0));
   const missingHours = data.steps.reduce((a, s) => a + (s.coverage == null ? (s.t1 - s.t0) / 3600000 : s.coverage < 0.999 ? ((s.t1 - s.t0) * (1 - s.coverage)) / 3600000 : 0), 0);
+
+  // Highlights (milestones.js), scoped to the chosen period ("of this period" — never a record).
+  const milestones = (() => {
+    const c = [];
+    const hourly = data.stepMinutes <= 60;
+    const peakStep = data.steps.reduce((b, st) => (st.flashes != null && (!b || st.flashes > b.flashes) ? st : b), null);
+    if (multiDay && busiestDay && busiestDay.flashes > 0) {
+      const t0 = Date.parse(`${busiestDay.date}T00:00:00Z`);
+      c.push({ at: t0 + DAY, pr: 6, slide: 0.15, text: `Busiest day in this period: ${fmtDay(t0)}, ${Math.round(busiestDay.flashes).toLocaleString('en-US')} flashes` });
+    }
+    if (hourly && peakStep && peakStep.flashes > 0) {
+      const h = (ms) => new Date(ms).toISOString().slice(11, 16);
+      c.push({ at: peakStep.t1, pr: 5, text: `Busiest ${data.stepMinutes === 60 ? 'hour' : `${data.stepMinutes} minutes`}: ${fmtDay(peakStep.t0)}, ${h(peakStep.t0)}–${h(peakStep.t1) === '00:00' ? '24:00' : h(peakStep.t1)} UTC, ${Math.round(peakStep.flashes).toLocaleString('en-US')} flashes` });
+    }
+    // Round counts, when the running total first reaches them (frame ends).
+    for (const v of roundCounts(data.total, { max: 2, atLeast: 1000 })) {
+      const i = prefix.findIndex((p) => p >= v);
+      if (i > 0) c.push({ at: data.frames[i - 1].t1, pr: 2, text: `${countWord(v)} flashes detected` });
+    }
+    return pickMilestones(c, { from: data.from, to: data.to, maxN: 4, gap: 0.12 });
+  })();
 
   let S = { look: {} };
   const painters = new Map(); // map element id -> density painter (one lookup each)
@@ -144,7 +167,7 @@ export function createLightningView(data, { region } = {}) {
         case 'count':
           return Math.round(prefix[k]).toLocaleString('en-US');
         case 'countWords':
-          return region?.kind === 'national' ? 'flashes detected over the Lower 48' : `flashes detected in ${region?.label || 'the area'}`;
+          return `flashes detected ${wherePhrase(region)}`;
         case 'range':
           return range;
         case 'place':
@@ -154,7 +177,7 @@ export function createLightningView(data, { region } = {}) {
         case 'kicker':
           return 'SATELLITE-DETECTED LIGHTNING';
         case 'subtitle':
-          return `Every flash GOES detected${region?.label && region.kind !== 'national' ? ` over ${region.label}` : ''}, ${data.stepMinutes >= 1440 ? 'one day at a time' : data.stepMinutes >= 60 ? 'hour by hour' : `${data.stepMinutes} minutes at a time`} (UTC)`;
+          return `Every flash GOES detected${region && region.kind !== 'national' ? ` ${wherePhrase(region)}` : ''}, ${data.stepMinutes >= 1440 ? 'one day at a time' : data.stepMinutes >= 60 ? 'hour by hour' : `${data.stepMinutes} minutes at a time`} (UTC)`;
         case 'busiest':
           return busiestDay ? `Busiest day: ${fmtDay(Date.parse(`${busiestDay.date}T12:00:00Z`))}, ${compact(busiestDay.flashes)} flashes` : '';
         case 'total':
@@ -162,7 +185,10 @@ export function createLightningView(data, { region } = {}) {
         case 'totalWords':
           return 'flashes';
         case 'summary':
-          return `${Math.round(data.total).toLocaleString('en-US')} flashes detected${region?.label ? ` over ${region.label}` : ''}, ${range}.`;
+          return `${Math.round(data.total).toLocaleString('en-US')} flashes detected ${wherePhrase(region)}, ${range}.`;
+        case 'milestone':
+          if (S.look?.notes === false || m.kind === 'intro' || m.kind === 'outro') return '';
+          return milestoneAt(milestones, m.data, { from: data.from, to: data.to, show: 0.14 });
         case 'coverage':
           return missingHours >= 0.5 ? `Satellite data missing for about ${Math.round(missingHours)} hour${Math.round(missingHours) === 1 ? '' : 's'}: not counted.` : '';
         case 'note':
@@ -212,6 +238,7 @@ export function createLightningView(data, { region } = {}) {
       const sats = data.satellites.map((s) => s.replace('G', 'GOES-')).join(' and ');
       return `Lightning: NOAA ${sats || 'GOES'} Geostationary Lightning Mapper (satellite-detected flashes, quality-controlled). Gridded by Weather Spectrum (5 km equal-area cells).`;
     },
+    milestones: () => milestones,
     provenance() {
       return { source: data.source, measure: data.measure, grid: data.grid.id, units: data.unitsLong, gaps: data.gaps, total: data.total, from: data.from, to: data.to };
     },
