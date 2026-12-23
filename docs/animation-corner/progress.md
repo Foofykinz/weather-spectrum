@@ -50,3 +50,11 @@ READ ONLY (user permission 2026-12-23). Never write, migrate or deploy there.
 - Skill: `.claude/skills/animation-corner/SKILL.md`.
 - Tests: test-animation 33/33; e2e animation 33/33, studio-home 50/50, stats-events 17/17;
   all 22 unit suites pass.
+- Distinct hail storm swaths: `scripts/animation/efc-events.mjs` (one SELECT per day against Hail
+  Spectrum's D1; refuses anything else) exported Mar–Jun 2025 (2.6 MB). `max_hail_in` is a size class
+  (10 = "4 in or larger"). The swath animation shows "N storm swaths" (1-inch class+, centroid in the
+  area) only when every day so far has its file. Local registry migration 0002 applied (local only).
+- Histogram: only the bar the clock is in is highlighted.
+- Bundle measured against b2c26c0: Studio chunk +27 KB (+8.9 KB gzip).
+- Sample videos (full length) in `archive/samples/` (git-ignored) with start/middle/end PNGs.
+- Commits: c7a6463 (EFC swaths, histogram), 0f362d3 (perf doc).

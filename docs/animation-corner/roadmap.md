@@ -37,10 +37,20 @@ Status keys: **done** (built + tested), **partial**, **next**, **later**, **bloc
 | M1 | Highlights / milestones (deterministic, scoped, optional) | done |
 | I1 | Archive Worker + D1 registry + uploader (local) | done (remote: needs approval) |
 | L4 | Daily lightning rollup (ranges past 62 days) | next |
-| H2 | Distinct hail events from Hail Spectrum EFC swaths (read-only) | next |
+| H2 | Distinct hail storm swaths from Hail Spectrum's clustered EFC swaths (read-only) | done (Mar–Jun 2025 exported; count in the swath animation) |
 | C1 | Racing bars / state and county rankings | later |
 | C2 | Year-versus-year comparisons | later |
 | S1 | Scheduled daily GLM ingest (cron Worker or local task) | later (design in infrastructure.md) |
 
 ## P4 — Refinement
-Performance passes, mobile, accessibility, cost model, provisioning scripts, docs.
+| # | Milestone | Status |
+|---|---|---|
+| P1 | Bundle: measured (+8.9 KB gzip on Studio); lazy layout module | measured; lazy layout later |
+| P2 | Density raster in a Web Worker / OffscreenCanvas | later (p95 66 ms scrubbing today) |
+| M2 | Mobile: panel reachable under Properties > Data at 390 px, no overflow | checked in Chrome emulation; real devices not verified |
+| A1 | Accessibility: panel controls labeled; color ramps lightness-monotone | partial (no screen-reader pass yet) |
+| D1 | Cost model, provisioning plan, docs | done (infrastructure.md) |
+
+## Next recommended milestone
+Daily lightning rollup (L4) + a second bounded GLM sample (e.g. a whole month), then the approved
+remote provisioning and upload, so Animation Corner's lightning works on the live site.
