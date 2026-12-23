@@ -25,7 +25,7 @@
 // sent as application/octet-stream WITHOUT Content-Encoding (the page gunzips
 // them itself), so no browser or proxy decodes them twice.
 
-export const KEY_RE = /^(?:lightning\/glm\/v1\/(?:days\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.json|bins\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.wsgrid\.gz)|hail\/mesh\/v1\/days\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.(?:json|wsgrid\.gz)|manifests\/[a-z0-9][a-z0-9-]{0,63}\.json)$/;
+export const KEY_RE = /^(?:lightning\/glm\/v1\/(?:days\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.json|bins\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.wsgrid\.gz)|hail\/mesh\/v1\/days\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.(?:json|wsgrid\.gz)|hail\/events\/v1\/days\/\d{4}\/\d{2}\/\d{4}-\d{2}-\d{2}\.json|manifests\/[a-z0-9][a-z0-9-]{0,63}\.json)$/;
 export const DEFAULT_ORIGINS = ['https://theweatherspectrum.com', 'https://www.theweatherspectrum.com', 'http://localhost:5173', 'http://127.0.0.1:5199', 'http://localhost:5199'];
 
 export const CACHE = {

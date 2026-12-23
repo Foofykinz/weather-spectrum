@@ -33,6 +33,8 @@ const FORBIDDEN = /^hail-spectrum/i; // Hail Spectrum production: never written 
 export const DATASETS = {
   glm: { id: 'glm-flash-density', version: 'v1', meta: 'lightning/glm/v1/days', data: 'lightning/glm/v1/bins' },
   mesh: { id: 'mesh-hail-day', version: 'v1', meta: 'hail/mesh/v1/days', data: 'hail/mesh/v1/days' },
+  // JSON only (no grids): the day's record is the data.
+  efc: { id: 'efc-hail-swath-day', version: 'v1', meta: 'hail/events/v1/days', data: null },
 };
 export const CACHE_COMPLETE = 'public, max-age=86400, s-maxage=604800';
 export const CACHE_INCOMPLETE = 'public, max-age=600, s-maxage=600';
@@ -57,8 +59,12 @@ export function scan(dir, ds, start = '0000-00-00', end = '9999-99-99') {
         if (!mm || mm[1] < start || mm[1] > end) continue;
         const day = mm[1];
         const metaKey = `${ds.meta}/${y}/${m}/${day}.json`;
-        const dataKey = `${ds.data}/${y}/${m}/${day}.wsgrid.gz`;
         const rec = JSON.parse(readFileSync(join(dir, metaKey), 'utf8'));
+        if (!ds.data) {
+          out.push({ day, metaKey, dataKey: metaKey, metaPath: join(dir, metaKey), dataPath: join(dir, metaKey), rec, dataBytes: statSync(join(dir, metaKey)).size, jsonOnly: true });
+          continue;
+        }
+        const dataKey = `${ds.data}/${y}/${m}/${day}.wsgrid.gz`;
         const dataPath = join(dir, dataKey);
         if (!existsSync(dataPath)) throw new Error(`${day}: the record exists but its grids (${dataKey}) don't. Re-run the ingest for that day.`);
         out.push({ day, metaKey, dataKey, metaPath: join(dir, metaKey), dataPath, rec, dataBytes: statSync(dataPath).size });
@@ -71,6 +77,15 @@ export function scan(dir, ds, start = '0000-00-00', end = '9999-99-99') {
 let openGrid = null;
 export async function verify(d) {
   openGrid ||= (await import(pathToFileURL(join(ROOT, 'src', 'studio', 'animation', 'archive', 'sparse.js')).href)).openGrid;
+  if (d.jsonOnly) {
+    // JSON-only day: checksum of the file as written; it must parse and name its own day.
+    const raw = readFileSync(d.dataPath);
+    const rec = JSON.parse(raw.toString('utf8'));
+    if (rec.date !== d.day || !Array.isArray(rec.rows)) throw new Error(`${d.day}: not a hail swath day file.`);
+    d.sha = createHash('sha256').update(raw).digest('hex');
+    d.header = null;
+    return null;
+  }
   const gz = readFileSync(d.dataPath);
   const sha = createHash('sha256').update(gz).digest('hex');
   if (d.rec.sha256 && sha !== d.rec.sha256) throw new Error(`${d.day}: checksum mismatch (record ${d.rec.sha256.slice(0, 12)}, file ${sha.slice(0, 12)}). Re-run the ingest for that day.`);
@@ -87,7 +102,7 @@ export function manifestOf(ds, days) {
     dataset: ds.id,
     version: ds.version,
     generated: new Date().toISOString(),
-    days: days.map((d) => ({ day: d.day, complete: !!d.rec.complete, coverage: coverageOf(d.rec), records: d.rec.flashes ?? d.rec.cells ?? null, bytes: d.dataBytes })),
+    days: days.map((d) => ({ day: d.day, complete: !!d.rec.complete, coverage: coverageOf(d.rec), records: d.rec.flashes ?? d.rec.cells ?? d.rec.rows?.length ?? null, bytes: d.dataBytes })),
   };
 }
 
@@ -98,7 +113,7 @@ export function registrySql(ds, days, job) {
   for (const d of days) {
     const r = d.rec;
     lines.push(
-      `INSERT INTO partitions (dataset_id, version, day, meta_key, data_key, data_bytes, sha256, complete, coverage, records, processing, processed_at, uploaded_at) VALUES (${[ds.id, ds.version, d.day, d.metaKey, d.dataKey, d.dataBytes, d.sha, r.complete ? 1 : 0, coverageOf(r), r.flashes ?? r.cells ?? null, r.processing, r.generated, job.at].map(q).join(', ')}) ON CONFLICT (dataset_id, version, day) DO UPDATE SET data_bytes = excluded.data_bytes, sha256 = excluded.sha256, complete = excluded.complete, coverage = excluded.coverage, records = excluded.records, processing = excluded.processing, processed_at = excluded.processed_at, uploaded_at = excluded.uploaded_at;`,
+      `INSERT INTO partitions (dataset_id, version, day, meta_key, data_key, data_bytes, sha256, complete, coverage, records, processing, processed_at, uploaded_at) VALUES (${[ds.id, ds.version, d.day, d.metaKey, d.dataKey, d.dataBytes, d.sha, r.complete ? 1 : 0, coverageOf(r), r.flashes ?? r.cells ?? r.rows?.length ?? null, r.processing, r.generated, job.at].map(q).join(', ')}) ON CONFLICT (dataset_id, version, day) DO UPDATE SET data_bytes = excluded.data_bytes, sha256 = excluded.sha256, complete = excluded.complete, coverage = excluded.coverage, records = excluded.records, processing = excluded.processing, processed_at = excluded.processed_at, uploaded_at = excluded.uploaded_at;`,
     );
     lines.push(`DELETE FROM coverage_gaps WHERE dataset_id = ${q(ds.id)} AND version = ${q(ds.version)} AND day = ${q(d.day)};`);
     for (const g of gapsOf(r, d.day, d.header)) lines.push(`INSERT INTO coverage_gaps (dataset_id, version, day, from_utc, to_utc, reason) VALUES (${[ds.id, ds.version, d.day, g.from, g.to, g.reason].map(q).join(', ')});`);
@@ -135,6 +150,7 @@ export function gapsOf(r, day, header = null) {
 
 export function statsOf(r) {
   if (r.product === 'goes-glm-flash-density') return [['flashes', r.complete || r.flashes ? r.flashes : null]];
+  if (r.format === 'ws-hail-swath-days') return [['swaths', r.rows.length], ['swaths_ge_1in', r.rows.filter((x) => x[2] >= 1).length], ['swaths_ge_2in', r.rows.filter((x) => x[2] >= 2).length]];
   if (r.product === 'mrms-mesh-hail-day') return [['km2_ge_1in', r.km2GE1in ?? null], ['km2_ge_2in', r.km2GE2in ?? null], ['peak_mm', r.peakMm ?? null]];
   return [];
 }
@@ -179,12 +195,12 @@ async function main() {
     let bytes = 0;
     for (const d of days) {
       await verify(d);
-      bytes += d.dataBytes + statSync(d.metaPath).size;
+      bytes += d.dataBytes + (d.jsonOnly ? 0 : statSync(d.metaPath).size);
     }
-    console.log(`${ds.id}: ${days.length} days (${days.filter((d) => d.rec.complete).length} complete), ${(bytes / 1024).toFixed(0)} KB, ${days.length * 2} objects + manifest`);
+    console.log(`${ds.id}: ${days.length} days (${days.filter((d) => d.rec.complete).length} complete), ${(bytes / 1024).toFixed(0)} KB, ${days.length * (days[0].jsonOnly ? 1 : 2)} objects + manifest`);
     for (const d of days) {
       const cc = d.rec.complete ? CACHE_COMPLETE : CACHE_INCOMPLETE;
-      wrangler(['r2', 'object', 'put', `${bucket}/${d.dataKey}`, '--file', d.dataPath, '--content-type', 'application/octet-stream', '--cache-control', cc, where], { dry });
+      if (!d.jsonOnly) wrangler(['r2', 'object', 'put', `${bucket}/${d.dataKey}`, '--file', d.dataPath, '--content-type', 'application/octet-stream', '--cache-control', cc, where], { dry });
       wrangler(['r2', 'object', 'put', `${bucket}/${d.metaKey}`, '--file', d.metaPath, '--content-type', 'application/json', '--cache-control', cc, where], { dry });
     }
     const manPath = join(dir, 'manifests', `${ds.id}.json`);

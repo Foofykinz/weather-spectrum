@@ -57,6 +57,17 @@ export function createMeshView(data, spec, { region } = {}) {
     for (const v of f.val) if (v > p) p = v;
     peakPrefix.push(p);
   }
+  // Distinct storm swaths of 1 in+ (Hail Spectrum's clustered EFC swaths, centroid in the area),
+  // running per completed day. null once any day so far has no swath file: a partial count would
+  // read as a total, so it is not shown at all.
+  const swPrefix = [0];
+  {
+    let ok = true;
+    for (const d of data.days.filter((x) => !x.missing)) {
+      ok = ok && d.swaths1 != null;
+      swPrefix.push(ok ? swPrefix[swPrefix.length - 1] + d.swaths1 : null);
+    }
+  }
   const busiest = data.days.reduce((b, d) => (d.km2GE1in != null && (!b || d.km2GE1in > b.km2GE1in) ? d : b), null);
   // Highlights (milestones.js): the most widespread day and the largest estimate, scoped to the
   // chosen period. MESH is a radar estimate: the words say "estimated".
@@ -148,7 +159,7 @@ export function createMeshView(data, spec, { region } = {}) {
         case 'count':
           return `${Math.round(areaPrefix[k]).toLocaleString('en-US')} km²`;
         case 'countWords':
-          return 'at least, under estimated hail of 1 in or larger';
+          return `at least, under estimated hail of 1 in or larger${swPrefix[k] ? ` · ${swPrefix[k].toLocaleString('en-US')} storm swaths` : ''}`;
         case 'largest':
           return peakPrefix[k] ? `Largest estimated: ${(peakPrefix[k] / 10 / MM_IN).toFixed(1)} in` : '';
         case 'repeat':
@@ -169,7 +180,7 @@ export function createMeshView(data, spec, { region } = {}) {
           return g.length ? `Radar data incomplete or missing on ${g.length} day${g.length === 1 ? '' : 's'} so far: not counted as no hail.` : '';
         }
         case 'note':
-          return 'MESH is a radar estimate of the largest hail, not a measurement: it can over- or under-estimate what reached the ground. Ground reports are a separate record.';
+          return (swPrefix[swPrefix.length - 1] != null ? 'Storm swaths: Hail Spectrum\'s clustering of NCEI footprints, one per storm per convective day (a storm crossing 12Z counts on both days). ' : '') + 'MESH is a radar estimate of the largest hail, not a measurement: it can over- or under-estimate what reached the ground. Ground reports are a separate record.';
         default:
           return '';
       }

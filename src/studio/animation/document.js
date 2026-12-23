@@ -138,7 +138,7 @@ export function animComposition(info, [W, H], presetId = 'cinematic') {
   // The time of day (lightning) sits just above the date, in the same column.
   bound('Time', 'time', { x: pad, y: sy - 38 * u, w: momentW, h: 34 * u }, { size: 26 * u, weight: 600, color: P.sub, align: 'left', shadow: false, letterSpacing: 1 * u });
   bound('Count', 'count', { x: pad, y: sy + dateSize * 1.15, w: momentW, h: countSize * 1.12 }, { size: countSize, weight: 800, color: P.number, shadow: P.shadow }, during({ outro: pb.outro, closeAt }));
-  bound('Count words', 'countWords', { x: pad, y: sy + dateSize * 1.15 + countSize * 1.12, w: momentW, h: 32 * u }, { size: 24 * u, weight: 600, color: P.sub, shadow: false }, during({ outro: pb.outro, closeAt }));
+  bound('Count words', 'countWords', { x: pad, y: sy + dateSize * 1.15 + countSize * 1.12, w: momentW, h: 32 * u }, { size: 24 * u, weight: 600, color: P.sub, shadow: false, fit: 'shrink' }, during({ outro: pb.outro, closeAt }));
 
   // ---- Legend and histogram (drawn by the animation).
   const right = { x: pad + colW * 0.54, w: colW * 0.46 }; // compact shapes: the right column

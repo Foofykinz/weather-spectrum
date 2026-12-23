@@ -19,6 +19,8 @@ import { loadEventRecords } from '../src/studio/animation/products/events.js';
 import { createEventsView } from '../src/studio/animation/products/eventsView.js';
 import { createAnimation } from '../src/studio/animation/controller.js';
 import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/studio/animation/milestones.js';
+import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor } from './animation/efc-events.mjs';
+import { countSwaths } from '../src/studio/animation/products/mesh.js';
 import { assertTarget, gapsOf as uploadGaps, registrySql, DATASETS } from './animation/archive-upload.mjs';
 
 let passed = 0;
@@ -523,6 +525,30 @@ await test('records: highlights come from the records and say what they are', as
   assert(seen, 'shown during the run');
   view.configure({ ...spec, look: { notes: false } });
   for (let t = 0; t <= anim.length(); t += 0.25) eq(view.words('milestone', anim.timeline.at(t)), '', 'off');
+});
+
+await test("hail swaths: Hail Spectrum's D1 only ever gets one SELECT; sizes are classes, never measurements", () => {
+  assertReadOnly(selectFor('2025-05-16'));
+  for (const bad of ["DELETE FROM hail_swaths", "SELECT 1; DROP TABLE hail_swaths", "UPDATE hail_swaths SET x=1", "PRAGMA table_info(x)"]) {
+    let threw = false;
+    try { assertReadOnly(bad); } catch { threw = true; }
+    assert(threw, bad);
+  }
+  let threw = false;
+  try { selectFor("2025-05-16' OR 1=1 --"); } catch { threw = true; }
+  assert(threw, 'date is validated before it is put in the query');
+  eq(efcClass(0.99), 0.5); eq(efcClass(1.49), 1); eq(efcClass(3.99), 3); eq(efcClass(10), 4, 'the open-ended top class is "4 in or larger"');
+  // Test-only synthetic rows.
+  const d = rowsToDay('2025-05-16', [
+    { centroid_lon: -97.5, centroid_lat: 35.5, max_hail_in: 1.49, start_utc: '2025-05-16T20:00:00Z', end_utc: '2025-05-16T22:30:00Z' },
+    { centroid_lon: -100.2, centroid_lat: 23.5, max_hail_in: 2.49, start_utc: '2025-05-17T01:00:00Z', end_utc: '2025-05-17T02:00:00Z' },
+    { centroid_lon: -98, centroid_lat: 36, max_hail_in: 0.99, start_utc: '2025-05-16T13:00:00Z', end_utc: '2025-05-16T14:00:00Z' },
+  ]);
+  eq(d.rows.length, 3);
+  eq(d.rows[0][3], 480, 'minutes from 12Z');
+  const ok = regionOf({ kind: 'box', box: { w: -104, e: -94, s: 33, n: 40 } });
+  eq(countSwaths(d, ok, 1), 1, '1 in+ swaths with their centroid in the area');
+  eq(countSwaths(null, ok, 1), null, 'no file: no count (not zero)');
 });
 
 // ── archive uploader (scripts/animation/archive-upload.mjs) ───────────────

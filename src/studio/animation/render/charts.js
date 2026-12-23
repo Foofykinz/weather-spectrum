@@ -55,6 +55,9 @@ export function paintHistogram(c, box, values, shown, opts, k = 1) {
     c.fillText(opts.refLine.text, x0, yy - 3 * k);
   }
   const full = Math.floor(shown);
+  // The bar the clock is in (the partial one, or the last whole one at a boundary) is the only
+  // highlighted bar: one "now", never two.
+  const cur = shown > full ? full : full - 1;
   for (let i = 0; i < Math.min(n, Math.ceil(shown)); i++) {
     const v = values[i];
     const f = i < full ? 1 : shown - full;
@@ -66,7 +69,7 @@ export function paintHistogram(c, box, values, shown, opts, k = 1) {
       continue;
     }
     const bh = (v / max) * h * f;
-    c.fillStyle = i >= full - 1 && f > 0 ? opts.accent || '#fff2cf' : opts.color || 'rgba(232,121,249,0.85)';
+    c.fillStyle = i === cur ? opts.accent || '#fff2cf' : opts.color || 'rgba(232,121,249,0.85)';
     c.fillRect(bx, y0 + h - bh, Math.max(1, bw - gap), bh);
   }
   // Labels along the base (months, days...).

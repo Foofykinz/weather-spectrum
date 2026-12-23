@@ -45,6 +45,22 @@ Verified 2026-12-23 against official pages (URLs in the research notes copied be
 - Coverage: the MESH daily tile archive begins around 2020-10-14 (EFC era); legacy MESH polygons
   cover 2019-09..2020-10-13 and are not daily fields. Derived here: 2025-03-01..06-30.
 
+## Hail: distinct storm swaths (existing Hail Spectrum table, read-only)
+Verified 2026-12-23 against the live D1 (`hail-spectrum-storm-notifications.hail_swaths`, SELECT only):
+- 1,027,466 NCEI Event Footprint Catalog swaths, 2020-10-14 → 2026-09-13 (+ 327 from an older clustering
+  run, 2021-09 → 2022-12, and 3,594 MESH-derived swaths 2019-08-20 → 2020-05-03, not used). Each row is
+  one storm's swath on one convective day: EFC footprint pieces joined by Hail Spectrum's
+  spatiotemporal-graph-v1 clustering. Consecutive radar observations are one swath, not many; a storm
+  crossing 12Z is a swath on each day.
+- `max_hail_in` is the upper edge of the largest EFC size class (0.99, 1.49, 1.99, 2.49, 2.99, 3.99);
+  **10 marks the open-ended "4 in or larger" class** — a class, never a 10-inch stone.
+- Typical May day: 600–1,200 swaths, ~100 of the 1-inch class or larger.
+- `scripts/animation/efc-events.mjs` exports a day as `hail/events/v1/days/…/<date>.json` (centroid,
+  class lower edge, start/end minutes from 12Z): ~20 KB/day, ~2 s/day. Mar–Jun 2025 exported (2.6 MB).
+- The hail swath animation counts swaths of the 1-inch class or larger whose **centroid** is in the area
+  ("storm swaths"), running per day; shown only when every day so far has its file (else not shown,
+  never a partial total). Many swaths on a day can be outside the Lower 48 (Mexico, Gulf, Atlantic).
+
 ## Storm records (in the repo)
 `public/data/stats/ev/{tornado|hail|wind}/<year>.json` (SPC/NCEI). Dates are CST. Tornado tracks
 are recorded start-end points joined by a straight line (labeled; real paths curve). F-scale before

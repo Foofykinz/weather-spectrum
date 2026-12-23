@@ -46,8 +46,8 @@ const DAY = 'lightning/glm/v1/days/2025/05/2025-05-15.json';
 const BINS = 'lightning/glm/v1/bins/2025/05/2025-05-15.wsgrid.gz';
 
 await test('keys: only the archive patterns (no traversal, no listing)', () => {
-  for (const k of [DAY, BINS, 'hail/mesh/v1/days/2025/05/2025-05-15.json', 'hail/mesh/v1/days/2025/05/2025-05-15.wsgrid.gz', 'manifests/glm-flash-density.json']) assert.ok(KEY_RE.test(k), k);
-  for (const k of ['', 'lightning/', '../secrets', 'lightning/glm/v1/days/2025/05/../../x.json', 'hail/mesh/v1/days/2025/05/2025-05-15.bin', 'manifests/../x.json', 'manifests/A.json', 'lightning/glm/v1/bins/2025/05/2025-05-15.json']) assert.ok(!KEY_RE.test(k), k);
+  for (const k of [DAY, BINS, 'hail/mesh/v1/days/2025/05/2025-05-15.json', 'hail/mesh/v1/days/2025/05/2025-05-15.wsgrid.gz', 'manifests/glm-flash-density.json', 'hail/events/v1/days/2025/05/2025-05-15.json']) assert.ok(KEY_RE.test(k), k);
+  for (const k of ['', 'lightning/', '../secrets', 'lightning/glm/v1/days/2025/05/../../x.json', 'hail/mesh/v1/days/2025/05/2025-05-15.bin', 'manifests/../x.json', 'manifests/A.json', 'hail/events/v1/days/2025/05/2025-05-15.wsgrid.gz', 'lightning/glm/v1/bins/2025/05/2025-05-15.json']) assert.ok(!KEY_RE.test(k), k);
 });
 
 await test('a complete day: served with its type, a week at the edge, an ETag; no Content-Encoding', async () => {

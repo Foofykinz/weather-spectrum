@@ -14,6 +14,19 @@ import { regionMask, cropFrame, mergeGaps } from './lightning.js';
 
 const DAY = 86400000;
 export const MESH_VERSION = 'v1';
+// Distinct hail swaths per day (scripts/animation/efc-events.mjs: Hail Spectrum's clustered EFC
+// swaths, read-only). Optional: a day without the file has no swath count (null), never zero.
+export const efcDayKey = (date) => {
+  const [Y, M] = date.split('-');
+  return `hail/events/v1/days/${Y}/${M}/${date}.json`;
+};
+// Swaths of at least min inches (EFC size class lower edge) whose centroid is in the area.
+export function countSwaths(rec, region, min = 1) {
+  if (!rec?.rows) return null;
+  let n = 0;
+  for (const [lon, lat, cls] of rec.rows) if (cls >= min && (!region?.contains || region.contains(lon, lat))) n++;
+  return n;
+}
 export const meshKeys = (date, v = MESH_VERSION) => {
   const [Y, M] = date.split('-');
   return { day: `hail/mesh/${v}/days/${Y}/${M}/${date}.json`, grid: `hail/mesh/${v}/days/${Y}/${M}/${date}.wsgrid.gz` };
@@ -36,13 +49,14 @@ export async function loadMesh({ from, to, region, base = archiveBase(), signal,
       const k = meshKeys(dates[i]);
       const rec = await getArchive(`${base}/${k.day}`, { kind: 'json', ...opts });
       const bytes = rec ? await getArchive(`${base}/${k.grid}`, { kind: 'grid', ...opts }) : null;
-      got[i] = { date: dates[i], rec, bytes };
+      const ev = rec ? await getArchive(`${base}/${efcDayKey(dates[i])}`, { kind: 'json', ...opts }).catch((e) => { if (signal?.aborted) throw e; return null; }) : null; // optional: unavailable is null, not 0
+      got[i] = { date: dates[i], rec, bytes, ev };
       onProgress?.(++done, n, `radar hail, ${dates[i]}`);
     }
   }));
   const frames = [], area1 = [], area2 = [], days = [], gaps = [];
   let header0 = null;
-  for (const { date, rec, bytes } of got) {
+  for (const { date, rec, bytes, ev } of got) {
     const t0 = Date.parse(`${date}T12:00:00Z`), t1 = t0 + DAY;
     if (!rec || !bytes) {
       days.push({ date, t0, t1, missing: true, km2GE1in: null, peakMm: null });
@@ -63,7 +77,7 @@ export async function loadMesh({ from, to, region, base = archiveBase(), signal,
     for (const v of a1.val) km1 += v / 10;
     for (const v of mx.val) if (v > peak) peak = v;
     const missingHours = h.hoursMissing?.length || 0;
-    days.push({ date, t0, t1, missing: false, km2GE1in: km1, peakMm: peak / 10, hoursAvailable: h.hoursAvailable?.length ?? null, missingHours });
+    days.push({ date, t0, t1, missing: false, km2GE1in: km1, peakMm: peak / 10, hoursAvailable: h.hoursAvailable?.length ?? null, missingHours, swaths1: countSwaths(ev, region, 1) });
     if (missingHours) gaps.push({ from: t0, to: t1, why: `${missingHours} radar hour${missingHours === 1 ? '' : 's'} missing`, coverage: (24 - missingHours) / 24 });
   }
   return {
