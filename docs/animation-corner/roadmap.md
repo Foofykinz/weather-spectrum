@@ -27,11 +27,20 @@ Status keys: **done** (built + tested), **partial**, **next**, **later**, **bloc
 | T1 | Tornado tracks accumulation + EF category reveal (Kansas default) | done |
 | R1 | Hail / wind report accumulation templates (day-resolution; reports have no time of day) | done |
 | H1 | MESH hail-day derived archive from Hail Spectrum daily fields (read-only) + hail swath accumulation (coverage, max size, hail days, repeat impacts) | done (Mar–Jun 2025 derived; distinct-event counts: later) |
-| G1 | Visual presets (4-6, done well) | partial (5 presets; per-preset screenshots next) |
+| R2 | Hail by size reveal; significant hail / wind; smallest-report filter | done |
+| G1 | Visual presets (4-6, done well) | done (5 presets, reviewed from renders) |
 
 ## P3 — Advanced
-Warning evolution (reuse Outbreak Replay), racing bars / rankings, milestones/annotations,
-year comparisons, archive Worker + D1 registry (local only), scheduled ingestion.
+| # | Milestone | Status |
+|---|---|---|
+| W1 | Warning evolution | done as links to Outbreak Replay + time-frame warning map (no second warning system) |
+| M1 | Highlights / milestones (deterministic, scoped, optional) | done |
+| I1 | Archive Worker + D1 registry + uploader (local) | done (remote: needs approval) |
+| L4 | Daily lightning rollup (ranges past 62 days) | next |
+| H2 | Distinct hail events from Hail Spectrum EFC swaths (read-only) | next |
+| C1 | Racing bars / state and county rankings | later |
+| C2 | Year-versus-year comparisons | later |
+| S1 | Scheduled daily GLM ingest (cron Worker or local task) | later (design in infrastructure.md) |
 
 ## P4 — Refinement
 Performance passes, mobile, accessibility, cost model, provisioning scripts, docs.

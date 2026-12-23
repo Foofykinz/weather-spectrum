@@ -32,3 +32,21 @@ READ ONLY (user permission 2026-12-23). Never write, migrate or deploy there.
   columns; tests now check every template in every shape for overlap/out-of-frame.
 - Tests: `node scripts/test-animation.mjs` 25/25; `node scripts/e2e/animation.mjs <scratch>` 33/33
   (incl. a real 1080p30 MP4: 316/315 frames, frames match preview within 1%).
+
+## 2026-12-23 (later)
+- Committed locally: 822593e (Animation Corner), f72f99c (archive Worker, D1 registry, uploader),
+  cb6b554 (docs, 62-day lightning limit), a25dafe (templates, filter, highlights).
+- Presets reviewed from renders (5 looks on lightning 16:9): all legible; Modern broadcast's
+  condensed axis labels are the smallest but readable at 1080p.
+- New templates: Hail reports by size (reveal generalized beyond tornadoes), Significant hail
+  (≥ 2 in), Significant wind (≥ 65 kt / 75 mph). Panel: smallest report / weakest rating filter.
+- Warning evolution: the Animation Corner home section links Outbreak Replay and the time-frame
+  warning map (same engine and rules) rather than a second warning system.
+- Highlights (`milestones.js`): busiest day, largest/strongest, first significant, longest track,
+  round counts; deterministic, one at a time, scoped, never "record"; switch in the panel.
+- Fixed from renders: "4.0 in" for a 4-inch stone; long category labels ran into bars; the square
+  and portrait shade's top edge crossed the map; "Lower 48 states hail reports" style titles
+  (`wherePhrase`).
+- Skill: `.claude/skills/animation-corner/SKILL.md`.
+- Tests: test-animation 33/33; e2e animation 33/33, studio-home 50/50, stats-events 17/17;
+  all 22 unit suites pass.
