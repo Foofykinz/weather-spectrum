@@ -27,8 +27,8 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, COVERAGE_SQL, inCoverage, efcDayRecord, EFC_EVENTS_VERSION } from '../../src/studio/animation/archive/efcDay.js';
-export { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, COVERAGE_SQL, inCoverage, EFC_EVENTS_VERSION };
+import { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, readEfcDay, inline, EFC_FIRST_DAY, EFC_EVENTS_VERSION } from '../../src/studio/animation/archive/efcDay.js';
+export { classOf, CLASS_OF_MAX, efcKey, selectFor, assertReadOnly, rowsToDay, EFC_FIRST_DAY, EFC_EVENTS_VERSION };
 
 const run = promisify(execFile);
 const DB = 'hail-spectrum-storm-notifications';
@@ -58,22 +58,19 @@ async function main() {
   const d0 = Date.parse(`${o.start}T00:00:00Z`), d1 = Date.parse(`${o.end}T00:00:00Z`);
   const n = Math.round((d1 - d0) / DAY) + 1;
   if (!(n >= 1 && n <= 400)) throw new Error('Choose 1 to 400 days.');
-  const [cov] = await query(COVERAGE_SQL);
-  console.log(`Hail Spectrum's EFC swaths cover ${cov?.first} to ${cov?.last}`);
   for (let i = 0; i < n; i++) {
     const date = new Date(d0 + i * DAY).toISOString().slice(0, 10);
     const file = join(o.out, efcKey(date));
-    if (!inCoverage(date, cov)) {
-      console.log(`${date}: outside the table's coverage, not written (unknown, not zero)`);
-      continue;
-    }
     if (existsSync(file) && !o.force) {
       console.log(`${date}: already done`);
       continue;
     }
     const t = Date.now();
-    const results = await query(selectFor(date));
-    const rec = efcDayRecord(date, results, cov);
+    const rec = await readEfcDay(date, (sql, d) => query(inline(sql, d)));
+    if (!rec) {
+      console.log(`${date}: outside the table's coverage, not written (unknown, not zero)`);
+      continue;
+    }
     const rows = rec.rows;
     await mkdir(dirname(file), { recursive: true });
     await writeFile(`${file}.tmp`, JSON.stringify(rec));

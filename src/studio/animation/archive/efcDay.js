@@ -40,11 +40,28 @@ export function selectFor(date) {
   return DAY_SQL.replace('?', `'${date}'`);
 }
 
-// The days the table covers (first and last convective day with NCEI EFC swaths). A day outside
-// is never answered: no data means "not known", where an empty day inside would claim zero storms.
-export const COVERAGE_SQL = "SELECT MIN(convective_day) AS first, MAX(convective_day) AS last FROM hail_swaths WHERE source_dataset = 'NCEI_EFC'";
-export function inCoverage(date, cov) {
-  return !!cov?.first && !!cov?.last && date >= cov.first && date <= cov.last;
+// Which days the table covers. A day outside is never answered: no data means "not known", where
+// an empty day inside would claim zero storms.
+//   - first: the start of Hail Spectrum's NCEI EFC backfill (verified 2026-12-23: MIN = 2020-10-14).
+//     Fixed, because asking MIN/MAX reads all ~1 M rows (~1 s): run concurrently it overloaded
+//     Hail Spectrum's database on 2026-12-23. Never ask it again.
+//   - the end: an empty day is inside only if a later EFC swath day exists. That check runs only for
+//     empty days and walks the convective_day index (1 row read, < 1 ms, measured); INDEXED BY
+//     because source_dataset has no index and the planner otherwise scans the table.
+export const EFC_FIRST_DAY = '2020-10-14';
+export const AFTER_SQL = "SELECT 1 AS hit FROM hail_swaths INDEXED BY idx_hail_swaths_convective_day WHERE convective_day >= ? AND source_dataset = 'NCEI_EFC' LIMIT 1";
+const DATE_RE = /^\d{4}-\d\d-\d\d$/;
+// Inline a validated date for wrangler's --command (the Worker binds it instead).
+export function inline(sql, date) {
+  if (!DATE_RE.test(date)) throw new Error(`Bad date ${date}`);
+  return sql.replace('?', `'${date}'`);
+}
+// One day, read with select(sql, date) -> rows. null = outside the table (unknown, never zero).
+export async function readEfcDay(date, select, generated = new Date().toISOString()) {
+  if (!DATE_RE.test(date) || date < EFC_FIRST_DAY) return null;
+  const rows = await select(DAY_SQL, date);
+  if (!rows.length && !(await select(AFTER_SQL, date)).length) return null;
+  return efcDayRecord(date, rows, { first: EFC_FIRST_DAY }, generated);
 }
 
 // Only ever a single SELECT (Hail Spectrum's production database is read only to us).
@@ -70,7 +87,7 @@ export function rowsToDay(date, results) {
   return { rows, unclassified };
 }
 
-export function efcDayRecord(date, results, cov, generated = new Date().toISOString()) {
+export function efcDayRecord(date, results, cov = { first: EFC_FIRST_DAY }, generated = new Date().toISOString()) {
   const { rows, unclassified } = rowsToDay(date, results);
   return {
     format: 'ws-hail-swath-days',
@@ -79,8 +96,8 @@ export function efcDayRecord(date, results, cov, generated = new Date().toISOStr
     source: EFC_SOURCE,
     processing: EFC_PROCESSING,
     generated,
-    coverage: { first: cov.first, last: cov.last },
-    // Inside the table's coverage (callers check), an empty day is a real zero.
+    coverage: { first: cov.first },
+    // Inside the table's coverage (readEfcDay checks), an empty day is a real zero.
     complete: true,
     unclassified,
     rows,

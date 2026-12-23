@@ -19,7 +19,8 @@ import { loadEventRecords } from '../src/studio/animation/products/events.js';
 import { createEventsView } from '../src/studio/animation/products/eventsView.js';
 import { createAnimation } from '../src/studio/animation/controller.js';
 import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/studio/animation/milestones.js';
-import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor, inCoverage, COVERAGE_SQL } from './animation/efc-events.mjs';
+import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor } from './animation/efc-events.mjs';
+import { readEfcDay, AFTER_SQL, DAY_SQL, EFC_FIRST_DAY } from '../src/studio/animation/archive/efcDay.js';
 import { countSwaths } from '../src/studio/animation/products/mesh.js';
 import { archiveBase, DEFAULT_ARCHIVE, hailBase, DEFAULT_HAIL } from '../src/studio/animation/archive/fetch.js';
 import { buildMonth, dayFromBins, dailyKeys, monthsBetween, dayCoverage } from '../src/studio/animation/archive/glmDaily.js';
@@ -434,11 +435,28 @@ await test('lightning daily: the builder sums days exactly, skips unchanged mont
     rmSync(out, { recursive: true, force: true });
   }
 });
-await test('EFC export: days outside the table are not written (unknown, never zero storms)', () => {
-  const cov = { first: '2020-10-14', last: '2026-09-13' };
-  assert(inCoverage('2024-05-20', cov) && inCoverage('2020-10-14', cov) && inCoverage('2026-09-13', cov));
-  assert(!inCoverage('2026-09-14', cov) && !inCoverage('2020-10-13', cov) && !inCoverage('2024-05-20', null));
-  eq(assertReadOnly(COVERAGE_SQL), COVERAGE_SQL, 'the coverage query is a single SELECT');
+await test('EFC days: outside the table is unknown (never zero storms), and the table is never scanned', async () => {
+  const asked = [];
+  const table = { '2024-05-20': [{ centroid_lon: -97, centroid_lat: 38, max_hail_in: 1.49, start_utc: null, end_utc: null }] };
+  const last = '2026-09-13';
+  const select = async (sql, d) => {
+    asked.push(sql);
+    if (sql === DAY_SQL) return table[d] || [];
+    if (sql === AFTER_SQL) return d <= last ? [{ hit: 1 }] : [];
+    throw new Error('unexpected query');
+  };
+  eq((await readEfcDay('2024-05-20', select)).rows.length, 1);
+  const quiet = await readEfcDay('2024-01-03', select);
+  eq(quiet.rows.length, 0, 'an empty day inside the table is a real zero');
+  eq(await readEfcDay('2026-09-20', select), null, 'after the table: unknown');
+  const before = asked.length;
+  eq(await readEfcDay('2019-06-01', select), null, 'before the backfill: unknown, and no query sent');
+  eq(asked.length, before);
+  assert(asked.every((q) => !/MIN\(|MAX\(|COUNT\(/.test(q)), 'no aggregate over the table');
+  eq(asked.filter((q) => q === AFTER_SQL).length, 2, 'the later-day check only for the two empty days');
+  assert(/INDEXED BY idx_hail_swaths_convective_day/.test(AFTER_SQL) && /LIMIT 1$/.test(AFTER_SQL));
+  eq(assertReadOnly(AFTER_SQL), AFTER_SQL);
+  eq(EFC_FIRST_DAY, '2020-10-14');
 });
 await test('lightning: gaps merge only when adjacent and alike', () => {
   const g = mergeGaps([{ from: 0, to: 10, why: 'a' }, { from: 10, to: 20, why: 'a' }, { from: 20, to: 30, why: 'b' }]);

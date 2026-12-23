@@ -145,8 +145,8 @@ try {
     const credit = await b.eval(`__studio.video.parts.replay.credit()`);
     ok(`the credit names the satellites and the grid: "${credit.slice(0, 90)}..."`, /GOES-19/.test(credit) && /5 km equal-area/.test(credit));
     // A day not in the archive: reported, not drawn as zero.
-    await setDate('To', '2025-05-23');
-    await b.waitFor(`document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok' && __studio.comp().anim?.data?.to === '2025-05-23'`, 120000).catch(() => {});
+    await setDate('To', '2025-06-03');
+    await b.waitFor(`document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok' && __studio.comp().anim?.data?.to === '2025-06-03'`, 120000).catch(() => {});
     await b.sleep(800);
     const LG = await b.eval(`__studio.video.duration`);
     const cov = await words('Data note', LG - 5.6);

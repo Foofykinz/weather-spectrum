@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deflateSync, gunzipSync } from 'node:zlib';
-import worker, { readOnlySource, ROUTE_RE, CACHE, isLive, resetCoverage, resetRecent } from '../src/index.js';
+import worker, { readOnlySource, ROUTE_RE, CACHE, isLive, resetCoverage, resetRecent, DB_SLOTS, setOverloadWait } from '../src/index.js';
 import { crc32, MESH_BANDS, MESH_BAND_ROWS, MESH_COLS } from '../../src/studio/animation/archive/meshDay.js';
 import { openGrid } from '../../src/studio/animation/archive/sparse.js';
 import { loadMesh } from '../../src/studio/animation/products/mesh.js';
@@ -49,11 +49,13 @@ function fakeField() {
 const FIELD = fakeField();
 const HOURS = Array.from({ length: 24 }, (_, h) => `h${h}`);
 
-function fakeEnv({ days = { '2024-05-20': { hoursAvailable: HOURS, hoursMissing: [] } }, swaths = {}, cov = { first: '2020-10-14', last: '2026-09-13' }, r2Fails = false } = {}) {
+function fakeEnv({ days = { '2024-05-20': { hoursAvailable: HOURS, hoursMissing: [] } }, swaths = {}, cov = { first: '2020-10-14', last: '2026-09-13' }, r2Fails = false, slow = 0, overloads = 0 } = {}) {
   const calls = [];
+  let env;
   const obj = (body) => ({ text: async () => (typeof body === 'string' ? body : ''), arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) });
-  return {
+  return (env = {
     calls,
+    overloads,
     ALLOWED_ORIGINS: 'https://theweatherspectrum.com',
     HAIL_SOURCE: {
       async get(key) {
@@ -81,7 +83,13 @@ function fakeEnv({ days = { '2024-05-20': { hoursAvailable: HOURS, hoursMissing:
             return st;
           },
           async all() {
-            if (/MIN\(convective_day\)/.test(sql)) return { results: [cov], meta: {} };
+            if (/MIN\(|MAX\(|COUNT\(/.test(sql)) throw new Error('a table scan must never be sent');
+            if (env.overloads-- > 0) throw new Error('D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.');
+            env.live = (env.live || 0) + 1;
+            env.peak = Math.max(env.peak || 0, env.live);
+            await new Promise((r) => setTimeout(r, slow));
+            env.live--;
+            if (/SELECT 1 AS hit/.test(sql)) return { results: st.binds[0] <= cov.last ? [{ hit: 1 }] : [], meta: {} };
             return { results: swaths[st.binds[0]] || [], meta: {} };
           },
           run() {
@@ -97,7 +105,7 @@ function fakeEnv({ days = { '2024-05-20': { hoursAvailable: HOURS, hoursMissing:
         throw new Error('batch must never be called');
       },
     },
-  };
+  });
 }
 const ctx = { waitUntil() {} };
 const get = (env, path, origin = 'https://theweatherspectrum.com') => worker.fetch(new Request(`https://hail.test${path}`, { headers: origin ? { Origin: origin } : {} }), env, ctx);
@@ -183,8 +191,28 @@ await test('storm swaths: inside the table, rows (an empty day is a real zero); 
   const out = await get(env, '/v1/hail/events/v1/days/2026/10/2026-10-01.json');
   assert.equal(out.status, 404, 'after the table ends: unknown, not zero storms');
   const sqls = env.calls.filter(([k]) => k === 'sql').map(([, s]) => s);
-  assert.equal(sqls.filter((s) => /MIN\(convective_day\)/.test(s)).length, 1, 'coverage asked once, then remembered');
+  assert.equal(sqls.filter((s) => /SELECT 1 AS hit/.test(s)).length, 2, 'the later-day check only for the two empty days');
   assert.ok(sqls.every((s) => /^SELECT /.test(s)));
+});
+
+await test("a burst of new days never has more than DB_SLOTS queries on Hail Spectrum's database at once", async () => {
+  resetRecent();
+  const env = fakeEnv({ slow: 30 });
+  await Promise.all(Array.from({ length: 12 }, (_, i) => get(env, `/v1/hail/events/v1/days/2023/03/2023-03-${String(i + 1).padStart(2, '0')}.json`)));
+  assert.ok(env.peak <= DB_SLOTS, `peak ${env.peak}`);
+  assert.ok(env.peak >= 1);
+});
+
+await test('a busy database ("overloaded") is retried, then a 503 with Retry-After; other errors are not retried', async () => {
+  setOverloadWait(5);
+  resetRecent();
+  const ok = await get(fakeEnv({ overloads: 2 }), '/v1/hail/events/v1/days/2023/05/2023-05-01.json');
+  assert.equal(ok.status, 200, 'two overloads, then it answers');
+  resetRecent();
+  const busy = await get(fakeEnv({ overloads: 5 }), '/v1/hail/events/v1/days/2023/05/2023-05-02.json');
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get('Retry-After'), '5');
+  setOverloadWait(1000);
 });
 
 await test('routes, dates, methods and origins are checked', async () => {

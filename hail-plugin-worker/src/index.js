@@ -20,10 +20,13 @@
 // (within MESH_LIVE_DAYS of today, as Hail Spectrum defines it) or missing hours for 10 minutes.
 // Missing is never zero: a day Hail Spectrum doesn't have is a 404; a day outside the swath
 // table's coverage is a 404 (unknown), never an empty day; a read failure is a 503, never cached.
+// Load on Hail Spectrum's database (shared with hailspectrum.com): one indexed query per new swath
+// day (~2,800 rows read, ~9 ms), plus a 1-row index check for days with no swaths; at most
+// DB_SLOTS at a time per isolate; never a table scan (see efcDay.js on why MIN/MAX is gone).
 
 import { deriveMeshDay, meshHeader, meshRecord, MESH_SOURCE_PREFIX } from '../../src/studio/animation/archive/meshDay.js';
 import { packGrid } from '../../src/studio/animation/archive/sparse.js';
-import { DAY_SQL, COVERAGE_SQL, assertReadOnly, inCoverage, efcDayRecord } from '../../src/studio/animation/archive/efcDay.js';
+import { assertReadOnly, readEfcDay } from '../../src/studio/animation/archive/efcDay.js';
 
 export const MESH_LIVE_DAYS = 2; // Hail Spectrum workers/cache-refresher/src/swaths.js
 export const ROUTE_RE = /^\/v1\/hail\/(mesh\/v1\/days\/(\d{4})\/(\d{2})\/(\d{4}-\d{2}-\d{2})\.(json|wsgrid\.gz)|events\/v1\/days\/(\d{4})\/(\d{2})\/(\d{4}-\d{2}-\d{2})\.json)$/;
@@ -42,13 +45,42 @@ export function readOnlySource(env) {
       return env.HAIL_SOURCE.get(key);
     },
     async select(sql, ...binds) {
+      // D1 answers "overloaded" when the database (shared with hailspectrum.com) is busy: wait and
+      // try again, twice at most, without holding a slot while waiting. Anything else fails at once.
+      for (let k = 0; ; k++) {
+        await dbSlot();
+        try {
+          return await selectNow(sql, binds);
+        } catch (e) {
+          if (k >= 2 || !/overloaded|too many resources/i.test(String(e?.message || e))) throw e;
+        } finally {
+          dbFree();
+        }
+        await new Promise((r) => setTimeout(r, OVERLOAD_WAIT_MS * (k + 1) * (0.5 + Math.random())));
+      }
+    },
+  };
+  async function selectNow(sql, binds) {
       const st = env.HAIL_DB.prepare(assertReadOnly(sql));
       const res = await (binds.length ? st.bind(...binds) : st).all();
       if (res?.meta?.changes || res?.meta?.rows_written || res?.meta?.changed_db) throw new Error('D1 reported a write: refusing the answer.');
       return res?.results || [];
-    },
-  };
+  }
 }
+
+// At most DB_SLOTS queries at a time per isolate: a burst of new days queues here instead of
+// arriving at Hail Spectrum's database all at once (it is shared with hailspectrum.com).
+export const DB_SLOTS = 2;
+export let OVERLOAD_WAIT_MS = 1000;
+export const setOverloadWait = (ms) => (OVERLOAD_WAIT_MS = ms);
+let busy = 0;
+const waiting = [];
+const dbSlot = () => (busy < DB_SLOTS ? (busy++, Promise.resolve()) : new Promise((r) => waiting.push(r)));
+const dbFree = () => {
+  const next = waiting.shift();
+  if (next) next();
+  else busy--;
+};
 
 const origins = (env) => (env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean) : DEFAULT_ORIGINS);
 export function corsFor(request, env) {
@@ -56,7 +88,7 @@ export function corsFor(request, env) {
   if (!o || !origins(env).includes(o)) return {};
   return { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
 }
-const errorRes = (status, message, cors) => new Response(JSON.stringify({ error: message }), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+const errorRes = (status, message, cors) => new Response(JSON.stringify({ error: message }), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '5' } : {}) } });
 
 export const isLive = (date, now = Date.now()) => Date.parse(`${date}T00:00:00Z`) >= Date.parse(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z') - MESH_LIVE_DAYS * 86400000;
 
@@ -83,22 +115,15 @@ export async function meshDay(src, date, { now = Date.now(), generated = new Dat
   return { json: JSON.stringify(rec), grid, final };
 }
 
-// The swath table's coverage, remembered by this isolate for an hour.
-let coverage = null;
-async function coverageOf(src, now = Date.now()) {
-  if (coverage && now - coverage.at < 3600000) return coverage.value;
-  const [row] = await src.select(COVERAGE_SQL);
-  coverage = { at: now, value: row || null };
-  return coverage.value;
-}
-export const resetCoverage = () => (coverage = null);
-
+// Hail Spectrum adds EFC days months after the fact (NCEI's lag), so a day in the last 120 days
+// may still gain swaths: cached briefly. Older days are final.
+export const SWATH_SETTLED_DAYS = 120;
 export async function swathDay(src, date, { now = Date.now() } = {}) {
-  const cov = await coverageOf(src, now);
-  if (!inCoverage(date, cov)) return null;
-  const rows = await src.select(DAY_SQL, date);
-  return { json: JSON.stringify(efcDayRecord(date, rows, cov, new Date(now).toISOString())), final: !isLive(date, now) && date < cov.last };
+  const rec = await readEfcDay(date, (sql, d) => src.select(sql, d), new Date(now).toISOString());
+  if (!rec) return null;
+  return { json: JSON.stringify(rec), final: Date.parse(`${date}T00:00:00Z`) < now - SWATH_SETTLED_DAYS * 86400000 };
 }
+export const resetCoverage = () => {};
 
 // Several requests for one uncached day in one isolate share one computation, and the isolate
 // keeps the last RECENT_MAX answers (about 25 KB each: ~3 MB) so a day's .json and .wsgrid.gz,
