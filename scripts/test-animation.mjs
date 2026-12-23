@@ -21,6 +21,7 @@ import { createAnimation } from '../src/studio/animation/controller.js';
 import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/studio/animation/milestones.js';
 import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor } from './animation/efc-events.mjs';
 import { countSwaths } from '../src/studio/animation/products/mesh.js';
+import { archiveBase, DEFAULT_ARCHIVE } from '../src/studio/animation/archive/fetch.js';
 import { assertTarget, gapsOf as uploadGaps, registrySql, DATASETS } from './animation/archive-upload.mjs';
 
 let passed = 0;
@@ -570,6 +571,14 @@ await test('uploader: missing bins and hours become gaps (never zero), SQL has n
   const sql = registrySql(DATASETS.glm, [{ day: '2025-05-16', metaKey: 'a', dataKey: 'b', dataBytes: 9, sha: 'x', header, rec: { complete: false, flashes: 5, filesExpected: 10, filesPresent: 9, processing: 'p', generated: 'g', product: 'goes-glm-flash-density' } }], { host: 'h', at: 't', args: {} });
   assert(!/BEGIN|COMMIT/.test(sql) && /coverage_gaps/.test(sql) && /ON CONFLICT/.test(sql), 'sql shape');
   assert(/'G18: 2 of 30 files missing upstream'/.test(sql), 'gap row');
+});
+
+await test('archive address: production reads the deployed Worker; dev and test builds read /archive', () => {
+  eq(archiveBase({ PROD: true }), DEFAULT_ARCHIVE);
+  eq(archiveBase({ PROD: true, VITE_E2E: '1' }), '/archive');
+  eq(archiveBase({ DEV: true }), '/archive');
+  eq(archiveBase({ PROD: true, VITE_ARCHIVE_URL: 'http://127.0.0.1:8787/v1' }), 'http://127.0.0.1:8787/v1');
+  assert(/^https:\/\/.+\/v1$/.test(DEFAULT_ARCHIVE));
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

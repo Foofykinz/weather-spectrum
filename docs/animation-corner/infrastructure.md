@@ -12,12 +12,19 @@ Verified in the Cloudflare account (wrangler, read-only listing) vs. this repo's
 | KV `SENT_ALERTS` | `cloudflare-worker/wrangler.toml` | no |
 | Workers: notifications, data gateway, GLM | this repo | no change |
 
-**New, in the repo only (not provisioned, not deployed):**
+**New, provisioned and deployed with the owner's approval on 2026-12-23:**
+- Worker `weather-spectrum-archive` at `https://weather-spectrum-archive.alysonwalters22.workers.dev/v1`
+  (a production build reads it by default: `DEFAULT_ARCHIVE` in `src/studio/animation/archive/fetch.js`).
+- R2 bucket `weather-spectrum-archive`: GLM 2025-05-15..21, MESH and EFC swath days 2025-03-01..06-30.
+- D1 `weather-spectrum-archive-registry` (id c5deadac-…, created in region WEUR, which is
+  wrangler's default and harmless here: the Worker never queries it), migrations 0001 and 0002 applied.
+
+Details:
 - `archive-worker/`: read-only delivery of the processed archive from R2 bucket
   `weather-spectrum-archive` (edge-cached; CORS allowlist; no database query per request).
 - `archive-worker/migrations/0001_registry.sql`: D1 `weather-spectrum-archive-registry`
   (datasets, versions, per-day partitions, coverage gaps, daily stats, jobs, checkpoints, failures).
-  Applied to a **local** D1 only.
+  Applied locally and remotely.
 
 Why one new bucket and one registry, not one per product: both datasets share the grid, the key
 scheme and the delivery Worker; later products (rain, snow, fire) are new key prefixes, not new

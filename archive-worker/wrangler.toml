@@ -1,8 +1,8 @@
 # Weather Spectrum historical archive (Animation Corner): read-only delivery of
-# processed lightning and hail days from R2. NOT provisioned or deployed yet:
-# see docs/animation-corner/infrastructure.md ("Production steps") and
-# scripts/animation/provision.mjs, which prints the commands and runs them
-# only with --execute (after approval).
+# processed lightning and hail days from R2. Provisioned and deployed with the
+# owner's approval on 2026-12-23 (https://weather-spectrum-archive.alysonwalters22.workers.dev).
+# Later deploys and uploads still need approval: see docs/animation-corner/infrastructure.md
+# ("Production steps") and scripts/animation/provision.mjs.
 name = "weather-spectrum-archive"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
@@ -22,5 +22,5 @@ bucket_name = "weather-spectrum-archive"
 [[d1_databases]]
 binding = "REGISTRY"
 database_name = "weather-spectrum-archive-registry"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "c5deadac-00be-4bf1-94fd-13c214f25876"
 migrations_dir = "migrations"

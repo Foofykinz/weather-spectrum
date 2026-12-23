@@ -22,9 +22,13 @@ function remember(url, v, size) {
   }
 }
 
-export function archiveBase() {
-  const env = typeof import.meta !== 'undefined' ? import.meta.env : null;
-  return (env && env.VITE_ARCHIVE_URL) || '/archive';
+// The deployed archive Worker (archive-worker/, deployed 2026-12-23). A production build reads it;
+// development and test builds (VITE_E2E) read /archive from the dev/preview server, so tests never
+// depend on the live archive. VITE_ARCHIVE_URL overrides both.
+export const DEFAULT_ARCHIVE = 'https://weather-spectrum-archive.alysonwalters22.workers.dev/v1';
+export function archiveBase(e = (typeof import.meta !== 'undefined' && import.meta.env) || {}) {
+  if (e.VITE_ARCHIVE_URL) return e.VITE_ARCHIVE_URL;
+  return e.PROD && !e.VITE_E2E ? DEFAULT_ARCHIVE : '/archive';
 }
 
 export async function gunzip(bytes) {
