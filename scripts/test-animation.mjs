@@ -15,6 +15,7 @@ import { ANIM_TEMPLATES, defaultSpec } from '../src/studio/animation/templates.j
 import { phasesOf, DEFAULT_PLAYBACK } from '../src/studio/animation/controller.js';
 import { createMeshView } from '../src/studio/animation/products/meshView.js';
 import { SIZES } from '../src/studio/composition/document.js';
+import { assertTarget, gapsOf as uploadGaps, registrySql, DATASETS } from './animation/archive-upload.mjs';
 
 let passed = 0;
 const failures = [];
@@ -408,6 +409,27 @@ await test('mesh view: a full-size grid (1.4 million cells) builds without sprea
   const v = createMeshView(data, { data: { measure: 'max' }, playback: DEFAULT_PLAYBACK });
   assert(v && typeof v.words === 'function');
   v.dispose?.();
+});
+
+// ── archive uploader (scripts/animation/archive-upload.mjs) ───────────────
+await test("uploader: refuses Hail Spectrum's storage and anything not allowlisted", () => {
+  const throws = (f) => { try { f(); } catch { return true; } return false; };
+  assert(throws(() => assertTarget('hail-spectrum-hail-swaths', 'weather-spectrum-archive-registry')), 'hail bucket refused');
+  assert(throws(() => assertTarget('weather-spectrum-archive', 'hail-spectrum-storm-notifications')), 'hail database refused');
+  assert(throws(() => assertTarget('some-other-bucket', 'weather-spectrum-archive-registry')), 'unknown bucket refused');
+  assertTarget('weather-spectrum-archive', 'weather-spectrum-archive-registry');
+});
+await test('uploader: missing bins and hours become gaps (never zero), SQL has no own transaction', () => {
+  const header = { start: '2025-05-16T00:00:00Z', binMinutes: 10, expectedFilesPerBin: 30, coverage: { G19: Array(144).fill(30), G18: Array(144).fill(30).map((v, i) => (i === 74 ? 28 : v)) } };
+  const g = uploadGaps({ binMinutes: 10 }, '2025-05-16', header);
+  eq(g.length, 1);
+  eq(g[0].from, '2025-05-16T12:20:00Z');
+  assert(/G18: 2 of 30/.test(g[0].reason));
+  const m = uploadGaps({ hoursMissing: [3] }, '2025-05-16');
+  eq(m[0].from, '2025-05-16T15:00:00Z', 'MESH hour index from 12Z');
+  const sql = registrySql(DATASETS.glm, [{ day: '2025-05-16', metaKey: 'a', dataKey: 'b', dataBytes: 9, sha: 'x', header, rec: { complete: false, flashes: 5, filesExpected: 10, filesPresent: 9, processing: 'p', generated: 'g', product: 'goes-glm-flash-density' } }], { host: 'h', at: 't', args: {} });
+  assert(!/BEGIN|COMMIT/.test(sql) && /coverage_gaps/.test(sql) && /ON CONFLICT/.test(sql), 'sql shape');
+  assert(/'G18: 2 of 30 files missing upstream'/.test(sql), 'gap row');
 });
 
 console.log(`${passed} passed, ${failures.length} failed`);

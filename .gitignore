@@ -29,3 +29,7 @@ scripts/corpus/.cache/
 
 # Animation Corner local historical archive (mirrors R2 layout; regenerate with scripts/animation/*)
 /archive/
+
+# Archive Worker local state (wrangler dev / --local uploads)
+archive-worker/.wrangler/
+archive-worker/node_modules/

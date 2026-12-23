@@ -45,6 +45,7 @@ const UNIT = [
   ['test-corpus', ['scripts/test-corpus.mjs', ...(has('--net-corpus') ? ['--net'] : [])]],
   ['worker', ['cloudflare-worker/test/admin.test.mjs']],
   ['glm-worker', ['glm-worker/test/run.test.mjs']],
+  ['archive-worker', ['archive-worker/test/run.test.mjs']],
   ['gateway', ['gateway-worker/test/gateway.test.mjs']],
 ];
 // [name, needs the internet]

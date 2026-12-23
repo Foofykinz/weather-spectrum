@@ -1,0 +1,15 @@
+{
+  "name": "weather-spectrum-archive",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Read-only delivery of Weather Spectrum's processed historical archive (Animation Corner) from R2, edge-cached.",
+  "scripts": {
+    "test": "node test/run.test.mjs",
+    "dev": "wrangler dev --local --port 8787",
+    "migrate:local": "wrangler d1 migrations apply weather-spectrum-archive-registry --local"
+  },
+  "devDependencies": {
+    "wrangler": "4.59.2"
+  }
+}

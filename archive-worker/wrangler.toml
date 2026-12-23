@@ -1,0 +1,26 @@
+# Weather Spectrum historical archive (Animation Corner): read-only delivery of
+# processed lightning and hail days from R2. NOT provisioned or deployed yet:
+# see docs/animation-corner/infrastructure.md ("Production steps") and
+# scripts/animation/provision.mjs, which prints the commands and runs them
+# only with --execute (after approval).
+name = "weather-spectrum-archive"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://theweatherspectrum.com,https://www.theweatherspectrum.com,http://localhost:5173,http://127.0.0.1:5199,http://localhost:5199"
+
+# The processed archive (written only by scripts/animation/archive-upload.mjs).
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "weather-spectrum-archive"
+
+# The ingestion registry (datasets, partitions, coverage gaps, jobs, failures).
+# The Worker does not query it (deterministic keys + cached manifests suffice);
+# it is bound here so `wrangler d1 migrations apply` finds it. Fill database_id
+# after `wrangler d1 create weather-spectrum-archive-registry`.
+[[d1_databases]]
+binding = "REGISTRY"
+database_name = "weather-spectrum-archive-registry"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
