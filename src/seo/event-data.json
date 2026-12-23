@@ -1247,5 +1247,101 @@
     "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KTSA&phenomena=TO&significance=W&eventid=0072"
    }
   ]
+ },
+ "evadale-buna-tornado-2026": {
+  "warnings": [
+   {
+    "phen": "SV",
+    "etn": 133,
+    "issued": "2026-12-23T00:13:00Z",
+    "expires": "2026-12-23T01:00:00Z",
+    "first": "At 613 PM CST, a severe thunderstorm was located over Lumberton, moving east at 50 mph.",
+    "tags": {
+     "tornado": null,
+     "emergency": false
+    },
+    "counties": [
+     "Hardin, TX",
+     "Beauregard, LA",
+     "Calcasieu, LA",
+     "Orange, TX",
+     "Jasper, TX",
+     "Newton, TX"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-23T00:25:00Z",
+      "line": "SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 7 PM CST FOR SOUTHWESTERN BEAUREGARD AND WEST CENTRAL CALCASIEU PARISHES AND EAST CENTRAL HARDIN, SOUTHEASTERN JASPER, SOUTHWESTERN NEWTON AND NORTHWESTERN ORANGE COUNTIES"
+     },
+     {
+      "time": "2026-12-23T00:48:00Z",
+      "line": "SEVERE THUNDERSTORM WARNING REMAINS IN EFFECT UNTIL 7 PM CST FOR SOUTHWESTERN BEAUREGARD PARISH AND SOUTHEASTERN JASPER AND SOUTHWESTERN NEWTON COUNTIES"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KLCH&phenomena=SV&significance=W&eventid=0133"
+   },
+   {
+    "phen": "TO",
+    "etn": 38,
+    "issued": "2026-12-23T00:29:00Z",
+    "expires": "2026-12-23T01:00:00Z",
+    "first": "At 629 PM CST, a severe thunderstorm capable of producing a tornado was located over Evadale, moving northeast at 50 mph.",
+    "tags": {
+     "tornado": "RADAR INDICATED",
+     "emergency": false
+    },
+    "counties": [
+     "Hardin, TX",
+     "Jasper, TX",
+     "Beauregard, LA",
+     "Newton, TX"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-23T00:38:00Z",
+      "line": "TORNADO WARNING REMAINS IN EFFECT UNTIL 7 PM CST FOR WESTERN BEAUREGARD PARISH AND SOUTHEASTERN JASPER AND SOUTHWESTERN NEWTON COUNTIES"
+     },
+     {
+      "time": "2026-12-23T00:51:00Z",
+      "line": "TORNADO WARNING REMAINS IN EFFECT UNTIL 7 PM CST FOR SOUTHEASTERN JASPER AND SOUTHWESTERN NEWTON COUNTIES"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KLCH&phenomena=TO&significance=W&eventid=0038"
+   },
+   {
+    "phen": "TO",
+    "etn": 39,
+    "issued": "2026-12-23T00:59:00Z",
+    "expires": "2026-12-23T01:30:00Z",
+    "first": "At 659 PM CST, a confirmed and extremely dangerous tornado was located near Wrights Settlement, or 8 miles northeast of Buna, moving northeast at 40 mph.",
+    "tags": {
+     "tornado": "OBSERVED",
+     "emergency": false
+    },
+    "counties": [
+     "Beauregard, LA",
+     "Newton, TX"
+    ],
+    "updates": [
+     {
+      "time": "2026-12-23T01:05:00Z",
+      "line": "TORNADO WARNING REMAINS IN EFFECT UNTIL 730 PM CST FOR WEST CENTRAL BEAUREGARD PARISH AND SOUTHWESTERN NEWTON COUNTY"
+     },
+     {
+      "time": "2026-12-23T01:09:00Z",
+      "line": "TORNADO WARNING REMAINS IN EFFECT UNTIL 730 PM CST FOR WEST CENTRAL BEAUREGARD PARISH AND WEST CENTRAL NEWTON COUNTY"
+     },
+     {
+      "time": "2026-12-23T01:21:00Z",
+      "line": "TORNADO WARNING REMAINS IN EFFECT UNTIL 730 PM CST FOR WEST CENTRAL BEAUREGARD PARISH AND CENTRAL NEWTON COUNTY"
+     },
+     {
+      "time": "2026-12-23T01:30:00Z",
+      "line": "TORNADO WARNING WILL EXPIRE AT 730 PM CST FOR WEST CENTRAL BEAUREGARD PARISH AND CENTRAL NEWTON COUNTY"
+     }
+    ],
+    "link": "https://mesonet.agron.iastate.edu/vtec/?year=2026&wfo=KLCH&phenomena=TO&significance=W&eventid=0039"
+   }
+  ]
  }
 }

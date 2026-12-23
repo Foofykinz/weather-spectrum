@@ -35,9 +35,15 @@ function inside(geom, lon, lat) {
 
 // First line of the product's headline ("...A TORNADO WARNING REMAINS...") or
 // its "* At ..." sentence, cleaned up.
+// A headline starts a line ("HAZARD...60 mph wind" in the middle of a line isn't one). A statement
+// in several segments (a cancel for one county, then "...REMAINS IN EFFECT" for the rest) is read
+// from its segment still in effect, so the update's own words aren't lost behind the cancel.
 function headline(text) {
-  const t = text.replace(/\r/g, '');
-  const h = /\.\.\.([^\n][\s\S]*?)\.\.\.(?:\n|$)/.exec(t.split(/\n\s*\n/).slice(2).join('\n\n'));
+  let t = text.replace(/\r/g, '');
+  const segs = t.split(/\n\$\$\n/);
+  const live = segs.length > 1 && segs.find((s) => /\/O\.(CON|EXT|EXA|EXB)\./.test(s));
+  if (live && live !== segs[0]) t = `${t.split(/\n\s*\n/).slice(0, 2).join('\n\n')}\n\n${live.trim()}`;
+  const h = /(?:^|\n)\.\.\.([^\n][\s\S]*?)\.\.\.(?:\n|$)/.exec(t.split(/\n\s*\n/).slice(2).join('\n\n'));
   if (h && h[1].length < 300) return h[1].replace(/\s+/g, ' ').trim();
   const at = /\*?\s*AT (\d{3,4} [AP]M [A-Z]{3})[^\n]*(?:\n(?!\n)[^\n]*)*/i.exec(t);
   return at ? at[0].replace(/^\*\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 300) : null;

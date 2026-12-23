@@ -16,6 +16,41 @@ import EVENT_DATA from './event-data.json';
 
 export const EVENTS = [
   {
+    // From the NWS Lake Charles damage survey (public information statement, 1:56 PM CST December 23,
+    // 2026; preliminary until Storm Data, path length subject to revision), the two tornado warnings
+    // and their statements. Checked December 23.
+    slug: 'evadale-buna-tornado-2026',
+    place: 'Evadale and Buna, Texas',
+    short: 'Evadale-Buna Tornado',
+    date: '2026-12-22',
+    dateText: 'December 22, 2026',
+    rating: 'EF3',
+    radar: 'LCH',
+    end: '2026-12-23T01:05Z',
+    view: { lat: 30.4, lon: -93.97, zoom: 10 },
+    tz: 'America/Chicago',
+    summary:
+      'On the evening of December 22, 2026, a tornado touched down at about 6:34 PM CST southwest of Evadale in southern Jasper County, Texas. Moving northeast, it struck the Evadale paper mill, destroying a guard shack and a mobile home and heavily damaging a large metal warehouse, then damaged homes near CR 786 and CR 787. South of Buna it crossed SH 62, snapping power poles and pine trees and tearing a large section of roof off one home, and it caused more damage to homes as it crossed FM 253, where hundreds of trees were snapped. Based on radar data, the NWS estimates it lifted just after crossing into Newton County, at 6:57 PM. The National Weather Service in Lake Charles rated it EF3, with peak winds estimated at 140 mph, along a path of 17.36 miles up to 880 yards wide. One person was killed and seven were injured, two critically; an estimated 50 homes were damaged. NWS Lake Charles had issued a tornado warning at 6:29 PM, and at 6:51 PM its update said "a confirmed and extremely dangerous tornado was located over Buna," calling it a particularly dangerous situation. The survey is preliminary until it is published in NWS Storm Data, and the path length may be revised.',
+    facts: [
+      ['Rating', 'EF3 (estimated peak winds 140 mph; preliminary)'],
+      ['On the ground', '6:34 to 6:57 PM CST (about 23 minutes)'],
+      ['Path length', '17.36 miles (subject to revision)'],
+      ['Maximum width', '880 yards'],
+      ['Deaths', '1'],
+      ['Injuries', '7 (two critical)'],
+      ['Path', '2 miles west-southwest of Evadale, Jasper County, TX to 6 miles east-northeast of Buna, Newton County, TX'],
+      ['Tornado warnings', '6:29 to 7:00 PM and 6:59 to 7:30 PM CST, NWS Lake Charles'],
+      ['NWS office', 'Lake Charles, Louisiana'],
+    ],
+    sources: [
+      { label: 'NWS Lake Charles damage survey (public information statement), 1:56 PM CST December 23, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612231956-KLCH-NOUS44-PNSLCH' },
+      { label: 'NWS Lake Charles tornado warning, 6:29 PM CST December 22, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612230029-KLCH-WFUS54-TORLCH' },
+      { label: 'NWS Lake Charles severe weather statement, 6:51 PM CST (confirmed tornado over Buna)', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612230051-KLCH-WWUS54-SVSLCH' },
+      { label: 'NWS Lake Charles tornado warning, 6:59 PM CST December 22, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612230059-KLCH-WFUS54-TORLCH' },
+      { label: 'NWS Lake Charles local storm report (survey), 4:09 PM CST December 23, 2026', url: 'https://mesonet.agron.iastate.edu/p.php?pid=202612232209-KLCH-NWUS54-LSRLCH' },
+    ],
+  },
+  {
     // From the NWS Tulsa damage survey (public information statement, 8:06 PM CST December 6, 2026;
     // preliminary until Storm Data), the warning, its statements and the storm report. Checked December 7.
     slug: 'siloam-springs-tornado-2026',

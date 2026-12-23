@@ -13,6 +13,9 @@ export const EVENT_PATHS = {
   'bridge-creek-moore-tornado-1999': { wfo: 'OUN', start: '1999-05-03T23:20Z', end: '1999-05-04T00:50Z', points: [[35.15, -97.88], [35.25, -97.73], [35.33, -97.5], [35.42, -97.4]] },
   'greensburg-tornado-2007': { wfo: 'DDC', start: '2007-05-05T01:55Z', end: '2007-05-05T03:05Z', points: [[37.25, -99.35], [37.45, -99.3], [37.6, -99.29]] },
   'rolling-fork-tornado-2023': { wfo: 'JAN', start: '2023-03-25T00:40Z', end: '2023-03-25T02:10Z', points: [[32.84, -91.0], [32.91, -90.88], [33.1, -90.5], [33.26, -90.11]] },
+  // NWS Lake Charles survey: on the ground 00:34 to 00:57Z (6:34 to 6:57 PM CST December 22), from
+  // 30.3262/-94.0898 (2 WSW Evadale) to 30.4786/-93.8619 (6 ENE Buna).
+  'evadale-buna-tornado-2026': { wfo: 'LCH', start: '2026-12-23T00:25Z', end: '2026-12-23T01:05Z', points: [[30.3262, -94.0898], [30.4786, -93.8619]] },
   // NWS Tulsa survey: on the ground 06:25 to 06:32Z, from 36.155/-94.574 to 36.209/-94.508.
   'siloam-springs-tornado-2026': { wfo: 'TSA', start: '2026-12-06T06:20Z', end: '2026-12-06T06:40Z', points: [[36.155, -94.574], [36.209, -94.508]] },
   'enderlin-tornado-2025': { wfo: 'FGF', start: '2025-06-21T03:45Z', end: '2025-06-21T04:21Z', points: [[46.57, -97.6], [46.63, -97.59], [46.69, -97.58]] },
