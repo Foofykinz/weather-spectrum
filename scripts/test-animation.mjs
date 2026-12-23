@@ -586,14 +586,60 @@ await test('records: the smallest-report filter keeps exactly the reports at or 
 await test('records: a year past the final records is said plainly (no file request, no 404)', async () => {
   const region = regionOf({ kind: 'national' });
   let asked = 0;
-  const store = { index: async () => ({ coverage: { hail: { first: 1955, last: 2025 } } }), records: async () => (asked++, []) };
-  const err = await loadEventRecords({ hazard: 'hail', region, from: '2026-01-01', to: '2026-12-22', store }).then(() => null, (e) => e);
-  assert(err && /go through 2025\. 2026 isn't in Animation Corner yet: choose dates up to Dec 31, 2025/.test(err.message), err?.message);
+  const store = { index: async () => ({ coverage: { hail: { first: 1955, last: 2025 }, tornado: { first: 1950, last: 2025 } } }), records: async () => (asked++, []) };
+  const now = Date.parse('2026-12-23T18:00:00Z');
+  const fetchImpl = async () => { throw new Error('no fetch expected'); };
+  const tor = await loadEventRecords({ hazard: 'tornado', region, from: '2026-01-01', to: '2026-12-22', store, now, fetchImpl }).then(() => null, (e) => e);
+  assert(tor && /go through 2025\. 2026 isn't in Animation Corner yet: choose dates up to Dec 31, 2025/.test(tor.message), tor?.message);
+  const future = await loadEventRecords({ hazard: 'hail', region, from: '2027-01-01', to: '2027-03-01', store, now, fetchImpl }).then(() => null, (e) => e);
+  assert(/go through 2025/.test(future?.message), 'a future year: ' + future?.message);
+  const mixed = await loadEventRecords({ hazard: 'hail', region, from: '2025-06-01', to: '2026-06-01', store, now, fetchImpl }).then(() => null, (e) => e);
+  assert(/can't be combined with final years/.test(mixed?.message), 'final and preliminary never mixed: ' + mixed?.message);
   eq(asked, 0, 'no year file requested');
-  const early = await loadEventRecords({ hazard: 'hail', region, from: '1950-01-01', to: '1950-12-31', store }).then(() => null, (e) => e);
+  const early = await loadEventRecords({ hazard: 'hail', region, from: '1950-01-01', to: '1950-12-31', store, now, fetchImpl }).then(() => null, (e) => e);
   assert(/start in 1955/.test(early?.message), 'before the first year');
-  const ok = await loadEventRecords({ hazard: 'hail', region, from: '2025-01-01', to: '2025-12-31', store });
+  const ok = await loadEventRecords({ hazard: 'hail', region, from: '2025-01-01', to: '2025-12-31', store, now, fetchImpl });
   eq(ok.items.length, 0, 'covered year loads');
+});
+await test('records: preliminary 2026 reports load a month at a time through the hail plugin, labeled preliminary', async () => {
+  const region = regionOf({ kind: 'national' });
+  const store = { index: async () => ({ coverage: { hail: { first: 1955, last: 2025 }, wind: { first: 1955, last: 2025 } } }), records: async () => { throw new Error('no final file for 2026'); } };
+  const now = Date.parse('2026-12-23T18:00:00Z');
+  // Synthetic month files (test-only), shaped like the plugin's answers.
+  const month = (hazard, ym, rows, extra = {}) => ({ format: 'ws-report-month', hazard, month: ym, status: 'preliminary', sources: [ym < '2026-08' ? 'NOAA NCEI Storm Events Database (published months)' : 'NOAA Storm Prediction Center preliminary storm reports'], nceiThrough: '2026-07', spcAsOf: '2026-12-23T17:45:00Z', complete: true, generated: '2026-12-23T18:00:00Z', rows, ...extra });
+  const files = {
+    'hail/2026/2026-07.json': month('hail', '2026-07', [[7, 19, 'ND', 43, 1.25, 46.71, -99.83]]),
+    'hail/2026/2026-08.json': month('hail', '2026-08', [[8, 2, 'KS', 0, 2.5, 38.5, -98.0], [8, 3, 'KS', 0, 1, 38.6, -98.1]]),
+    'wind/2026/2026-12.json': month('wind', '2026-12', [[12, 14, 'MS', 0, null, '', 32.3, -90.2], [12, 14, 'MS', 0, 54, '', 32.4, -90.1]], { complete: false }),
+  };
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    const k = /reports\/v1\/(.+)$/.exec(url)?.[1];
+    const body = files[k];
+    return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response('{}', { status: 404 });
+  };
+  const base = 'https://hail.test/v1';
+  const rec = await loadEventRecords({ hazard: 'hail', region, from: '2026-07-01', to: '2026-08-31', store, now, fetchImpl, base });
+  eq(rec.items.length, 3, 'all three reports');
+  assert(rec.prelim && rec.prelim.sources.length === 2 && rec.prelim.nceiThrough === '2026-07', 'labeled preliminary, both layers named');
+  assert(urls.every((u) => u.startsWith(base + '/hail/reports/v1/hail/2026/')), 'read through the plugin');
+  const view = createEventsView(rec, { template: 'animHailYear', product: 'hail', kind: 'accumulate', playback: { run: 10, intro: 1, hold: 1, outro: 2 } }, { region });
+  assert(/preliminary/i.test(view.credit()) && /NCEI through July 2026/.test(view.credit()), view.credit());
+  eq(view.words('kicker', { kind: 'run', data: rec.from }), 'PRELIMINARY HAIL REPORTS', 'the kicker says preliminary');
+  const sep = await loadEventRecords({ hazard: 'hail', region, from: '2026-09-01', to: '2026-09-30', store, now, fetchImpl, base }).then(() => null, (e) => e);
+  assert(/No preliminary hail reports are known for September 2026/.test(sep?.message), 'a month the plugin lacks is named: ' + sep?.message);
+  const late = await loadEventRecords({ hazard: 'wind', region, from: '2026-12-01', to: '2026-12-23', store, now, fetchImpl, base }).then(() => null, (e) => e);
+  assert(/go through December 22, 2026/.test(late?.message), 'today is not finished: ' + late?.message);
+  const w = await loadEventRecords({ hazard: 'wind', region, from: '2026-12-01', to: '2026-12-22', store, now, fetchImpl, base });
+  eq(w.items.length, 2);
+  eq(w.items.filter((it) => it.v == null).length, 1, 'an unknown speed stays unknown');
+  const wv = createEventsView(w, { template: 'animWindYear', product: 'wind', kind: 'accumulate', playback: { run: 10, intro: 1, hold: 1, outro: 2 } }, { region });
+  wv.configure?.({ format: '16x9' });
+  const sub = wv.words('subtitle', { kind: 'run', data: w.from + 86400000 });
+  assert(/Ring: estimated or not stated/.test(sub), 'rings say "estimated or not stated": ' + sub);
+  assert(/don't say which/.test(wv.words('note', { kind: 'run', data: w.from })), 'the note says SPC reports do not say');
+  assert(/preliminary/i.test(wv.credit()), wv.credit());
 });
 await test('records: hail by size reveals each size once, and every report ends up shown', async () => {
   const region = regionOf({ kind: 'national' });

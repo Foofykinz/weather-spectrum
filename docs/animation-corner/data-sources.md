@@ -70,3 +70,21 @@ Feb 2007, EF after (`isEF`); unknown ratings are their own category. Cross-state
 once if any per-state segment is in the chosen states (the statistics' rule); outside parts are
 drawn dimmed. Reports are reports, not storms (labeled), placed on their day (no time of day).
 Wind maxima use measured gusts only.
+
+## Preliminary hail and wind reports (years after SPC's final files; Hail Spectrum, read-only)
+Studio's final files end with SPC's latest release (2025). Later years come from Hail Spectrum's
+storm-events D1 (`hail-spectrum-storm-events`), read in place by the hail plugin, a month at a time
+(`/v1/hail/reports/v1/{hail|wind}/YYYY/YYYY-MM.json`, `src/studio/animation/archive/reportMonth.js`):
+- NOAA NCEI Storm Events ('Hail', 'Thunderstorm Wind') through `ncei_years.covered_through`
+  (2026: through July, imported 2026-11-19); SPC's preliminary daily reports after (Hail Spectrum
+  collects them from 2026-07-04). The layers meet at one instant (midnight CST starting the first
+  month NCEI hasn't covered), so a report counts once. Local storm reports are never used.
+- Rows in Studio's shapes, CST dates; NCEI states from state FIPS; SPC mph converted to kt; an
+  unknown speed is null. SPC's preliminary wind reports don't say measured or estimated: drawn as
+  rings, and the words say "estimated or not stated".
+- Labeled preliminary (kicker and credit); never mixed with final years in one animation; the
+  month under way ends at yesterday (CST); an unknown month is named, never shown as none.
+- Verified 2026-12-23: May 2025 via the NCEI path 2,835 hail / 3,890 wind vs SPC's final file
+  2,832 / 3,883; October 2026 via SPC 155 / 316, equal to SPC's own daily files. Reading all of 2026
+  read ~150 k rows in 24 queries (largest month ~23 k rows).
+- Tornadoes after 2025 stay as before (stats' own NWS DAT path; not in Animation Corner).

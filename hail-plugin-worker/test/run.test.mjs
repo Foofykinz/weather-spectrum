@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deflateSync, gunzipSync } from 'node:zlib';
-import worker, { readOnlySource, ROUTE_RE, CACHE, isLive, resetCoverage, resetRecent, DB_SLOTS, setOverloadWait } from '../src/index.js';
+import worker, { readOnlySource, ROUTE_RE, REPORT_RE, CACHE, isLive, resetCoverage, resetRecent, DB_SLOTS, setOverloadWait } from '../src/index.js';
 import { crc32, MESH_BANDS, MESH_BAND_ROWS, MESH_COLS } from '../../src/studio/animation/archive/meshDay.js';
 import { openGrid } from '../../src/studio/animation/archive/sparse.js';
 import { loadMesh } from '../../src/studio/animation/products/mesh.js';
@@ -113,10 +113,10 @@ const get = (env, path, origin = 'https://theweatherspectrum.com') => worker.fet
 await test('the code never writes: no put/delete/exec/batch/run, and the bindings are reached only through readOnlySource', () => {
   const src = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '');
   // The only such calls allowed: the edge cache's put, the in-memory in-flight map's delete, and a regex's exec.
-  const rest = src.replace(/\bcache\.put\(/g, '').replace(/\b(inflight|recent)\.delete\(/g, '').replace(/\bROUTE_RE\.exec\(/g, '');
+  const rest = src.replace(/\bcache\.put\(/g, '').replace(/\b(inflight|recent)\.delete\(/g, '').replace(/\b(ROUTE_RE|REPORT_RE)\.exec\(/g, '');
   assert.ok(!/\.(put|delete|exec|batch|run|dump)\s*\(/.test(rest), `a write-capable call appears: ${rest.match(/\.(put|delete|exec|batch|run|dump)\s*\([^)]*/)?.[0]}`);
   assert.ok(!/\b(INSERT|UPDATE|DELETE\s+FROM|DROP|ALTER|CREATE|REPLACE|PRAGMA)\b/.test(src), 'a write statement appears');
-  assert.equal((src.match(/env\.HAIL_(SOURCE|DB)/g) || []).length, 2, 'HAIL_SOURCE and HAIL_DB used once each, in readOnlySource');
+  assert.equal((src.match(/env\.HAIL_(SOURCE|DB|EVENTS)/g) || []).length, 3, 'HAIL_SOURCE, HAIL_DB and HAIL_EVENTS used once each, in readOnlySource');
 });
 
 await test('readOnlySource refuses any other key and any statement but one SELECT', async () => {
@@ -236,6 +236,122 @@ await test("Animation Corner's own loader reads the plugin unchanged", async () 
   assert.equal(d.days[0].missing, false);
   assert.equal(d.days[1].missing, true, 'the day the field lacks is missing, not zero');
   assert.equal(d.days[0].swaths1, 1, 'the swath (1 in class, inside the Lower 48) is counted');
+});
+
+// ---- Preliminary storm reports (made-up rows shaped like Hail Spectrum's storm-events tables) ----
+const NOW = Date.parse('2026-12-23T18:00:00Z');
+function eventsEnv({ cover = { 2026: '2026-07' }, spcFirst = '260704', ncei = [], spc = [], overloads = 0 } = {}) {
+  const env = fakeEnv({ overloads });
+  env.sqls = [];
+  env.HAIL_EVENTS = {
+    prepare(sql) {
+      env.sqls.push(sql);
+      const st = {
+        binds: [],
+        bind(...b) {
+          st.binds = b;
+          return st;
+        },
+        async all() {
+          if (/MIN\(|MAX\(|COUNT\(/.test(sql)) throw new Error('a table scan must never be sent');
+          env.live = (env.live || 0) + 1;
+          env.peak = Math.max(env.peak || 0, env.live);
+          await new Promise((r) => setTimeout(r, 1));
+          env.live--;
+          const [h, a, b] = st.binds;
+          const inWin = (r) => r.hazard === h && r.ts_utc >= a && r.ts_utc < b;
+          if (/FROM ncei_years/.test(sql)) return { results: cover[st.binds[0]] ? [{ covered_through: cover[st.binds[0]] }] : [], meta: {} };
+          if (/FROM raw_spc_reports/.test(sql)) return { results: spcFirst ? [{ file_date: spcFirst }] : [], meta: {} };
+          if (/FROM source_state/.test(sql)) return { results: [{ last_ok_at: '2026-12-23T17:45:00Z' }], meta: {} };
+          if (/type = 'NCEI'/.test(sql)) return { results: ncei.filter((r) => inWin(r) && r.event_type === st.binds[3]), meta: {} };
+          if (/type = 'SPC_PRELIM'/.test(sql)) return { results: spc.filter(inWin), meta: {} };
+          throw new Error('unexpected query ' + sql);
+        },
+        run() {
+          throw new Error('run must never be called');
+        },
+      };
+      return st;
+    },
+    exec() {
+      throw new Error('exec must never be called');
+    },
+    batch() {
+      throw new Error('batch must never be called');
+    },
+  };
+  return env;
+}
+const N = (o) => ({ hazard: 'hail', event_type: 'Hail', state_fips: '38', cz_type: 'C', cz_fips: '43', magnitude_type: '', magnitude_unit: 'in', lat: 46.71, lon: -99.83, ...o });
+const P = (o) => ({ hazard: 'wind', state: 'SD', magnitude_unit: 'mph', lat: 43.82, lon: -99.83, ...o });
+const { readReportMonth } = await import('../../src/studio/animation/archive/reportMonth.js');
+const readWith = (env, hz, ym) => readReportMonth(hz, ym, (sql, ...b) => readOnlySource(env).selectEvents(sql, ...b), { now: NOW });
+
+await test('reports: a month NCEI covers is NCEI rows in Studio\'s shape, dated in CST, states from FIPS', async () => {
+  const env = eventsEnv({ ncei: [N({ ts_utc: '2026-07-20T01:25:00Z', magnitude: 1.25 }), N({ ts_utc: '2026-07-02T03:00:00Z', magnitude: 2, state_fips: '72', cz_type: 'Z', cz_fips: '5' }), N({ ts_utc: '2026-07-01T03:00:00Z', magnitude: 3 }), N({ ts_utc: '2026-07-10T03:00:00Z', magnitude: 1, state_fips: '99' }), N({ ts_utc: '2026-07-11T03:00:00Z', magnitude: 1, event_type: 'Marine Hail' })] });
+  const rec = await readWith(env, 'hail', '2026-07');
+  assert.equal(rec.status, 'preliminary');
+  assert.deepEqual(rec.parts.map((p) => p.source), ['ncei']);
+  // July 2 03Z is July 1 CST (in July); July 1 03Z is June 30 CST (June's file, not this one). A zone (not county) has FIPS 0.
+  assert.deepEqual(rec.rows, [[7, 1, 'PR', 0, 2, 46.71, -99.83], [7, 19, 'ND', 43, 1.25, 46.71, -99.83]]);
+  assert.equal(rec.skipped, 1, 'unknown state left out and counted');
+  assert.ok(env.sqls.every((q) => /^SELECT /.test(q)));
+  assert.ok(!env.sqls.some((q) => /SPC_PRELIM/.test(q)), 'no SPC rows for an NCEI month');
+});
+
+await test('reports: months after NCEI are SPC rows; mph becomes kt; an unknown speed is null, never zero', async () => {
+  const env = eventsEnv({ spc: [P({ ts_utc: '2026-08-02T00:05:00Z', magnitude: 62 }), P({ ts_utc: '2026-08-03T20:00:00Z', magnitude: null })] });
+  const rec = await readWith(env, 'wind', '2026-08');
+  assert.deepEqual(rec.parts.map((p) => p.source), ['spc']);
+  assert.deepEqual(rec.rows, [[8, 1, 'SD', 0, 54, '', 43.82, -99.83], [8, 3, 'SD', 0, null, '', 43.82, -99.83]]);
+  assert.equal(rec.spcAsOf, '2026-12-23T17:45:00Z');
+  assert.equal(rec.complete, true);
+});
+
+await test('reports: the layers meet at one instant, so a report is never in both (or neither)', async () => {
+  // Both layers hold the same storm near the boundary (NCEI's July ends at Aug 1 06Z: midnight CST).
+  const ncei = [N({ hazard: 'wind', event_type: 'Thunderstorm Wind', magnitude: 50, magnitude_unit: 'kt', magnitude_type: 'MG', ts_utc: '2026-08-01T05:30:00Z' }), N({ hazard: 'wind', event_type: 'Thunderstorm Wind', magnitude: 50, magnitude_unit: 'kt', magnitude_type: 'MG', ts_utc: '2026-08-01T06:30:00Z' })];
+  const spc = [P({ ts_utc: '2026-08-01T05:30:00Z', magnitude: 58 }), P({ ts_utc: '2026-08-01T06:30:00Z', magnitude: 58 })];
+  const jul = await readWith(eventsEnv({ ncei, spc }), 'wind', '2026-07');
+  const aug = await readWith(eventsEnv({ ncei, spc }), 'wind', '2026-08');
+  assert.equal(jul.rows.length + aug.rows.length, 2, 'each instant once');
+  assert.deepEqual(jul.rows[0].slice(0, 6), [7, 31, 'ND', 43, 50, 'MG'], 'before the cut: NCEI');
+  assert.deepEqual(aug.rows[0].slice(0, 6), [8, 1, 'SD', 0, 50, ''], 'after the cut: SPC (58 mph = 50 kt)');
+});
+
+await test('reports: unknown months are 404 (never empty): before both layers, or in the future; this month is partial and brief', async () => {
+  resetRecent();
+  assert.equal(await readWith(eventsEnv({ cover: {} }), 'hail', '2026-06'), null, 'no NCEI cover and SPC starts July 4');
+  assert.equal(await readWith(eventsEnv(), 'hail', '2027-01'), null, 'the future');
+  const env = eventsEnv({ spc: [P({ hazard: 'hail', magnitude: 1, magnitude_unit: 'in', ts_utc: '2026-12-14T20:00:00Z' })] });
+  const now = await readWith(env, 'hail', '2026-12');
+  assert.equal(now.complete, false, 'the month under way');
+  assert.equal(now.rows.length, 1);
+  const res = await worker.fetch(new Request('https://hail.test/v1/hail/reports/v1/hail/2026/2026-06.json', { headers: { Origin: 'https://theweatherspectrum.com' } }), eventsEnv({ cover: {} }), ctx);
+  assert.equal(res.status, 404);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store', 'a 404 is not cached');
+});
+
+await test('reports route: shape, caching, CORS, refusals; a read failure is a 503', async () => {
+  resetRecent();
+  assert.ok(REPORT_RE.test('/v1/hail/reports/v1/wind/2026/2026-08.json'));
+  assert.ok(!REPORT_RE.test('/v1/hail/reports/v1/tornado/2026/2026-08.json'));
+  assert.ok(!REPORT_RE.test('/v1/hail/reports/v1/hail/2026/2026-13.json'));
+  const env = eventsEnv({ ncei: [N({ ts_utc: '2026-05-20T20:00:00Z', magnitude: 1.75 })] });
+  const res = await get(env, '/v1/hail/reports/v1/hail/2026/2026-05.json');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Cache-Control'), CACHE.settled);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://theweatherspectrum.com');
+  const body = await res.json();
+  assert.equal(body.format, 'ws-report-month');
+  assert.equal(body.rows.length, 1);
+  assert.equal((await get(env, '/v1/hail/reports/v1/hail/2025/2026-05.json')).status, 404, 'year and month must agree');
+  const broken = eventsEnv();
+  delete broken.HAIL_EVENTS;
+  resetRecent();
+  const down = await get(broken, '/v1/hail/reports/v1/hail/2026/2026-04.json');
+  assert.equal(down.status, 503);
+  assert.equal(down.headers.get('Cache-Control'), 'no-store');
 });
 
 console.log(`${passed} passed, ${failed} failed`);

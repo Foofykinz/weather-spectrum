@@ -132,6 +132,33 @@ try {
     ok(`${noun}: the closing says reports are not storms`, /Reports, not storms/.test(note || ''), note);
   }
 
+  // ---------- Preliminary 2026 reports (Hail Spectrum's, through the hail plugin; locally, the
+  // copies scripts/animation/report-months.mjs writes for testing).
+  const prelimDir = resolve('archive/hail/reports/v1/hail/2026');
+  if (!existsSync(prelimDir)) skipped('preliminary 2026 report checks', 'no local copies: node scripts/animation/report-months.mjs --year 2026');
+  else {
+    const { readFileSync } = await import('node:fs');
+    // The template's smallest-report filter applies (hail: size, column 4; wind: speed, column 4).
+    const want = (h, min) => Array.from({ length: 11 }, (_, i) => JSON.parse(readFileSync(resolve(`archive/hail/reports/v1/${h}/2026/2026-${String(i + 1).padStart(2, '0')}.json`), 'utf8')).rows.filter((r) => min == null || r[4] >= min).length).reduce((x, y) => x + y, 0);
+    for (const [tpl, h] of [['animHailReports', 'hail'], ['animWindReports', 'wind']]) {
+      await open(tpl);
+      await setDate('To', '2026-11-30');
+      await b.waitFor(`__studio.comp().anim?.data?.to === '2026-11-30' && ['ok','error'].includes(document.querySelector('[data-anim-status]')?.dataset.animStatus)`, 120000).catch(() => {});
+      await b.sleep(400);
+      const mixed = await b.eval(`document.querySelector('[data-anim-panel] [role=alert]')?.textContent || ''`);
+      ok(`${h}: final and preliminary years are never mixed: "${mixed.slice(0, 90)}"`, /can't be combined with final years/.test(mixed), mixed);
+      await setDate('From', '2026-01-01');
+      await b.waitFor(`__studio.comp().anim?.data?.from === '2026-01-01' && document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok'`, 120000).catch(() => {});
+      await b.sleep(600);
+      const n = Number(String(await words('Closing count', (await b.eval(`__studio.video.duration`)) - 0.2)).replace(/,/g, ''));
+      const min = await b.eval(`__studio.comp().anim?.data?.min ?? null`);
+      const w = want(h, min);
+      ok(`${h}: Jan-Nov 2026 opens (${await status()}) and closes on every preliminary report in the months at or above ${min ?? 'any size'} (${n} = ${w})`, (await status()) === 'ok' && n === w, `${n} vs ${w}`);
+      const credit = await b.eval(`__studio.video.parts.replay.credit()`);
+      ok(`${h}: the credit says preliminary and names NCEI and SPC: "${credit.slice(0, 110)}..."`, /preliminary/i.test(credit) && /NCEI/.test(credit) && /Storm Prediction Center/.test(credit), credit);
+    }
+  }
+
   // ---------- Lightning (the local GLM archive).
   if (!haveLightning) skipped('lightning checks', 'no local lightning archive: node scripts/animation/glm-archive.mjs --start 2025-05-15 --end 2025-05-21 --out archive');
   else {

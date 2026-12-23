@@ -1,5 +1,5 @@
 # Hail plugin (Animation Corner): reads Hail Spectrum's hail data IN PLACE, copying nothing.
-# The two bindings below are Hail Spectrum's own PRODUCTION storage. This Worker's code only reads
+# The bindings below are Hail Spectrum's own PRODUCTION storage. This Worker's code only reads
 # them (src/index.js readOnlySource: R2 GET of two key shapes, D1 SELECT only; tests fail on any
 # write). Never deploy a version of this Worker that writes: it would break hailspectrum.com.
 # Deploys need the owner's approval.
@@ -20,3 +20,10 @@ bucket_name = "hail-spectrum-hail-swaths"
 binding = "HAIL_DB"
 database_name = "hail-spectrum-storm-notifications"
 database_id = "95060f00-99b8-456e-ad9f-cf936966c15a"
+
+# Hail Spectrum's storm reports (report_index, raw_ncei_events, ncei_years, raw_spc_reports,
+# source_state): preliminary hail and wind reports for years past Studio's final SPC files. READ ONLY.
+[[d1_databases]]
+binding = "HAIL_EVENTS"
+database_name = "hail-spectrum-storm-events"
+database_id = "58beb06d-ea43-49e3-b2d7-70275211ad9d"

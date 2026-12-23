@@ -8,7 +8,8 @@ Verified in the Cloudflare account (wrangler, read-only listing) vs. this repo's
 | R2 `hail-spectrum-hail-swaths` (MESH hourly/daily fields, tiles, swath files) | Hail Spectrum repo | **read only**: the hail plugin reads one day's `mesh-daily/v1/<date>.bin` per request; never written |
 | D1 `hail-spectrum-storm-notifications` (`hail_swaths`: 1,031,387 rows) | Hail Spectrum repo | **read only**: the hail plugin runs one indexed day query (~2,800 rows, ~9 ms) per uncached swath day; never written |
 | R2 `weather-spectrum-glm` (live 15-minute flash window) | `glm-worker/wrangler.toml` | no (live only; history is a separate archive) |
-| R2 `hail-spectrum-radar`, `tornado-spectrum-archive`; D1 tornado/flood/storm-events DBs | other Spectrum products | no |
+| D1 `hail-spectrum-storm-events` (report_index, raw_ncei_events, ncei_years, raw_spc_reports, source_state) | Hail Spectrum repo | **read only**: the hail plugin reads preliminary report months (indexed range reads, ≤ ~23 k rows a month, cached a day); never written |
+| R2 `hail-spectrum-radar`, `tornado-spectrum-archive`; D1 tornado/flood DBs | other Spectrum products | no |
 | KV `SENT_ALERTS` | `cloudflare-worker/wrangler.toml` | no |
 | Workers: notifications, data gateway, GLM | this repo | no change |
 

@@ -200,7 +200,7 @@ export default function AnimationPanel({ anim, template }) {
             </div>
           </div>
         )}
-        {(t.product === 'hail' || t.product === 'wind') && <p className="mt-1 text-[11px] leading-snug text-slate-500">Up to 5 years. Reports have dates but no times, so they appear a day at a time.</p>}
+        {(t.product === 'hail' || t.product === 'wind') && <p className="mt-1 text-[11px] leading-snug text-slate-500">Up to 5 years. Reports have dates but no times, so they appear a day at a time. Years after SPC's final records are preliminary (NCEI where published, then SPC) and can't be mixed with final years.</p>}
       </div>
 
       <div>

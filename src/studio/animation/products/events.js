@@ -14,6 +14,8 @@
 // their day and animate one day at a time — never at invented times of day.
 
 import { isEF } from '../../stats/agg.js';
+import { getArchive, hailBase } from '../archive/fetch.js';
+import { reportKey } from '../archive/reportMonth.js';
 
 const DAY = 86400000;
 const CST = 6 * 3600000;
@@ -39,15 +41,52 @@ function lineInside(region, a, b) {
   return false;
 }
 
+// Hail and wind reports for years after SPC's final files (2026 as of writing): Hail Spectrum's
+// preliminary reports, read in place a month at a time through the hail plugin (reportMonth.js:
+// NCEI Storm Events where published, SPC's preliminary reports after). Labeled preliminary, and
+// never combined with final years in one animation. A month not known is said, never shown as none.
+async function prelimRows(hazard, y, from, to, { base, signal, fetchImpl, onMonth }) {
+  const months = [];
+  const a = Math.max(Date.UTC(y, 0, 1), Date.parse(`${from}T00:00:00Z`)), b = Math.min(Date.UTC(y, 11, 31), Date.parse(`${to}T00:00:00Z`));
+  for (let d = new Date(a); d.getTime() <= b; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) months.push(d.toISOString().slice(0, 7));
+  const recs = await Promise.all(months.map(async (ym) => {
+    const r = await getArchive(`${base}/${reportKey(hazard, ym)}`, { signal, fetchImpl });
+    onMonth?.();
+    return r;
+  }));
+  const missing = months.filter((_, i) => !recs[i]);
+  if (missing.length) throw new Error(`No preliminary ${hazard} reports are known for ${missing.map((m) => new Date(`${m}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })).join(', ')} yet: choose dates through today.`);
+  // The month under way holds reports through the moment it was read; today (CST) isn't finished:
+  // the last whole day is yesterday's. Days after it would show as no reports.
+  const open = recs.filter((r) => !r.complete).map((r) => r.generated).sort().pop();
+  if (open) {
+    const last = new Date(Date.parse(open) - CST - DAY).toISOString().slice(0, 10);
+    if (to > last) throw new Error(`Preliminary ${hazard} reports go through ${new Date(`${last}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}: choose an end date up to then.`);
+  }
+  return {
+    rows: recs.flatMap((r) => r.rows),
+    info: {
+      sources: [...new Set(recs.flatMap((r) => r.sources || []))],
+      nceiThrough: recs.find((r) => r.nceiThrough)?.nceiThrough || null,
+      spcAsOf: recs.map((r) => r.spcAsOf).filter(Boolean).sort().pop() || null,
+      generated: recs.map((r) => r.generated).sort().pop() || null,
+      complete: recs.every((r) => r.complete),
+    },
+  };
+}
+
 // store: createStatsStore() (records(h, y) -> rows).
-export async function loadEventRecords({ hazard, region, from, to, store, min = null, signal, onProgress }) {
+export async function loadEventRecords({ hazard, region, from, to, store, min = null, signal, onProgress, base = hailBase(), fetchImpl, now = Date.now() }) {
   const y0 = +from.slice(0, 4), y1 = +to.slice(0, 4);
   if (!(y1 >= y0)) throw new Error('The end year is before the start year.');
   if (y1 - y0 + 1 > ANIM_LIMITS[hazard]) throw new Error(`Choose at most ${ANIM_LIMITS[hazard]} years of ${hazard} records for one animation.`);
   // The years the final SPC records cover (index.json): a later year is said plainly, never a 404.
   const cov = (await store.index?.().catch(() => null))?.coverage?.[hazard];
   const noun = hazard === 'tornado' ? 'tornado records' : `${hazard} reports`;
-  if (cov?.last && y1 > cov.last) throw new Error(`The final SPC ${noun} go through ${cov.last}. ${cov.last + 1 === y1 ? y1 : `${cov.last + 1}–${y1}`} isn't in Animation Corner yet: choose dates up to Dec 31, ${cov.last}.`);
+  const thisYear = new Date(now).getUTCFullYear();
+  const prelim = hazard !== 'tornado' && cov?.last && y1 > cov.last && y1 <= thisYear;
+  if (prelim && y0 <= cov.last) throw new Error(`Preliminary ${y1} ${noun} can't be combined with final years in one animation: choose dates within ${cov.last + 1}${y1 > cov.last + 1 ? `–${y1}` : ''}, or up to Dec 31, ${cov.last}.`);
+  if (!prelim && cov?.last && y1 > cov.last) throw new Error(`The final SPC ${noun} go through ${cov.last}. ${cov.last + 1 === y1 ? y1 : `${cov.last + 1}–${y1}`} isn't in Animation Corner yet: choose dates up to Dec 31, ${cov.last}.`);
   if (cov?.first && y0 < cov.first) throw new Error(`The SPC ${noun} start in ${cov.first}: choose dates from Jan 1, ${cov.first}.`);
   const t0 = Date.parse(`${from}T00:00:00Z`) + CST, t1 = Date.parse(`${to}T00:00:00Z`) + CST + DAY;
   const items = [];
@@ -55,9 +94,19 @@ export async function loadEventRecords({ hazard, region, from, to, store, min = 
   const years = [];
   for (let y = y0; y <= y1; y++) years.push(y);
   const rowsByYear = new Map();
+  let prelimInfo = null;
+  if (prelim) {
+    for (const y of years) {
+      if (signal?.aborted) throw signal.reason || new Error('Cancelled.');
+      const p = await prelimRows(hazard, y, from, to, { base, signal, fetchImpl, onMonth: () => onProgress?.(done, years.length, `preliminary ${hazard} reports, ${y}`) });
+      rowsByYear.set(y, p.rows);
+      prelimInfo = prelimInfo ? { ...p.info, complete: prelimInfo.complete && p.info.complete, sources: [...new Set([...prelimInfo.sources, ...p.info.sources])] } : p.info;
+      onProgress?.(++done, years.length, `preliminary ${hazard} reports, ${y}`);
+    }
+  }
   // Bounded parallelism (6 years at a time); the store caches and bounds memory.
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(6, years.length) }, async () => {
+  if (!prelim) await Promise.all(Array.from({ length: Math.min(6, years.length) }, async () => {
     while (next < years.length) {
       const y = years[next++];
       if (signal?.aborted) throw signal.reason || new Error('Cancelled.');
@@ -91,5 +140,5 @@ export async function loadEventRecords({ hazard, region, from, to, store, min = 
     });
   }
   items.sort((p, q) => p.t - q.t || (p.mag ?? p.v) - (q.mag ?? q.v));
-  return { hazard, items, from: t0, to: t1, years: [y0, y1], min };
+  return { hazard, items, from: t0, to: t1, years: [y0, y1], min, ...(prelimInfo ? { prelim: prelimInfo } : {}) };
 }

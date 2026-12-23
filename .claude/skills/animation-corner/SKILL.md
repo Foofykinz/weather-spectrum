@@ -40,6 +40,9 @@ A new product = adapter + view + template entry (`templates.js`) + tests. Don't 
   `hail_swaths`** (one MIN/MAX overloaded it on 2026-12-23), only the indexed statements in
   `efcDay.js`; keep the per-isolate query limit (2) and the overload back-off; every new query
   gets its rows-read checked with `--json` meta before deploy.
+  Hail/wind reports after SPC's final files come from Hail Spectrum's storm-events D1 through the
+  same plugin (`reportMonth.js`): NCEI through `ncei_years.covered_through`, SPC preliminary after,
+  meeting at one CST instant; never LSRs; labeled preliminary; never mixed with final years.
 - **Storm records**: reports are not storms. Hail/wind rows have dates, not times: they appear a
   day at a time. Tornado tracks are start-to-end lines, not surveyed paths. F before Feb 2007,
   EF after; "Unknown" is its own category. Wind maxima use measured gusts only.

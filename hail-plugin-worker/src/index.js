@@ -3,6 +3,8 @@
 //   GET /v1/hail/mesh/v1/days/YYYY/MM/YYYY-MM-DD.json        a hail day's record (stats)
 //   GET /v1/hail/mesh/v1/days/YYYY/MM/YYYY-MM-DD.wsgrid.gz   its 3 frames on the 5 km grid
 //   GET /v1/hail/events/v1/days/YYYY/MM/YYYY-MM-DD.json      the day's storm swaths
+//   GET /v1/hail/reports/v1/{hail|wind}/YYYY/YYYY-MM.json     a month of preliminary storm reports
+//                                                             (years past Studio's final SPC files)
 //   GET /health
 //
 // The paths and shapes are those Animation Corner's loaders already read (products/mesh.js), so
@@ -20,20 +22,26 @@
 // (within MESH_LIVE_DAYS of today, as Hail Spectrum defines it) or missing hours for 10 minutes.
 // Missing is never zero: a day Hail Spectrum doesn't have is a 404; a day outside the swath
 // table's coverage is a 404 (unknown), never an empty day; a read failure is a 503, never cached.
-// Load on Hail Spectrum's database (shared with hailspectrum.com): one indexed query per new swath
-// day (~2,800 rows read, ~9 ms), plus a 1-row index check for days with no swaths; at most
-// DB_SLOTS at a time per isolate; never a table scan (see efcDay.js on why MIN/MAX is gone).
+// Load on Hail Spectrum's databases (shared with hailspectrum.com): one indexed query per new swath
+// day (~2,800 rows read, ~9 ms), plus a 1-row index check for days with no swaths; for a report
+// month, primary-key/first-index-row lookups and one or two (hazard, time)-index range reads (rows
+// read = that hazard's reports that month, all layers); at most DB_SLOTS queries at a time per
+// isolate across both databases; never a table scan (see efcDay.js on why MIN/MAX is gone).
 
 import { deriveMeshDay, meshHeader, meshRecord, MESH_SOURCE_PREFIX } from '../../src/studio/animation/archive/meshDay.js';
 import { packGrid } from '../../src/studio/animation/archive/sparse.js';
 import { assertReadOnly, readEfcDay } from '../../src/studio/animation/archive/efcDay.js';
+import { readReportMonth } from '../../src/studio/animation/archive/reportMonth.js';
 
 export const MESH_LIVE_DAYS = 2; // Hail Spectrum workers/cache-refresher/src/swaths.js
 export const ROUTE_RE = /^\/v1\/hail\/(mesh\/v1\/days\/(\d{4})\/(\d{2})\/(\d{4}-\d{2}-\d{2})\.(json|wsgrid\.gz)|events\/v1\/days\/(\d{4})\/(\d{2})\/(\d{4}-\d{2}-\d{2})\.json)$/;
+export const REPORT_RE = /^\/v1\/hail\/reports\/v1\/(hail|wind)\/(\d{4})\/(\d{4})-(0[1-9]|1[0-2])\.json$/;
 export const DEFAULT_ORIGINS = ['https://theweatherspectrum.com', 'https://www.theweatherspectrum.com', 'http://localhost:5173', 'http://127.0.0.1:5199', 'http://localhost:5199'];
 export const CACHE = {
   final: 'public, max-age=86400, s-maxage=604800',
   live: 'public, max-age=600, s-maxage=600',
+  // A finished report month can still change (NCEI publishes a month; SPC removes a report): a day.
+  settled: 'public, max-age=3600, s-maxage=86400',
 };
 const SOURCE_KEY_RE = new RegExp(`^${MESH_SOURCE_PREFIX.replace(/\//g, '\\/')}\\/\\d{4}-\\d{2}-\\d{2}\\.(bin|json)$`);
 
@@ -44,13 +52,21 @@ export function readOnlySource(env) {
       if (!SOURCE_KEY_RE.test(key)) throw new Error(`Refusing to read ${key}.`);
       return env.HAIL_SOURCE.get(key);
     },
+    // Hail Spectrum's storm-events database (reports), same rules and the same slots.
+    async selectEvents(sql, ...binds) {
+      return limited(() => selectNow(env.HAIL_EVENTS, sql, binds));
+    },
     async select(sql, ...binds) {
+      return limited(() => selectNow(env.HAIL_DB, sql, binds));
+    },
+  };
+  async function limited(run) {
       // D1 answers "overloaded" when the database (shared with hailspectrum.com) is busy: wait and
       // try again, twice at most, without holding a slot while waiting. Anything else fails at once.
       for (let k = 0; ; k++) {
         await dbSlot();
         try {
-          return await selectNow(sql, binds);
+          return await run();
         } catch (e) {
           if (k >= 2 || !/overloaded|too many resources/i.test(String(e?.message || e))) throw e;
         } finally {
@@ -58,10 +74,10 @@ export function readOnlySource(env) {
         }
         await new Promise((r) => setTimeout(r, OVERLOAD_WAIT_MS * (k + 1) * (0.5 + Math.random())));
       }
-    },
-  };
-  async function selectNow(sql, binds) {
-      const st = env.HAIL_DB.prepare(assertReadOnly(sql));
+  }
+  async function selectNow(db, sql, binds) {
+      if (!db) throw new Error('Database binding missing.');
+      const st = db.prepare(assertReadOnly(sql));
       const res = await (binds.length ? st.bind(...binds) : st).all();
       if (res?.meta?.changes || res?.meta?.rows_written || res?.meta?.changed_db) throw new Error('D1 reported a write: refusing the answer.');
       return res?.results || [];
@@ -125,6 +141,13 @@ export async function swathDay(src, date, { now = Date.now() } = {}) {
 }
 export const resetCoverage = () => {};
 
+// A month of preliminary storm reports (reportMonth.js). The month under way is cached briefly.
+export async function reportMonth(src, hazard, ym, { now = Date.now() } = {}) {
+  const rec = await readReportMonth(hazard, ym, (sql, ...b) => src.selectEvents(sql, ...b), { now });
+  if (!rec) return null;
+  return { json: JSON.stringify(rec), final: rec.complete, settled: true };
+}
+
 // Several requests for one uncached day in one isolate share one computation, and the isolate
 // keeps the last RECENT_MAX answers (about 25 KB each: ~3 MB) so a day's .json and .wsgrid.gz,
 // asked one after the other, cost one computation even where the edge cache isn't available.
@@ -161,6 +184,8 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return errorRes(405, 'Method not allowed.', cors);
     const url = new URL(request.url);
     if (url.pathname === '/health') return new Response(JSON.stringify({ ok: true }), { headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    const rm = REPORT_RE.exec(url.pathname);
+    if (rm) return reportRoute(request, env, ctx, url, cors, rm);
     const m = ROUTE_RE.exec(url.pathname);
     if (!m) return errorRes(404, 'Unknown hail path.', cors);
     const isMesh = !!m[1].startsWith('mesh/');
@@ -200,3 +225,31 @@ export default {
     return withCors(make(kind), false);
   },
 };
+
+async function reportRoute(request, env, ctx, url, cors, [, hazard, y, y2, mm]) {
+  if (y !== y2) return errorRes(404, 'Unknown hail path.', cors);
+  const ym = `${y}-${mm}`;
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const key = new Request(`${url.origin}${url.pathname}`, { method: 'GET' });
+  const reply = (res, hit) => {
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(cors)) h.set(k, v);
+    h.set('X-Hail-Cache', hit ? 'hit' : 'miss');
+    return new Response(request.method === 'HEAD' ? null : res.body, { status: res.status, headers: h });
+  };
+  if (cache) {
+    const hit = await cache.match(key);
+    if (hit) return reply(hit, true);
+  }
+  let out;
+  try {
+    out = await once(`reports ${hazard} ${ym}`, () => reportMonth(readOnlySource(env), hazard, ym));
+  } catch (err) {
+    console.log(JSON.stringify({ type: 'hail_read_failed', path: url.pathname, error: String(err?.message || err).slice(0, 300) }));
+    return errorRes(503, "Hail Spectrum's storm reports could not be read; try again shortly.", cors);
+  }
+  if (!out) return errorRes(404, "Outside the months Hail Spectrum's storm reports cover.", cors);
+  const res = new Response(out.json, { headers: { 'Content-Type': 'application/json', 'Cache-Control': out.final ? CACHE.settled : CACHE.live, 'X-Content-Type-Options': 'nosniff' } });
+  if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
+  return reply(res, false);
+}

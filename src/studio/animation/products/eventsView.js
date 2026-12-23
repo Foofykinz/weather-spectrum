@@ -89,6 +89,9 @@ export function createEventsView(rec, spec, { region } = {}) {
   const cats = hazard === 'tornado'
     ? [0, 1, 2, 3, 4, 5].filter((m) => min == null || m >= min).map((m) => ({ mag: m, label: `${m}`, color: RATING_COLORS[m], count: items.filter((it) => it.mag === m).length }))
     : classesShown.map((c) => ({ ...c, count: items.filter((it) => classOf(CLASSES, it.v) === c).length }));
+  // SPC's preliminary wind reports don't say measured or estimated: those draw as rings, and the words say so.
+  const unstated = hazard === 'wind' && items.some((it) => !it.mt);
+  const ringWord = unstated ? 'estimated or not stated' : 'estimated';
   const unknownCount = hazard === 'tornado' ? items.filter((it) => it.mag < 0).length : items.filter((it) => !(it.v > 0)).length;
   const eras = hazard === 'tornado' ? { f: items.some((it) => !it.ef), ef: items.some((it) => it.ef) } : null;
   const scaleWord = eras ? (eras.f && eras.ef ? 'F/EF' : eras.ef ? 'EF' : 'F') : '';
@@ -370,6 +373,7 @@ export function createEventsView(rec, spec, { region } = {}) {
       const Noun = (x) => x[0].toUpperCase() + x.slice(1);
       switch (kind) {
         case 'kicker':
+          if (rec.prelim) return mode === 'reveal' ? (hazard === 'hail' ? 'PRELIMINARY HAIL REPORTS BY SIZE' : 'PRELIMINARY WIND REPORTS BY SPEED') : `PRELIMINARY ${significant ? 'SIGNIFICANT ' : ''}${hazard === 'hail' ? 'HAIL' : 'WIND'} REPORTS`;
           if (mode === 'reveal') return hazard === 'tornado' ? 'EVERY TORNADO ON RECORD' : hazard === 'hail' ? 'HAIL REPORTS BY SIZE' : 'WIND REPORTS BY SPEED';
           return hazard === 'tornado' ? (significant ? 'SIGNIFICANT TORNADO TRACKS' : 'TORNADO TRACKS') : hazard === 'hail' ? (significant ? 'SIGNIFICANT HAIL REPORTS' : 'HAIL REPORTS') : significant ? 'SIGNIFICANT WIND REPORTS' : 'DAMAGING WIND REPORTS';
         case 'title':
@@ -377,12 +381,12 @@ export function createEventsView(rec, spec, { region } = {}) {
           return mode === 'reveal' ? '' : `${yearsWord === String(rec.years[0]) ? `A year of ${noun}` : `${noun[0].toUpperCase()}${noun.slice(1)}, ${yearsWord}`}${region?.kind === 'national' ? '' : ` ${where}`}`;
         case 'subtitle':
           if (mode === 'reveal' && hazard === 'tornado') return `By rating, ${eras.f && eras.ef ? 'F-scale through Jan 2007, EF-scale since' : eras.ef ? 'Enhanced Fujita scale' : 'Fujita scale'}`;
-          if (mode === 'reveal') return hazard === 'hail' ? `Reports ${minWord || 'of hail'}, smallest to largest` : `Reports ${minWord || 'of damaging wind'}, by speed. Filled: measured. Ring: estimated`;
+          if (mode === 'reveal') return hazard === 'hail' ? `Reports ${minWord || 'of hail'}, smallest to largest` : `Reports ${minWord || 'of damaging wind'}, by speed. Filled: measured. Ring: ${ringWord}`;
           return hazard === 'tornado'
             ? `Each track drawn from its recorded start to end point${min != null ? `, ${minWord}` : ''}, colored by rating`
             : hazard === 'hail'
               ? `Each dot a ${min != null ? `hail report ${minWord}` : 'report of hail'}, sized by the hail, one day at a time`
-              : `Reports${min != null ? ` ${minWord}` : ''}. Filled: measured gust. Ring: estimated. One day at a time`;
+              : `Reports${min != null ? ` ${minWord}` : ''}. Filled: measured gust. Ring: ${ringWord}. One day at a time`;
         case 'place':
           return place;
         case 'range':
@@ -440,7 +444,7 @@ export function createEventsView(rec, spec, { region } = {}) {
             ? `Tracks join each record's start and end points; real paths curve. Source: NOAA Storm Prediction Center / NCEI records.${eras.f && eras.ef ? ' F and EF ratings are different scales.' : ''}`
             : hazard === 'hail'
               ? 'Reports, not storms: one hailstorm can produce many reports. Reports are placed by date; their time of day is not in these records.'
-              : 'Reports, not storms: one storm can produce many reports. "Estimated" gusts were judged from damage, not measured.';
+              : `Reports, not storms: one storm can produce many reports. "Estimated" gusts were judged from damage, not measured.${unstated ? " SPC's preliminary reports don't say which." : ''}`;
         case 'summary':
           return `${n.toLocaleString('en-US')} ${noun} ${where}, ${yearsWord}.`;
         default:
@@ -520,6 +524,7 @@ export function createEventsView(rec, spec, { region } = {}) {
     },
     credit() {
       if (hazard === 'tornado') return `Tornadoes: NOAA Storm Prediction Center / NCEI Storm Events records (${yearsWord}), start and end points.${rec.years[1] > 2025 ? ' Latest year preliminary.' : ''}`;
+      if (rec.prelim) return `${hazard === 'hail' ? 'Hail' : 'Wind'} reports, preliminary (${yearsWord}): ${rec.prelim.sources.join('; ')}${rec.prelim.nceiThrough ? `, NCEI through ${new Date(`${rec.prelim.nceiThrough}-01T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}` : ''}. Counts can change.`;
       return `${hazard === 'hail' ? 'Hail' : 'Wind'} reports: NOAA Storm Prediction Center severe weather database (${yearsWord}).`;
     },
     stats(m) {
@@ -527,7 +532,7 @@ export function createEventsView(rec, spec, { region } = {}) {
     },
     milestones: () => milestones,
     provenance() {
-      return { hazard, count: n, years: rec.years, eras };
+      return { hazard, count: n, years: rec.years, eras, status: rec.prelim ? 'preliminary' : 'final' };
     },
     summary() {
       return { total: n, cats, unknownCount, busiest };
