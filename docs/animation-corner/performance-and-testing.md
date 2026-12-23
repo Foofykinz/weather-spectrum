@@ -11,10 +11,15 @@
 - MP4 export (Studio's WebCodecs path, 1080p30): 31 s lightning video in 30 s; 10.5 s in 10-12 s.
   ffprobe: 931 frames for 930 expected (Studio's encoder adds the final frame), 1920×1080, 30 fps.
 - Page heap after the lightning week: ~213 MB for the whole Studio page (not isolated).
-- Production build: Studio chunk 1,035 KB (354.7 KB gzip); Animation Corner adds lazy chunks
-  (AnimationPanel 9.7 KB, lightning 8.4 KB, lightningView 6.2 KB, eventsView 11.5 KB, mesh 2.3 KB,
-  meshView 6.4 KB, events 2.3 KB). The Studio chunk's own growth is the controller/document/
-  timeline modules it imports eagerly (not separately measured against the pre-change build).
+- Production build (measured against the pre-Animation-Corner commit b2c26c0, same machine):
+  Studio chunk 1,010.85 → 1,037.82 KB (+27 KB, gzip 346.6 → 355.5 KB, +8.9 KB, +2.6%); the site's
+  index chunk is unchanged (473.6 KB). Lazy chunks: AnimationPanel 10.8 KB, eventsView 15.8 KB,
+  lightningView 7.1 KB, meshView 7.5 KB, milestones 5.3 KB (+ lightning/mesh/events loaders).
+  The eager part is layout/controller/timeline/templates/presets (~44 KB source); making the layout
+  lazy would save ~6 KB gzip but makes look/shape changes async (undo risk) — left for later.
+- Sample exports (full default lengths, 1080p30 or the shape's size): lightning 31 s in 36 s,
+  Kansas reveal 4:5 30 s in 45 s, MESH 25 s in 30 s, tornado year 33 s in 14 s, hail by size 9:16
+  23 s in 14 s, wind 1:1 31 s in 25 s. Every file: frames = duration × 30 + 1.
 
 Techniques in use: sorted time indexes + binary search (reports, tracks); prefix sums/maxima for
 running statistics; accumulator checkpoints within a byte budget (48 MB lightning, 24 MB ×2
@@ -28,10 +33,10 @@ scrubbing; export is not real time), mobile-device measurements (only Chrome des
 ## Tests
 | Suite | What | Result |
 |---|---|---|
-| `node scripts/test-animation.mjs` | grid equal-area and round trip; sparse format and damage refusal; deterministic accumulation, reconciled totals, partial bins; timeline (compression flagged, reveal stages); regions; lightning crop/gaps; density placement; ramps; layout in every shape (no overlap, inside frame, variants); closing timing; 1.4 M-cell grid; uploader safety and gaps | 27/27 |
+| `node scripts/test-animation.mjs` | records filter and size reveal; highlights (spacing, determinism, scope, off switch); area words; EFC export read-only guard and size classes; grid equal-area and round trip; sparse format and damage refusal; deterministic accumulation, reconciled totals, partial bins; timeline (compression flagged, reveal stages); regions; lightning crop/gaps; density placement; ramps; layout in every shape (no overlap, inside frame, variants); closing timing; 1.4 M-cell grid; uploader safety and gaps | 34/34 |
 | `node archive-worker/test/run.test.mjs` | key allowlist, caching policy, 404 = gap never cached, 304, CORS, 503 | 8/8 |
 | `node scripts/e2e/animation.mjs <scratch>` | every template opens; reveal stage order and sum = total; scrub determinism; monotone counts; reports ≠ storms wording; lightning labels and credit; missing days named; one undo step per look; MP4 frames/size/fps; file frames vs preview (< 1%) ×3; MESH union wording; 4 shapes | 33/33 (also 33/33 through the local archive Worker) |
-| `node scripts/test-all.mjs` | all unit suites | 22/22 |
+| `node scripts/test-all.mjs` | all unit suites | 22/22 (re-run after every milestone) |
 | e2e `studio-home` | (expected path count raised 6 → 7: Animation Corner added) | 50/50 |
 | e2e `stats-events`, `render-parity` | regressions in shared drawing / records | 17/17; parity max 0.000% |
 
