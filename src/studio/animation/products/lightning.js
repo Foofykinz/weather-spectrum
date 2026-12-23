@@ -91,7 +91,9 @@ export async function loadLightning({ from, to, region, stepMinutes = 60, base =
   const d0 = Date.parse(`${from}T00:00:00Z`), d1 = Date.parse(`${to}T00:00:00Z`);
   if (!(d1 >= d0)) throw new Error('The end date is before the start date.');
   const nDays = Math.round((d1 - d0) / DAY) + 1;
-  if (nDays > 400) throw new Error('Choose at most about a year of lightning at a time.');
+  // (Memory: ~0.8 MB of decoded 10-minute frames per active day over the Lower 48, so a season is
+  // ~50 MB; a year would be ~300 MB. Longer ranges wait for the daily rollup partition: roadmap L4.)
+  if (nDays > 62) throw new Error('Choose at most 62 days of lightning at a time (longer ranges need the daily archive, not built yet).');
   const grid = NA5;
   const { win, mask, cellsIn } = regionMask(grid, region);
   if (!cellsIn) throw new Error('No archive cells fall inside the chosen area.');
