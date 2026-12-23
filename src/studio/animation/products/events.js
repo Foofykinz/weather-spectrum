@@ -44,6 +44,11 @@ export async function loadEventRecords({ hazard, region, from, to, store, min = 
   const y0 = +from.slice(0, 4), y1 = +to.slice(0, 4);
   if (!(y1 >= y0)) throw new Error('The end year is before the start year.');
   if (y1 - y0 + 1 > ANIM_LIMITS[hazard]) throw new Error(`Choose at most ${ANIM_LIMITS[hazard]} years of ${hazard} records for one animation.`);
+  // The years the final SPC records cover (index.json): a later year is said plainly, never a 404.
+  const cov = (await store.index?.().catch(() => null))?.coverage?.[hazard];
+  const noun = hazard === 'tornado' ? 'tornado records' : `${hazard} reports`;
+  if (cov?.last && y1 > cov.last) throw new Error(`The final SPC ${noun} go through ${cov.last}. ${cov.last + 1 === y1 ? y1 : `${cov.last + 1}–${y1}`} isn't in Animation Corner yet: choose dates up to Dec 31, ${cov.last}.`);
+  if (cov?.first && y0 < cov.first) throw new Error(`The SPC ${noun} start in ${cov.first}: choose dates from Jan 1, ${cov.first}.`);
   const t0 = Date.parse(`${from}T00:00:00Z`) + CST, t1 = Date.parse(`${to}T00:00:00Z`) + CST + DAY;
   const items = [];
   let done = 0;

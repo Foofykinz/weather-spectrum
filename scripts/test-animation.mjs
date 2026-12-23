@@ -583,6 +583,18 @@ await test('records: the smallest-report filter keeps exactly the reports at or 
   const tx = await loadEventRecords({ hazard: 'hail', region: regionOf({ kind: 'states', states: ['TX'] }, [{ st: 'TX', rings: [[[-106, 26], [-93.5, 26], [-93.5, 36.5], [-106, 36.5], [-106, 26]]], box: [-106, 26, -93.5, 36.5] }]), from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
   eq(tx.items.length, 2, 'state inclusion');
 });
+await test('records: a year past the final records is said plainly (no file request, no 404)', async () => {
+  const region = regionOf({ kind: 'national' });
+  let asked = 0;
+  const store = { index: async () => ({ coverage: { hail: { first: 1955, last: 2025 } } }), records: async () => (asked++, []) };
+  const err = await loadEventRecords({ hazard: 'hail', region, from: '2026-01-01', to: '2026-12-22', store }).then(() => null, (e) => e);
+  assert(err && /go through 2025\. 2026 isn't in Animation Corner yet: choose dates up to Dec 31, 2025/.test(err.message), err?.message);
+  eq(asked, 0, 'no year file requested');
+  const early = await loadEventRecords({ hazard: 'hail', region, from: '1950-01-01', to: '1950-12-31', store }).then(() => null, (e) => e);
+  assert(/start in 1955/.test(early?.message), 'before the first year');
+  const ok = await loadEventRecords({ hazard: 'hail', region, from: '2025-01-01', to: '2025-12-31', store });
+  eq(ok.items.length, 0, 'covered year loads');
+});
 await test('records: hail by size reveals each size once, and every report ends up shown', async () => {
   const region = regionOf({ kind: 'national' });
   const rec = await loadEventRecords({ hazard: 'hail', region, from: '2024-01-01', to: '2024-12-31', store: fakeStore(HAIL_ROWS) });
