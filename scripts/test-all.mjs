@@ -38,6 +38,7 @@ const UNIT = [
   ['test-entitlements', ['scripts/test-entitlements.mjs']],
   ['test-outbreak', ['scripts/test-outbreak.mjs']],
   ['test-tornado', ['scripts/test-tornado.mjs']],
+  ['test-animation', ['scripts/test-animation.mjs']],
   ['test-live', ['scripts/test-live.mjs']],
   ['test-ops', ['scripts/test-ops.mjs']],
   // The radar regression corpus; its Level II volumes when downloaded (--net-corpus downloads them).
@@ -56,6 +57,7 @@ const E2E = [
   ['group-layers', true], ['map-layers', true], ['element-library', true], ['state-map', true], ['gallery-open', true], ['export-advice', false],
   ['video-large', true],
   ['outbreak-replay', true], ['warnings-frame', true], ['tornado-replay', true],
+  ['animation', false], // (its lightning and hail-swath checks skip, saying so, without a local archive/)
   ['admin-auth', false], ['radar-smoke', true], ['radar-gl', true], ['csp-report', true],
 ];
 

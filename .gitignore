@@ -26,3 +26,6 @@ dist-e2e/
 
 # Radar volumes the corpus test downloads (scripts/corpus/level2.json lists them with checksums)
 scripts/corpus/.cache/
+
+# Animation Corner local historical archive (mirrors R2 layout; regenerate with scripts/animation/*)
+/archive/

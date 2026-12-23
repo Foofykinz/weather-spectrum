@@ -25,6 +25,7 @@
     "@vitejs/plugin-react": "^4.0.0",
     "autoprefixer": "^10.4.16",
     "d3-contour": "^4.0.2",
+    "jsfive": "^0.4.2",
     "postcss": "^8.4.31",
     "shapefile": "^0.6.6",
     "tailwindcss": "^3.3.0",

@@ -1,5 +1,6 @@
 import { FORECAST_TEMPLATES } from './forecast/model.js';
 import { STAT_TEMPLATES } from './stats/templates.js';
+import { ANIM_TEMPLATES } from './animation/templates.js';
 
 // Studio's templates and how the library groups them. uses: the data a
 // template loads; group: live / content (videos), posts (graphics) or
@@ -34,11 +35,14 @@ export const TEMPLATES = [
   ...FORECAST_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'forecast', group: 'forecast' })),
   // Statistics graphics (stats/templates.js): compositions of charts, maps and cards from the historical records.
   ...STAT_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'stats', group: 'posts' })),
+  // Animation Corner (animation/templates.js): data-driven animated videos (lightning, tornadoes, hail, wind).
+  ...ANIM_TEMPLATES.map((t) => ({ id: t.id, label: t.label, blurb: t.blurb, uses: 'anim', group: 'content' })),
 ];
 // The YouTube thumbnail is a graphic made from one of the videos.
 export const THUMB_ITEM = { id: 'thumb', label: 'YouTube thumbnail', blurb: '1280 x 720, from any video' };
 export const CATEGORIES = {
   video: [
+    { id: 'animation', label: 'Animation Corner', ids: ANIM_TEMPLATES.map((t) => t.id) },
     { id: 'history', label: 'History and engagement', ids: ['outbreakReplay', 'tornadoReplay', 'onthisday', 'tracksReel', 'top3', 'busiest', 'month', 'sweep', 'yoy'] },
     { id: 'now', label: 'Current and breaking', ids: ['radarLoop', 'live', 'liveOne', 'reports'] },
     { id: 'forecast', label: 'Forecasts and briefings', ids: ['outlook'] },

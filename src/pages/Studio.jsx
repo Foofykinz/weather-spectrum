@@ -123,6 +123,8 @@ import { frameDocument, FRAME_PRESETS } from '../studio/outbreak/frameDocument';
 import { madeOf, rebind } from '../studio/outbreak/relayout';
 import { zoneForStates } from '../studio/zones';
 import { createReplay, stormPlace } from '../studio/outbreak/replay';
+import { useAnimation } from '../studio/animation/useAnimation';
+const AnimationPanel = lazy(() => import('../components/studio/AnimationPanel'));
 import { loadTornadoEvent, TORNADO_EVENTS, eventBySlug } from '../studio/tornado/data';
 import { createSiteRadar } from '../studio/tornado/siteRadar';
 import { tornadoDocument, presetsFor as tornadoPresetsFor, TORNADO_PRESETS } from '../studio/tornado/document';
@@ -647,6 +649,8 @@ function StudioEditor({ initial = null }) {
                   : template === 'tornadoReplay'
                     ? ['tr', tornadoSlug]
                     : ['rp', replayDate, replayKept]
+                : uses === 'anim'
+                ? ['an', template]
                 : uses === 'post'
                   ? ['ps', template, template === 'pRain' ? rainLayer : template === 'pTemps' ? 0 : Math.min(postDay, POST_DAYS[template] || 1), template === 'pSnow' ? snowKind : 0, liveTick, template === 'bAlerts' ? alertEvent : template === 'bThreat' ? `${threatKind}${threatDay}` : template === 'bSat' ? satRegion : template === 'bTracks' ? `${trackDay}|${trackDays}` : template === 'bRadar' ? `${radarSrc}|${radarKey}|${radarDate}|${radarPanes}` : 0]
                   : uses === 'forecast'
@@ -696,8 +700,8 @@ function StudioEditor({ initial = null }) {
     const job =
       uses === 'forecast'
         ? loadCities().then(() => ({ asOf: new Date() })) // your own forecast: nothing official to load
-        : uses === 'stats'
-        ? Promise.resolve({ asOf: new Date() }) // statistics load their own records, element by element
+        : uses === 'stats' || uses === 'anim'
+        ? Promise.resolve({ asOf: new Date() }) // statistics (element by element) and Animation Corner load their own records
         : uses === 'radarLoop'
         ? Promise.all([pickRadarWarning(), loadCities()]).then(async ([{ list, warn }]) => ({ list, warn, loop: warn ? await loadRadarLoop(warn, radarProd) : null, asOf: new Date() }))
         : uses === 'live'
@@ -842,6 +846,20 @@ function StudioEditor({ initial = null }) {
   const [, setSiteTick] = useState(0); // a tornado replay's radar product loaded (its status shows)
   const replayT = useRef(0); // the video time being drawn (the replay's words follow it)
   const lastSiteScans = useRef(""); // (export) the scans the previous tornado replay frame drew
+  // Your own elements over the piece: a composition document
+  // (src/studio/composition) edited by the composition editor. The template's
+  // graphic is its locked "template" element (drawn by the template).
+  // (Declared before the piece is built: Animation Corner's settings live in it.)
+  const blankComposition = (format) => {
+    const d = newComposition({ format, kind: 'graphic' });
+    return { ...d, canvas: { ...d.canvas, background: { type: 'template' } }, elements: [newElement('template', { id: 'template', name: 'Template', locked: true, box: { x: 0, y: 0, w: d.canvas.w, h: d.canvas.h } })] };
+  };
+  const [cdoc, setCompState] = useState(() => blankComposition('9x16'));
+  const compRef = useRef(cdoc);
+  compRef.current = cdoc;
+  // Animation Corner (src/studio/animation): loads its data, drives its controller and lays out
+  // its composition; the composition holds its settings (doc.anim).
+  const anim = useAnimation({ active: uses === 'anim', template, cdoc, setComp: (d) => setComp(d), format: vFormat });
   // Builds the piece from the data (the template's own graphic or video).
   // Also called for another shape when customizing a layout (its camera there).
   const buildPiece = () => {
@@ -879,6 +897,8 @@ function StudioEditor({ initial = null }) {
             ctx.restore();
           },
         };
+      // Animation Corner: the composition is the piece; its controller draws the maps and its own elements.
+      if (uses === 'anim') return anim.piece();
       // Outbreak Replay: the composition is the piece (laid out per preset and shape); this draws its background.
       if (uses === 'replay' && replay?.still) {
         // Tornado warnings in a time frame: a still; the composition is the piece.
@@ -961,7 +981,7 @@ function StudioEditor({ initial = null }) {
       return { error: err.message };
     }
   };
-  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, replay, replayTick, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, threatFill, threatHatch, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
+  const video = useMemo(() => withCalloutBase(buildPiece()), [vFormat, gFormat, rebuild, replay, replayTick, anim.anim, anim.tick, data, template, month, hook, backdrop, liveKey, histList, histKey, rainZoom, tempWhich, tempOffset, alertsWide, alertColors, tracksBusiest, threatFill, threatHatch, style.accent, T.accentSolid, T.footName, T.logo, T.branded, badgeLogo, fcReady, fcLook, kit?.brandName, fx.refData]); // eslint-disable-line react-hooks/exhaustive-deps
   // Your own wording for script lines (index -> text). Kept in saved projects only.
   const [edits, setEdits] = useState({});
   // Your caption edits on the script's captions ({ key: { orig, text, dFrom, dTo, on } }) and captions you added.
@@ -1009,16 +1029,6 @@ function StudioEditor({ initial = null }) {
     },
     [] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  // Your own elements over the piece: a composition document
-  // (src/studio/composition) edited by the composition editor. The template's
-  // graphic is its locked "template" element (drawn by the template).
-  const blankComposition = (format) => {
-    const d = newComposition({ format, kind: 'graphic' });
-    return { ...d, canvas: { ...d.canvas, background: { type: 'template' } }, elements: [newElement('template', { id: 'template', name: 'Template', locked: true, box: { x: 0, y: 0, w: d.canvas.w, h: d.canvas.h } })] };
-  };
-  const [cdoc, setCompState] = useState(() => blankComposition('9x16'));
-  const compRef = useRef(cdoc);
-  compRef.current = cdoc;
   // Outbreak Replay: the composition's replay settings drive the replay (its length too).
   const replayCfg = JSON.stringify(cdoc.replay || null);
   useEffect(() => {
@@ -2651,6 +2661,7 @@ function StudioEditor({ initial = null }) {
         replay: (c, el, b, rc) => {
           const rp = videoNow.current?.parts?.replay;
           if (!rp) return false;
+          if (rp.paintElement?.(c, el, b, rc)) return true; // (Animation Corner's own elements)
           const wl = doc.replay?.look?.warnings || {};
           if (el.replay?.kind === 'legend' && rp.still && wl.colorBy === 'time') paintTimeLegend(c, b, rp, el.style || {}, rc?.k || 1, { look: wl });
           else if (el.replay?.kind === 'legend' && rp.site && el.replay.map) {
@@ -4774,6 +4785,11 @@ function StudioEditor({ initial = null }) {
       )}
       {(template === 'bTracks' || uses === 'tracks') && trackControls}
       {uses === 'replay' && (isFrame ? frameControls : replayControls)}
+      {uses === 'anim' && (
+        <Suspense fallback={<p className="text-xs text-slate-500">Loading Animation Corner…</p>}>
+          <AnimationPanel anim={anim} template={template} />
+        </Suspense>
+      )}
       {template === 'bSat' && (
         <div className="flex flex-wrap gap-1.5">
           {SAT_REGIONS.map((r) => (

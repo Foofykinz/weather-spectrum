@@ -1,0 +1,415 @@
+// Animation Corner unit tests (no DOM, no network). Synthetic data here is
+// test-only and labelled as such; it is never shipped as weather.
+import { NA5, createLaea, cellOf, cellCenter, lonLatToGridXY, windowOfBox, gridProjection } from '../src/studio/animation/archive/grid.js';
+import { packGrid, openGrid, frameFromEntries, sumFrames, maxFrames, encodeFrame, decodeFrame, SparseFrame } from '../src/studio/animation/archive/sparse.js';
+import { createAccumulator, frameTotals } from '../src/studio/animation/accumulate.js';
+import { buildTimeline, activityWeights } from '../src/studio/animation/timeline.js';
+import { regionOf, CONUS_BOX } from '../src/studio/animation/region.js';
+import { loadLightning, cropFrame, regionMask, mergeGaps } from '../src/studio/animation/products/lightning.js';
+import { buildLookup, rasterize, normalize } from '../src/studio/animation/render/density.js';
+import { rampLut, logScale, logTicks, scaleTop } from '../src/studio/animation/ramps.js';
+import { camForBox } from '../src/studio/projection.js';
+import { gzipSync } from 'node:zlib';
+import { animDocument, retimeAnim, ANIM_SHAPES } from '../src/studio/animation/document.js';
+import { ANIM_TEMPLATES, defaultSpec } from '../src/studio/animation/templates.js';
+import { phasesOf, DEFAULT_PLAYBACK } from '../src/studio/animation/controller.js';
+import { createMeshView } from '../src/studio/animation/products/meshView.js';
+import { SIZES } from '../src/studio/composition/document.js';
+
+let passed = 0;
+const failures = [];
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`PASS ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`FAIL ${name}: ${e.stack || e.message}`);
+  }
+}
+const assert = (c, m) => {
+  if (!c) throw new Error(m || 'assertion failed');
+};
+const eq = (a, b, m) => assert(a === b, `${m || ''} expected ${b}, got ${a}`);
+const near = (a, b, tol, m) => assert(Math.abs(a - b) <= tol, `${m || ''} expected ${b}±${tol}, got ${a}`);
+
+// ── grid ──────────────────────────────────────────────────────────────────
+await test('grid: LAEA round trip (sub-micro-degree)', () => {
+  const p = createLaea(45, -100);
+  for (let lat = 15; lat <= 60; lat += 3.1)
+    for (let lon = -140; lon <= -55; lon += 4.7) {
+      const [x, y] = p.forward(lon, lat);
+      const [a, b] = p.inverse(x, y);
+      near(a, lon, 1e-6);
+      near(b, lat, 1e-6);
+    }
+});
+await test('grid: equal area — a 1°x1° box has its ellipsoidal area at 25°N and 50°N', () => {
+  // Exact ellipsoid area of a lat/lon quad via the authalic sphere.
+  const a = 6378137, f = 1 / 298.257223563, e2 = f * (2 - f), e = Math.sqrt(e2);
+  const q = (s) => (1 - e2) * (s / (1 - e2 * s * s) - (1 / (2 * e)) * Math.log((1 - e * s) / (1 + e * s)));
+  const exact = (lat1, lat2, dlon) => (a * a / 2) * (q(Math.sin((lat2 * Math.PI) / 180)) - q(Math.sin((lat1 * Math.PI) / 180))) * ((dlon * Math.PI) / 180);
+  const p = gridProjection(NA5);
+  for (const lat of [25, 50]) {
+    // Shoelace in projected metres over a densified ring.
+    const ring = [];
+    const N = 200;
+    for (let i = 0; i <= N; i++) ring.push([-100 + i / N, lat]);
+    for (let i = 0; i <= N; i++) ring.push([-99, lat + i / N]);
+    for (let i = 0; i <= N; i++) ring.push([-99 - i / N, lat + 1]);
+    for (let i = 0; i <= N; i++) ring.push([-100, lat + 1 - i / N]);
+    let A = 0;
+    const xy = ring.map(([lo, la]) => p.forward(lo, la));
+    for (let i = 0; i < xy.length - 1; i++) A += xy[i][0] * xy[i + 1][1] - xy[i + 1][0] * xy[i][1];
+    near(Math.abs(A / 2) / exact(lat, lat + 1, 1), 1, 1e-4, `area ratio at ${lat}N`);
+  }
+});
+await test('grid: covers the MRMS CONUS domain; cell lookup is consistent', () => {
+  for (const [lon, lat] of [[-130, 20], [-60, 20], [-130, 55], [-60, 55], [-97.5, 35.2]]) assert(cellOf(NA5, lon, lat) >= 0, `${lon},${lat} outside`);
+  const i = cellOf(NA5, -97.5, 35.2);
+  eq(cellOf(NA5, ...cellCenter(NA5, i)), i, 'centre maps back to its cell');
+  eq(cellOf(NA5, 0, 0), -1, 'far outside');
+});
+await test('grid: windowOfBox contains every point of the box', () => {
+  const box = { w: -102.1, e: -94.6, s: 36.9, n: 40.1 };
+  const w = windowOfBox(NA5, box);
+  for (let lat = box.s; lat <= box.n; lat += 0.4)
+    for (let lon = box.w; lon <= box.e; lon += 0.4) {
+      const [c, r] = lonLatToGridXY(NA5, lon, lat);
+      assert(c >= w.c0 && c < w.c1 && r >= w.r0 && r < w.r1);
+    }
+});
+
+// ── sparse container ──────────────────────────────────────────────────────
+await test('sparse: frame and container round trip', () => {
+  const f1 = frameFromEntries([[5, 3], [2, 1], [1000000, 70000], [7, 0]]);
+  eq(f1.size, 3, 'zero entries dropped');
+  const f2 = frameFromEntries([]);
+  const bytes = packGrid({ product: 'test', grid: { id: 'x', cols: 1490, rows: 960 } }, [f1, f2, f1]);
+  const g = openGrid(bytes);
+  eq(g.count, 3);
+  eq(g.header.product, 'test');
+  const back = g.frameAt(2);
+  eq([...back.idx].join(), '2,5,1000000');
+  eq([...back.val].join(), '1,3,70000');
+  eq(g.frameAt(1).size, 0);
+});
+await test('sparse: damaged files are refused, not read as zeros', () => {
+  const bytes = packGrid({ grid: { id: 'x', cols: 10, rows: 10 } }, [frameFromEntries([[3, 2]])]);
+  let threw = false;
+  try {
+    openGrid(bytes.subarray(0, bytes.length - 1)).frameAt(0);
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'truncated frame must throw');
+  threw = false;
+  try {
+    const b = bytes.slice();
+    b[0] = 0;
+    openGrid(b);
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'bad magic must throw');
+  threw = false;
+  try {
+    decodeFrame(Uint8Array.from([1, 200]), 100); // cell 200 in a 100-cell grid
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'out-of-grid index must throw');
+});
+await test('sparse: sum and max of frames', () => {
+  const a = frameFromEntries([[1, 2], [4, 5]]), b = frameFromEntries([[1, 7], [9, 1]]);
+  eq([...sumFrames([a, b]).val].join(), '9,5,1');
+  eq([...maxFrames([a, b]).val].join(), '7,5,1');
+});
+
+// ── accumulation ──────────────────────────────────────────────────────────
+// Synthetic frames (test-only): 200 one-hour bins over 50 cells.
+function synthFrames(n = 200, cells = 50, seed = 7) {
+  let s = seed;
+  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const frames = [];
+  for (let i = 0; i < n; i++) {
+    const m = new Map();
+    const k = Math.floor(rnd() * 8);
+    for (let j = 0; j < k; j++) m.set(Math.floor(rnd() * cells), 1 + Math.floor(rnd() * 20));
+    const f = frameFromEntries(m);
+    frames.push({ t0: i * 3600e3, t1: (i + 1) * 3600e3, idx: f.idx, val: f.val });
+  }
+  return frames;
+}
+await test('accumulate: same moment -> same grid, whatever was played before', () => {
+  const frames = synthFrames();
+  const ref = createAccumulator({ cells: 50, frames });
+  const want = ref.stateAt(123.5 * 3600e3).grid.slice();
+  const a = createAccumulator({ cells: 50, frames });
+  for (const t of [199, 3, 150, 0, 124, 60, 123.9, 10]) a.stateAt(t * 3600e3); // scrub around
+  eq(a.stateAt(123.5 * 3600e3).grid.join(), want.join(), 'after scrubbing');
+  const b = createAccumulator({ cells: 50, frames });
+  for (let t = 0; t <= 123.5; t += 0.25) b.stateAt(t * 3600e3); // play forward
+  eq(b.stateAt(123.5 * 3600e3).grid.join(), want.join(), 'after playing');
+  const c = createAccumulator({ cells: 50, frames });
+  for (let t = 200; t >= 123.5; t -= 0.5) c.stateAt(t * 3600e3); // play backward
+  eq(c.stateAt(123.5 * 3600e3).grid.join(), want.join(), 'after reverse scrubbing');
+});
+await test('accumulate: totals reconcile with frames; partial bins never count', () => {
+  const frames = synthFrames();
+  const acc = createAccumulator({ cells: 50, frames });
+  const tot = frameTotals(frames);
+  const st = acc.stateAt(100.99 * 3600e3); // inside bin 100: 100 bins complete
+  eq(st.k, 100);
+  const sumGrid = st.grid.reduce((a, b) => a + b, 0);
+  eq(sumGrid, tot.slice(0, 100).reduce((a, b) => a + b, 0), 'grid sum == frame totals');
+  eq(acc.stateAt(-1).k, 0, 'before the start: nothing');
+  eq(acc.stateAt(1e15).k, 200, 'after the end: everything');
+  eq(acc.stateAt(1e15).grid.reduce((a, b) => a + b, 0), tot.reduce((a, b) => a + b, 0));
+});
+await test('accumulate: max and threshold-count ops', () => {
+  const frames = [
+    { t0: 0, t1: 1, idx: Uint32Array.of(0, 1), val: Uint32Array.of(10, 30) },
+    { t0: 1, t1: 2, idx: Uint32Array.of(0, 2), val: Uint32Array.of(25, 5) },
+    { t0: 2, t1: 3, idx: Uint32Array.of(0), val: Uint32Array.of(20) },
+  ];
+  eq([...createAccumulator({ cells: 3, frames, op: 'max' }).stateAt(3).grid].join(), '25,30,5');
+  eq([...createAccumulator({ cells: 3, frames, op: 'count', threshold: 20 }).stateAt(3).grid].join(), '2,1,0');
+});
+await test('accumulate: recent glow fades with age; the bin in progress is cosmetic only', () => {
+  const frames = [
+    { t0: 0, t1: 10, idx: Uint32Array.of(0), val: Uint32Array.of(10) },
+    { t0: 10, t1: 20, idx: Uint32Array.of(1), val: Uint32Array.of(10) },
+  ];
+  const acc = createAccumulator({ cells: 2, frames });
+  const out = new Float32Array(2);
+  acc.recentAt(15, 20, out);
+  near(out[0], 7.5, 1e-6, 'completed 5 ago of 20 persistence');
+  near(out[1], 5, 1e-6, 'half-way through the current bin');
+  eq(acc.stateAt(15).grid.join(), '10,0', 'counts only the completed bin');
+});
+await test('accumulate: memory stays within budget for a big grid', () => {
+  const frames = synthFrames(2000, 1000);
+  const acc = createAccumulator({ cells: 1000, frames, budgetBytes: 1 << 20 });
+  for (let t = 0; t < 2000; t += 37) acc.stateAt(t * 3600e3);
+  assert(acc.bytes() <= (1 << 20) + 4000 * 2, `bytes ${acc.bytes()}`);
+});
+
+// ── timeline ──────────────────────────────────────────────────────────────
+await test('timeline: intro, run, hold, outro map to data time', () => {
+  const tl = buildTimeline([{ kind: 'intro', dur: 2 }, { kind: 'run', dur: 10, from: 0, to: 1000 }, { kind: 'hold', dur: 1 }, { kind: 'outro', dur: 3 }]);
+  eq(tl.total, 16);
+  eq(tl.at(0).kind, 'intro');
+  eq(tl.at(0).data, 0);
+  eq(tl.at(7).data, 500);
+  eq(tl.at(12.5).kind, 'hold');
+  eq(tl.at(12.5).data, 1000);
+  eq(tl.at(16).kind, 'outro');
+  eq(tl.at(99).t, 16, 'clamped');
+  eq(tl.videoAt(500), 7);
+});
+await test('timeline: compression spends time on activity, monotone, flagged', () => {
+  const w = activityWeights([0, 0, 0, 100, 100, 0, 0, 0, 0, 0]);
+  const tl = buildTimeline([{ kind: 'run', dur: 10, from: 0, to: 10, warp: w }]);
+  let prev = -1;
+  for (let t = 0; t <= 10; t += 0.05) {
+    const d = tl.at(t).data;
+    assert(d >= prev - 1e-12, 'monotone');
+    prev = d;
+  }
+  assert(tl.at(5).compressed, 'flagged');
+  const busy = tl.videoAt(5) - tl.videoAt(3); // two busy steps
+  const quiet = tl.videoAt(10) - tl.videoAt(5); // five quiet ones
+  assert(busy > quiet, `busy ${busy} vs quiet ${quiet}`);
+  near(tl.at(tl.videoAt(4.2)).data, 4.2, 1e-9, 'inverse');
+});
+await test('timeline: reveal stages are known at every moment', () => {
+  const tl = buildTimeline([{ kind: 'run', dur: 4, from: 0, to: 10 }, { kind: 'reveal', dur: 2, stage: 0 }, { kind: 'reveal', dur: 2, stage: 1 }]);
+  eq(tl.at(1).stage, null);
+  eq(tl.at(5).stage, 0);
+  near(tl.at(5).stageProgress, 0.5, 1e-9);
+  eq(tl.at(7).stage, 1);
+  eq(tl.at(5).data, 10, 'data parked at the end during reveals');
+});
+
+// ── geography ─────────────────────────────────────────────────────────────
+const square = [{ st: 'KS', rings: [[[-102, 37], [-94.6, 37], [-94.6, 40], [-102, 40], [-102, 37]]], box: [-102, 37, -94.6, 40] }];
+await test('region: states, radius and box inclusion', () => {
+  const ks = regionOf({ kind: 'states', states: ['ks'] }, square);
+  eq(ks.label, 'Kansas');
+  assert(ks.contains(-98, 38.5) && !ks.contains(-93, 38.5));
+  const rr = regionOf({ kind: 'radius', center: [-97.5, 35.5], miles: 50, label: 'Oklahoma City' });
+  assert(rr.contains(-97.5, 36.1) && !rr.contains(-97.5, 36.4), '50 mi ≈ 0.72° of latitude');
+  const bx = regionOf({ kind: 'box', box: { w: -100, e: -90, s: 30, n: 40 } });
+  assert(bx.contains(-95, 35) && !bx.contains(-89, 35));
+  let threw = false;
+  try {
+    regionOf({ kind: 'states', states: ['ZZ'] }, square);
+  } catch {
+    threw = true;
+  }
+  assert(threw, 'unknown state refused');
+});
+
+// ── lightning adapter (synthetic archive, test-only) ──────────────────────
+function fakeArchive() {
+  // Two days; day 2 is missing from the archive. Bins of 10 min.
+  const date = '2025-05-16';
+  const cell = cellOf(NA5, -98, 38.5); // inside the test "Kansas"
+  const outside = cellOf(NA5, -90, 35);
+  const frames = [];
+  const coverage = { G19: [], G18: [] };
+  for (let b = 0; b < 144; b++) {
+    frames.push(frameFromEntries(b === 120 ? [[cell, 5], [outside, 9]] : b === 121 ? [[cell, 2]] : []));
+    coverage.G19.push(b === 130 ? 0 : 30); // one bin with no East files
+    coverage.G18.push(30);
+  }
+  const header = {
+    product: 'goes-glm-flash-density', grid: { id: NA5.id, cols: NA5.cols, rows: NA5.rows }, binMinutes: 10, expectedFilesPerBin: 30,
+    satellites: [{ sat: 'G19', sector: 'lon >= -110' }, { sat: 'G18', sector: 'lon < -110' }], coverage, measure: 'test',
+  };
+  const gz = gzipSync(packGrid(header, frames));
+  const files = {
+    [`/a/lightning/glm/v1/days/2025/05/${date}.json`]: JSON.stringify({ date, flashes: 16 }),
+    [`/a/lightning/glm/v1/bins/2025/05/${date}.wsgrid.gz`]: gz,
+  };
+  return async (url) => {
+    const body = files[url];
+    if (!body) return new Response('nope', { status: 404 });
+    return new Response(body, { status: 200 });
+  };
+}
+await test('lightning: crops to the region, counts reconcile, missing day is a gap (not zero)', async () => {
+  const region = regionOf({ kind: 'states', states: ['KS'] }, square);
+  const { gunzipSync } = await import('node:zlib');
+  const d = await loadLightning({ from: '2025-05-16', to: '2025-05-17', region, stepMinutes: 60, base: '/a', fetchImpl: fakeArchive(), inflate: async (b) => new Uint8Array(gunzipSync(b)) });
+  eq(d.total, 7, 'only the Kansas cell (5 + 2)');
+  eq(d.days[0].flashes, 7);
+  eq(d.days[1].flashes, null, 'missing day has no count');
+  assert(d.days[1].missing);
+  eq(d.frames.length, 24, 'hourly frames for the archived day only');
+  eq(d.steps.length, 48);
+  eq(d.steps[30].flashes, null, 'missing day steps are null');
+  const acc = createAccumulator({ cells: d.win.cols * d.win.rows, frames: d.frames });
+  eq(acc.stateAt(d.to).grid.reduce((a, b) => a + b, 0), d.total, 'grid == total');
+  const g130 = d.gaps.find((g) => g.from === Date.parse('2025-05-16T21:00:00Z'));
+  assert(g130 && g130.coverage < 1, 'the bin with no East files is a partial-coverage gap');
+  assert(d.gaps.some((g) => g.why === 'not in the archive'));
+});
+await test('lightning: a step that is not a multiple of the archive bin is refused', async () => {
+  const region = regionOf({ kind: 'states', states: ['KS'] }, square);
+  const { gunzipSync } = await import('node:zlib');
+  let threw = false;
+  try {
+    await loadLightning({ from: '2025-05-16', to: '2025-05-16', region, stepMinutes: 25, base: '/a', fetchImpl: fakeArchive(), inflate: async (b) => new Uint8Array(gunzipSync(b)) });
+  } catch {
+    threw = true;
+  }
+  assert(threw);
+});
+await test('lightning: gaps merge only when adjacent and alike', () => {
+  const g = mergeGaps([{ from: 0, to: 10, why: 'a' }, { from: 10, to: 20, why: 'a' }, { from: 20, to: 30, why: 'b' }]);
+  eq(g.length, 2);
+  eq(g[0].to, 20);
+});
+
+// ── rendering (pure parts) ────────────────────────────────────────────────
+await test('density: lookup + raster place a cell where it is on the map', () => {
+  const region = regionOf({ kind: 'box', box: { w: -100, e: -96, s: 37, n: 40 } });
+  const { win } = regionMask(NA5, region);
+  const W = 400, H = 300;
+  const cam = camForBox(region.box, { w: W, h: H });
+  const lk = buildLookup(NA5, win, cam, W, H);
+  const vals = new Float32Array(win.cols * win.rows);
+  const c = cellOf(NA5, -98, 38.5);
+  const local = (Math.floor(c / NA5.cols) - win.r0) * win.cols + ((c % NA5.cols) - win.c0);
+  vals[local] = 1;
+  const px = rasterize(lk, win, vals, null, { ramp: 'spectrum', smooth: false });
+  // The brightest pixel should be near the frame position of -98, 38.5.
+  let best = -1, bi = 0;
+  for (let p = 0; p < lk.rw * lk.rh; p++) if (px[p * 4 + 3] > best) (best = px[p * 4 + 3]), (bi = p);
+  const x = ((bi % lk.rw) + 0.5) / lk.s, y = (Math.floor(bi / lk.rw) + 0.5) / lk.s;
+  const wx = cam.cx + (x - W / 2) / cam.k;
+  near(wx, -98, 0.08, 'longitude of the lit pixel');
+  assert(best > 0);
+});
+await test('ramps: monotone lightness; log scale and ticks', () => {
+  for (const id of ['spectrum', 'magma', 'inferno', 'viridis', 'cividis', 'ice']) {
+    const lut = rampLut(id);
+    const L = (i) => 0.2126 * lut[i * 3] + 0.7152 * lut[i * 3 + 1] + 0.0722 * lut[i * 3 + 2];
+    assert(L(255) > L(128) && L(128) > L(10), `${id} brightens`);
+  }
+  const f = logScale(1000);
+  eq(f(0), 0);
+  near(f(1000), 1, 1e-9);
+  near(f(Math.sqrt(1000)), 0.5, 1e-9);
+  eq(logTicks(1000).join(), '1,3,10,30,100,300,1000');
+  eq(scaleTop([0, 0, 1, 2, 3, 900]), 1000);
+  eq(normalize(Uint32Array.of(0, 10), 10, new Float32Array(2))[1], 1);
+});
+
+// ── layout (found in the rendered contact sheets, Dec 23) ─────────────────
+const READING = ['Kicker', 'Title', 'Second line', 'Date', 'Count', 'Count words', 'Legend', 'Activity chart', 'Data note', 'Your name', 'Data sources'];
+const overlaps = (a, b) => a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1;
+await test('layout: every template is laid out for every shape (same elements: Studio switches shapes by variant)', () => {
+  for (const t of ANIM_TEMPLATES) {
+    const spec = defaultSpec(t.id);
+    const info = { box: CONUS_BOX, title: t.label, kind: t.kind, playback: { ...DEFAULT_PLAYBACK, ...spec.playback } };
+    for (const f of ANIM_SHAPES) {
+      const doc = animDocument(t.id, f, info, spec);
+      const others = ANIM_SHAPES.filter((x) => x !== f);
+      assert(others.every((x) => doc.variants[x]?.boxes), `${t.id} ${f}: variants ${Object.keys(doc.variants)}`);
+    }
+  }
+});
+await test('layout: nothing leaves the frame and the reading elements never overlap, in every shape', () => {
+  for (const t of ANIM_TEMPLATES) {
+    const spec = defaultSpec(t.id);
+    const info = { box: CONUS_BOX, title: t.label, kind: t.kind, playback: { ...DEFAULT_PLAYBACK, ...spec.playback } };
+    const doc = animDocument(t.id, '16x9', info, spec);
+    for (const f of ANIM_SHAPES) {
+      const [W, H] = SIZES[f];
+      const boxOf = (e) => (f === '16x9' ? e.box : doc.variants[f].boxes[e.id]);
+      const els = doc.elements.filter((e) => e.type !== 'template');
+      for (const e of els) {
+        const b = boxOf(e);
+        assert(b.x >= -1 && b.y >= -1 && b.x + b.w <= W + 1 && b.y + b.h <= H + 1, `${t.id} ${f}: ${e.name} leaves the frame ${JSON.stringify(b)}`);
+      }
+      const reading = READING.map((n) => els.find((e) => e.name === n)).filter(Boolean);
+      for (let i = 0; i < reading.length; i++)
+        for (let j = i + 1; j < reading.length; j++) assert(!overlaps(boxOf(reading[i]), boxOf(reading[j])), `${t.id} ${f}: ${reading[i].name} overlaps ${reading[j].name}`);
+    }
+  }
+});
+await test("layout: the closing starts where the product's timeline closes (a reveal is not intro + run + hold)", () => {
+  const segs = [{ kind: 'intro', dur: 2.5 }, ...Array.from({ length: 8 }, (_, i) => ({ kind: 'reveal', stage: i, dur: 2.6 })), { kind: 'hold', dur: 1 }, { kind: 'outro', dur: 5 }];
+  const ph = phasesOf(buildTimeline(segs));
+  near(ph.closeAt, 2.5 + 8 * 2.6 + 1, 1e-9);
+  const t = ANIM_TEMPLATES.find((x) => x.kind === 'reveal');
+  const spec = defaultSpec(t.id);
+  const doc = animDocument(t.id, '16x9', { box: CONUS_BOX, title: 'x', kind: 'reveal', playback: { ...DEFAULT_PLAYBACK, ...spec.playback }, closeAt: ph.closeAt }, spec);
+  const closing = doc.elements.filter((e) => e.animRole === 'outro');
+  assert(closing.length >= 4 && closing.every((e) => e.time.from >= ph.closeAt - 1e-9), 'closing elements start at the close');
+  // Retiming keeps each closing element's offset from the close.
+  const offs = closing.map((e) => e.time.from - ph.closeAt);
+  const fix = retimeAnim(doc.elements, { ...DEFAULT_PLAYBACK, outro: 5 }, { closeAt: ph.closeAt + 4 });
+  closing.forEach((e, i) => near(fix[e.id].time.from - (ph.closeAt + 4), offs[i], 1e-6, e.name));
+});
+await test('mesh view: a full-size grid (1.4 million cells) builds without spreading it into a call', () => {
+  const win = windowOfBox(NA5, CONUS_BOX, 0);
+  const cells = win.cols * win.rows;
+  assert(cells > 3e5, `full window (${cells} cells)`); // far past what a spread call takes
+  // Test-only synthetic frames (not weather).
+  const frame = (t0, n) => ({ t0, t1: t0 + 86400000, idx: Uint32Array.from({ length: n }, (_, i) => i * 7), val: Uint16Array.from({ length: n }, () => 400) });
+  const f1 = frame(0, 1000), f2 = frame(86400000, 1000);
+  const a = (n) => ({ idx: Uint32Array.from({ length: n }, (_, i) => i * 7), val: Uint16Array.from({ length: n }, () => 250) });
+  const data = { product: 'mesh', grid: NA5, win, frames: [f1, f2], area1: [a(1000), a(1000)], area2: [a(0), a(0)], days: [{ date: 'a', t0: 0, t1: 86400000, km2GE1in: 25000 }, { date: 'b', t0: 86400000, t1: 2 * 86400000, km2GE1in: 25000 }], gaps: [], from: 0, to: 2 * 86400000 };
+  const v = createMeshView(data, { data: { measure: 'max' }, playback: DEFAULT_PLAYBACK });
+  assert(v && typeof v.words === 'function');
+  v.dispose?.();
+});
+
+console.log(`${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log(`FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);

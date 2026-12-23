@@ -29,7 +29,7 @@ try {
   ok('home: shown on arrival', await has('[data-studio-home]'));
   ok('home: the question and the promise', (await text('What will you create today?')) && (await text('Real weather data. Powerful creative tools. Your imagination.')));
   ok('home: breaking weather, official and your own forecasts kept apart', (await text('Breaking weather')) && (await text('Official forecasts')) && (await text('Your own forecast')));
-  ok('home: path boxes start closed (title and purpose only)', (await b.eval(`document.querySelectorAll('[data-path] button[aria-expanded=false]').length`)) === 6 && !(await text('Which months have the most tornadoes?')));
+  ok('home: path boxes start closed (title and purpose only)', (await b.eval(`document.querySelectorAll('[data-path] button[aria-expanded=false]').length`)) === 7 && /* six paths + Animation Corner (Dec 23) */ !(await text('Which months have the most tornadoes?')));
   await b.eval(`document.querySelector('[data-path="stats"] button[aria-expanded]').click()`);
   await b.sleep(150);
   ok('home: a box opens to its choices (questions the records can answer)', (await text('Which months have the most tornadoes?')) && (await b.eval(`document.querySelector('[data-path="stats"] button[aria-expanded]').getAttribute('aria-expanded')`)) === 'true');

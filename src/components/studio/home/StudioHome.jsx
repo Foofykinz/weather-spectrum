@@ -39,6 +39,20 @@ const PATHS = [
     ],
   },
   {
+    id: 'animation',
+    title: 'Animation Corner',
+    blurb: 'Weather records animated on the map: lightning from satellite, tornadoes by rating, a year of hail and wind. Pick one, choose a place and time, export the video.',
+    tone: 'from-fuchsia-500/20 to-indigo-500/10 border-fuchsia-400/30',
+    items: [
+      { template: 'animLightning', featured: true, blurb: 'Every flash a GOES satellite detected, building into a density map.' },
+      { template: 'animTornadoReveal', format: '4x5', blurb: 'Every Kansas tornado since 1950, rating by rating.' },
+      { template: 'animHailSwaths' },
+      { template: 'animHailReports' },
+      { template: 'animWindReports' },
+      { template: 'animTornadoYear' },
+    ],
+  },
+  {
     id: 'official',
     title: 'Official forecasts',
     blurb: 'Graphics of SPC, WPC and NWS products exactly as issued, with their source and time.',
