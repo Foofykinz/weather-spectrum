@@ -15,7 +15,7 @@ Verified in the Cloudflare account (wrangler, read-only listing) vs. this repo's
 **New, provisioned and deployed with the owner's approval on 2026-12-23:**
 - Worker `weather-spectrum-archive` at `https://weather-spectrum-archive.alysonwalters22.workers.dev/v1`
   (a production build reads it by default: `DEFAULT_ARCHIVE` in `src/studio/animation/archive/fetch.js`).
-- R2 bucket `weather-spectrum-archive`: GLM 2025-05-15..21, MESH and EFC swath days 2025-03-01..06-30.
+- R2 bucket `weather-spectrum-archive`: GLM 2025-05-01..31 (days + month file), MESH and EFC swath days 2025-03-01..06-30.
 - Worker `weather-spectrum-hail` (the **hail plugin**) at `https://weather-spectrum-hail.alysonwalters22.workers.dev/v1`,
   deployed with the owner's approval on 2026-12-23 (`hail-plugin-worker/`). It reads Hail Spectrum's bucket and
   database **in place** (bindings HAIL_SOURCE, HAIL_DB) and copies nothing: per request it shrinks one day's
@@ -35,7 +35,7 @@ Details:
   `weather-spectrum-archive` (edge-cached; CORS allowlist; no database query per request).
 - `archive-worker/migrations/0001_registry.sql`: D1 `weather-spectrum-archive-registry`
   (datasets, versions, per-day partitions, coverage gaps, daily stats, jobs, checkpoints, failures).
-  Applied locally and remotely. `0003_glm_daily.sql` (the daily rollup dataset): local only so far.
+  Applied locally and remotely, including `0003_glm_daily.sql` (the daily rollup dataset).
 
 Why one new bucket and one registry, not one per product: both datasets share the grid, the key
 scheme and the delivery Worker; later products (rain, snow, fire) are new key prefixes, not new

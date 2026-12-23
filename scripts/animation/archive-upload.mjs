@@ -170,7 +170,18 @@ export function gapsOf(r, day, header = null) {
     const from = typeof h === 'string' && h.includes('T') ? iso(Date.parse(h.length <= 13 ? `${h}:00:00Z` : h)) : iso(Date.parse(`${day}T12:00:00Z`) + Number(h) * 3600e3);
     out.push({ from, to: iso(Date.parse(from) + 3600e3), reason: 'radar hour missing' });
   }
-  return out;
+  // One row per start time (the registry's key): both satellites short in the same bin or day
+  // become one gap naming both, never two rows that collide.
+  const byFrom = new Map();
+  for (const g of out) {
+    const had = byFrom.get(g.from);
+    if (!had) byFrom.set(g.from, { ...g });
+    else {
+      if (g.to > had.to) had.to = g.to;
+      had.reason = `${had.reason}; ${g.reason}`;
+    }
+  }
+  return [...byFrom.values()];
 }
 
 export function statsOf(r) {

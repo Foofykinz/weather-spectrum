@@ -708,6 +708,15 @@ await test('uploader: missing bins and hours become gaps (never zero), SQL has n
   eq(g.length, 1);
   eq(g[0].from, '2025-05-16T12:20:00Z');
   assert(/G18: 2 of 30/.test(g[0].reason));
+  // Both satellites short in the same bin: one row (the registry key is the start time), naming both.
+  const both = { ...header, coverage: { G19: header.coverage.G18, G18: header.coverage.G18 } };
+  const b2 = uploadGaps({ binMinutes: 10 }, '2025-05-16', both);
+  eq(b2.length, 1, 'one gap per start time');
+  assert(/G19: 2 of 30.*; G18: 2 of 30/.test(b2[0].reason), 'both satellites named');
+  const month = { binMinutes: 1440, days: [{ date: '2025-05-06', inArchive: true, sats: { east: 'G19', west: 'G18' }, expected: { east: 4320, west: 4320 }, present: { east: 4319, west: 4318 } }] };
+  const mg = uploadGaps({}, '2025-05-01', month);
+  eq(mg.length, 1, 'month: one gap per day');
+  assert(/G19: 1 of 4320.*; G18: 2 of 4320/.test(mg[0].reason), 'month: both satellites named');
   const m = uploadGaps({ hoursMissing: [3] }, '2025-05-16');
   eq(m[0].from, '2025-05-16T15:00:00Z', 'MESH hour index from 12Z');
   const sql = registrySql(DATASETS.glm, [{ day: '2025-05-16', metaKey: 'a', dataKey: 'b', dataBytes: 9, sha: 'x', header, rec: { complete: false, flashes: 5, filesExpected: 10, filesPresent: 9, processing: 'p', generated: 'g', product: 'goes-glm-flash-density' } }], { host: 'h', at: 't', args: {} });
