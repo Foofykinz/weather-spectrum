@@ -67,4 +67,4 @@ READ ONLY (user permission 2026-12-23). Never write, migrate or deploy there.
   burst got "D1 DB is overloaded" on 5 requests. Fixed within the hour (no aggregates; indexed later-day check;
   ≤2 queries per isolate; back-off). After: 36-request burst all 200, hailspectrum.com 200 throughout.
 - Tests: hail-plugin 11/11, test-animation 39/39, e2e animation 39/39 with hail through the live plugin.
-- May 2025 GLM download running (24/31 days at this note); then rollup, upload, Worker deploy, migration 0003, push.
+- May 2025 GLM archived: 31 of 31 days (20 complete; 11 with a few upstream files missing, named on screen), 15.17 M flashes on the grid, 8.56 M over the Lower 48; 82.4 GB read from NOAA; month file 1.36 MB. Checks: test-all 23/23, test-animation 39/39, e2e animation 39/39; bundle 4,191/4,260 KB. Sample: archive/samples/animLightningMonth-16x9.mp4 (33 s, 991 frames, 1920x1080). Next: Worker deploy, migration 0003, upload, push.
