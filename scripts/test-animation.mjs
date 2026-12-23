@@ -22,6 +22,9 @@ import { pickMilestones, milestoneAt, scopeWord, roundCounts } from '../src/stud
 import { classOf as efcClass, assertReadOnly, rowsToDay, selectFor } from './animation/efc-events.mjs';
 import { countSwaths } from '../src/studio/animation/products/mesh.js';
 import { archiveBase, DEFAULT_ARCHIVE } from '../src/studio/animation/archive/fetch.js';
+import { buildMonth, dayFromBins, dailyKeys, monthsBetween, dayCoverage } from '../src/studio/animation/archive/glmDaily.js';
+import { rollMonth, staleMonths } from './animation/glm-daily.mjs';
+import { scan as uploadScan } from './animation/archive-upload.mjs';
 import { assertTarget, gapsOf as uploadGaps, registrySql, DATASETS } from './animation/archive-upload.mjs';
 
 let passed = 0;
@@ -315,6 +318,121 @@ await test('lightning: a step that is not a multiple of the archive bin is refus
     threw = true;
   }
   assert(threw);
+});
+// The daily rollup: the same fake day, as the month file the builder writes.
+async function fakeMonthArchive({ withMonth = true } = {}) {
+  const { gunzipSync } = await import('node:zlib');
+  const inner = fakeArchive();
+  const bins = await (await inner('/a/lightning/glm/v1/bins/2025/05/2025-05-16.wsgrid.gz')).arrayBuffer();
+  const g = openGrid(new Uint8Array(gunzipSync(Buffer.from(bins))));
+  const r = dayFromBins({ ...g.header, date: '2025-05-16' }, g.header.frames.map((_, b) => g.frameAt(b)), { complete: false });
+  const { header, frames } = buildMonth('2025-05', new Map([['2025-05-16', r]]), g.header);
+  const month = gzipSync(packGrid(header, frames));
+  return async (url) => (withMonth && url === `/a/${dailyKeys('2025-05').grid}` ? new Response(month, { status: 200 }) : inner(url));
+}
+const inflateNode = async (b) => new Uint8Array((await import('node:zlib')).gunzipSync(b));
+await test('lightning daily: a month file gives the same day as the 10-minute files (and missing stays missing)', async () => {
+  const region = regionOf({ kind: 'states', states: ['KS'] }, square);
+  const a = await loadLightning({ from: '2025-05-16', to: '2025-05-17', region, stepMinutes: 1440, base: '/a', fetchImpl: await fakeMonthArchive(), inflate: inflateNode });
+  const b = await loadLightning({ from: '2025-05-16', to: '2025-05-17', region, stepMinutes: 1440, base: '/a', fetchImpl: await fakeMonthArchive({ withMonth: false }), inflate: inflateNode });
+  const h = await loadLightning({ from: '2025-05-16', to: '2025-05-17', region, stepMinutes: 60, base: '/a', fetchImpl: fakeArchive(), inflate: inflateNode });
+  for (const [d, how] of [[a, 'month file'], [b, 'built from the day files']]) {
+    eq(d.total, h.total, `${how}: the same total as hourly`);
+    eq(d.frames.length, 1, `${how}: one frame for the one held day`);
+    eq(d.steps.length, 2);
+    eq(d.days[1].flashes, null, `${how}: the day not held has no count`);
+    assert(d.days[1].missing && d.gaps.some((g) => g.why === 'not in the archive'), `${how}: and is a gap`);
+    // Kansas is East: one 10-minute bin of 144 had no East files.
+    assert(Math.abs(d.steps[0].coverage - 143 / 144) < 1e-9, `${how}: coverage ${d.steps[0].coverage}`);
+    assert(d.gaps.some((g) => g.coverage < 1 && g.from === Date.parse('2025-05-16T00:00:00Z')), `${how}: the partial day is a gap`);
+  }
+  eq(JSON.stringify([...a.frames[0].idx]), JSON.stringify([...b.frames[0].idx]));
+  eq(JSON.stringify([...a.frames[0].val]), JSON.stringify([...b.frames[0].val]));
+  const acc = createAccumulator({ cells: a.win.cols * a.win.rows, frames: a.frames });
+  eq(acc.stateAt(a.to).grid.reduce((x, y) => x + y, 0), a.total, 'grid == total');
+});
+await test('lightning daily: up to a year a day at a time; hourly and 10-minute stay at 62 days', async () => {
+  const region = regionOf({ kind: 'states', states: ['KS'] }, square);
+  const f = await fakeMonthArchive();
+  const y = await loadLightning({ from: '2025-01-01', to: '2025-12-31', region, stepMinutes: 1440, base: '/a', fetchImpl: f, inflate: inflateNode });
+  eq(y.days.length, 365);
+  eq(y.days.filter((d) => !d.missing).length, 1, 'only the held day has a count');
+  eq(y.total, 7);
+  let threw = '';
+  try {
+    await loadLightning({ from: '2025-01-01', to: '2026-01-02', region, stepMinutes: 1440, base: '/a', fetchImpl: f, inflate: inflateNode });
+  } catch (e) {
+    threw = e.message;
+  }
+  assert(/366 days/.test(threw), threw);
+  threw = '';
+  try {
+    await loadLightning({ from: '2025-05-01', to: '2025-07-02', region, stepMinutes: 60, base: '/a', fetchImpl: f, inflate: inflateNode });
+  } catch (e) {
+    threw = e.message;
+  }
+  assert(/62 days/.test(threw) && /a day at a time/.test(threw), threw);
+  eq(monthsBetween('2024-11-20', '2025-02-01').join(), '2024-11,2024-12,2025-01,2025-02');
+  eq(dayCoverage({ inArchive: false }, ['east']), null, 'a day not held has no coverage (not 0)');
+});
+await test('lightning daily: the builder sums days exactly, skips unchanged months, refuses a damaged day', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const out = mkdtempSync(join(tmpdir(), 'ws-daily-'));
+  try {
+    const bins = Buffer.from(await (await fakeArchive()('/a/lightning/glm/v1/bins/2025/05/2025-05-16.wsgrid.gz')).arrayBuffer());
+    const sha = createHash('sha256').update(bins).digest('hex');
+    mkdirSync(join(out, 'lightning/glm/v1/bins/2025/05'), { recursive: true });
+    mkdirSync(join(out, 'lightning/glm/v1/days/2025/05'), { recursive: true });
+    writeFileSync(join(out, 'lightning/glm/v1/bins/2025/05/2025-05-16.wsgrid.gz'), bins);
+    const rec = { date: '2025-05-16', flashes: 16, complete: false, sha256: sha };
+    writeFileSync(join(out, 'lightning/glm/v1/days/2025/05/2025-05-16.json'), JSON.stringify(rec));
+    const r1 = rollMonth(out, '2025-05');
+    eq(r1.status, 'built');
+    eq(r1.record.flashes, 16, 'all cells, inside and outside any region');
+    eq(r1.record.daysInArchive, 1);
+    eq(r1.record.complete, false, 'a partial month is not complete');
+    eq(r1.record.days[0].inArchive, false);
+    eq(rollMonth(out, '2025-05').status, 'unchanged');
+    // A day file added after the month was built makes the month stale (the uploader refuses then).
+    eq(staleMonths(out).length, 0);
+    writeFileSync(join(out, 'lightning/glm/v1/bins/2025/05/2025-05-17.wsgrid.gz'), bins);
+    writeFileSync(join(out, 'lightning/glm/v1/days/2025/05/2025-05-17.json'), JSON.stringify({ ...rec, date: '2025-05-17' }));
+    eq(staleMonths(out).join(), '2025-05', 'a new day makes its month stale');
+    rmSync(join(out, 'lightning/glm/v1/bins/2025/05/2025-05-17.wsgrid.gz'));
+    rmSync(join(out, 'lightning/glm/v1/days/2025/05/2025-05-17.json'));
+    eq(staleMonths(out).length, 0);
+    // A day whose record disagrees with its grids is refused, not rolled up.
+    writeFileSync(join(out, 'lightning/glm/v1/days/2025/05/2025-05-16.json'), JSON.stringify({ ...rec, flashes: 17 }));
+    let threw = '';
+    try {
+      rollMonth(out, '2025-05', { force: true });
+    } catch (e) {
+      threw = e.message;
+    }
+    assert(/sums to 16/.test(threw), threw);
+    writeFileSync(join(out, 'lightning/glm/v1/days/2025/05/2025-05-16.json'), JSON.stringify({ ...rec, sha256: 'x'.repeat(64) }));
+    threw = '';
+    try {
+      rollMonth(out, '2025-05', { force: true });
+    } catch (e) {
+      threw = e.message;
+    }
+    assert(/checksum/.test(threw), threw);
+    // The uploader sees the month, keyed by its first day, and its gaps name the days not held.
+    const m = uploadScan(out, DATASETS.glmDaily);
+    eq(m.length, 1);
+    eq(m[0].day, '2025-05-01');
+    eq(m[0].dataKey, 'lightning/glm/v1/daily/2025/2025-05.wsgrid.gz');
+    const month = openGrid(new Uint8Array((await import('node:zlib')).gunzipSync(readFileSync(m[0].dataPath))));
+    const gaps = uploadGaps(m[0].rec, m[0].day, month.header);
+    eq(gaps.filter((g) => g.reason === 'day not in the archive').length, 30);
+    assert(gaps.some((g) => /G19: 30 of 4320 files missing upstream/.test(g.reason)), JSON.stringify(gaps.filter((g) => g.reason !== 'day not in the archive')));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });
 await test('lightning: gaps merge only when adjacent and alike', () => {
   const g = mergeGaps([{ from: 0, to: 10, why: 'a' }, { from: 10, to: 20, why: 'a' }, { from: 20, to: 30, why: 'b' }]);

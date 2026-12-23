@@ -24,7 +24,7 @@ Details:
   `weather-spectrum-archive` (edge-cached; CORS allowlist; no database query per request).
 - `archive-worker/migrations/0001_registry.sql`: D1 `weather-spectrum-archive-registry`
   (datasets, versions, per-day partitions, coverage gaps, daily stats, jobs, checkpoints, failures).
-  Applied locally and remotely.
+  Applied locally and remotely. `0003_glm_daily.sql` (the daily rollup dataset): local only so far.
 
 Why one new bucket and one registry, not one per product: both datasets share the grid, the key
 scheme and the delivery Worker; later products (rain, snow, fire) are new key prefixes, not new
@@ -34,6 +34,7 @@ resources.
 ```
 lightning/glm/v1/days/YYYY/MM/YYYY-MM-DD.json        day record: counts, files expected/present, complete, sha256
 lightning/glm/v1/bins/YYYY/MM/YYYY-MM-DD.wsgrid.gz   144 ten-minute sparse frames + per-bin coverage header
+lightning/glm/v1/daily/YYYY/YYYY-MM.{json,wsgrid.gz} daily rollup: one frame per UTC day of the month (L4)
 hail/mesh/v1/days/YYYY/MM/YYYY-MM-DD.{json,wsgrid.gz} convective day: max MESH, area >=1 in, >=2 in per cell
 manifests/<dataset>.json                             every day held (complete or not), built by the uploader
 ```

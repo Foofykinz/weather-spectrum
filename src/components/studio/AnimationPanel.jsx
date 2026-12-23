@@ -55,7 +55,15 @@ export default function AnimationPanel({ anim, template }) {
   const d = spec.data || {};
   const pb = spec.playback || {};
   const look = spec.look || {};
-  const setData = (patch) => anim.update({ data: patch });
+  // Lightning: more than 62 days goes a day at a time (hourly and 10-minute steps hold every
+  // 10-minute frame in memory; the daily archive holds one frame a day, up to a year).
+  const spanDays = (dd) => Math.round((Date.parse(`${dd.to}T00:00:00Z`) - Date.parse(`${dd.from}T00:00:00Z`)) / 86400000) + 1;
+  const setData = (patch) => {
+    const next = { ...d, ...patch };
+    if (t.product === 'lightning' && (next.step || 60) < 1440 && spanDays(next) > 62) patch = { ...patch, step: 1440 };
+    anim.update({ data: patch });
+  };
+  const longLightning = t.product === 'lightning' && spanDays(d) > 62;
   const isDensity = t.kind === 'density';
   const isReveal = t.kind === 'reveal';
   const p = anim.progress;
@@ -173,13 +181,13 @@ export default function AnimationPanel({ anim, template }) {
               [60, 'Hourly'],
               [1440, 'Daily'],
             ].map(([s, l]) => (
-              <button key={s} type="button" className={chip((d.step || 60) === s)} onClick={() => setData({ step: s })}>
+              <button key={s} type="button" className={`${chip((d.step || 60) === s)} disabled:cursor-not-allowed disabled:opacity-40`} disabled={longLightning && s < 1440} title={longLightning && s < 1440 ? 'Up to 62 days at this step: choose 62 days or fewer' : undefined} onClick={() => setData({ step: s })}>
                 {l}
               </button>
             ))}
           </div>
         )}
-        {t.product === 'lightning' && <p className="mt-1 text-[11px] leading-snug text-slate-500">Times are UTC. Only days processed into the lightning archive can be shown; a day that isn't there is reported, never drawn as no lightning.</p>}
+        {t.product === 'lightning' && <p className="mt-1 text-[11px] leading-snug text-slate-500">Times are UTC. Up to a year a day at a time, or 62 days hourly or every 10 minutes. Only days processed into the lightning archive can be shown; a day that isn't there is reported, never drawn as no lightning.</p>}
         {MIN_CHOICES[t.product] && !(isReveal && t.product === 'tornado') && (
           <div className="mt-2">
             <span className="mb-1 block text-[11px] text-slate-400">{t.product === 'tornado' ? 'Weakest rating shown' : 'Smallest report shown'}</span>

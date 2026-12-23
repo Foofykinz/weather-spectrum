@@ -36,7 +36,7 @@ Status keys: **done** (built + tested), **partial**, **next**, **later**, **bloc
 | W1 | Warning evolution | done as links to Outbreak Replay + time-frame warning map (no second warning system) |
 | M1 | Highlights / milestones (deterministic, scoped, optional) | done |
 | I1 | Archive Worker + D1 registry + uploader (local) | done; provisioned, uploaded and deployed 2026-12-23 |
-| L4 | Daily lightning rollup (ranges past 62 days) | next |
+| L4 | Daily lightning rollup (ranges past 62 days, up to a year a day at a time) | done locally 2026-12-23; upload, migration 0003 and Worker deploy need approval |
 | H2 | Distinct hail storm swaths from Hail Spectrum's clustered EFC swaths (read-only) | done (Mar–Jun 2025 exported; count in the swath animation) |
 | C1 | Racing bars / state and county rankings | later |
 | C2 | Year-versus-year comparisons | later |

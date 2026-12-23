@@ -13,7 +13,8 @@
 | D9 | One new bucket + one registry for all Animation Corner archives | no per-product resources without need |
 | D10 | Registry (D1) for ingestion and coverage, not for delivery | delivery needs no query; D1 rows are per day, never per flash/cell |
 | D11 | Processing offline (local) now, hourly cron later | ~3.3 GB of NOAA files per GLM day is not a request-path job |
-| D12 | Lightning ≤ 62 days, MESH ≤ ~1 year, tornadoes ≤ 80 years, reports ≤ 5 years per animation | browser memory measured/estimated; the stats layers' own limits are unchanged |
+| D13 | Daily lightning rollup: one file per UTC month, one frame per day; daily steps always read it (a month file not there yet is built in the browser from the day files with the same code) | a year is ~12 requests and ~100-150 MB decoded at most, against ~300 MB of 10-minute frames; identical totals tested both ways; the uploader refuses a month that doesn't list exactly the day files present |
+| D12 | Lightning ≤ 62 days (hourly / 10-minute; a day at a time: ≤ 366 days since D13), MESH ≤ ~1 year, tornadoes ≤ 80 years, reports ≤ 5 years per animation | browser memory measured/estimated; the stats layers' own limits are unchanged |
 | D13 | Uneven time (activity compression) is off by default and labeled when on | it distorts time |
 | D14 | Warning evolution stays in Outbreak Replay | it already models warning identity, updates, cancellations and expirations |
 | D15 | No new dependencies in the browser; `jsfive` (already used by glm-worker) as a root devDependency for the ingest script | |

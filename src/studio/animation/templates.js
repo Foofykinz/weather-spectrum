@@ -34,6 +34,20 @@ export const ANIM_TEMPLATES = [
     },
   },
   {
+    id: 'animLightningMonth',
+    label: 'A month of lightning',
+    blurb: 'A whole month of satellite-detected lightning, one day at a time, with the busiest days marked',
+    product: 'lightning',
+    kind: 'density',
+    collections: ['lightning'],
+    defaults: {
+      preset: 'neon',
+      data: { region: { kind: 'national' }, from: '2025-05-01', to: '2025-05-31', step: 1440 },
+      playback: { intro: 2.5, run: 24, hold: 1.5, outro: 5, compress: false },
+      look: { ramp: 'spectrum', mode: 'both', persist: 2, glow: 0.5 },
+    },
+  },
+  {
     id: 'animTornadoReveal',
     label: 'Tornadoes by rating',
     blurb: 'Every tornado on record in a state, revealed rating by rating, F0/EF0 to F5/EF5',

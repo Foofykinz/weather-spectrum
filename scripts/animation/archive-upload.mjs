@@ -35,6 +35,9 @@ export const DATASETS = {
   mesh: { id: 'mesh-hail-day', version: 'v1', meta: 'hail/mesh/v1/days', data: 'hail/mesh/v1/days' },
   // JSON only (no grids): the day's record is the data.
   efc: { id: 'efc-hail-swath-day', version: 'v1', meta: 'hail/events/v1/days', data: null },
+  // One file per UTC month, one frame per day (scripts/animation/glm-daily.mjs). Its registry
+  // partition is keyed by the month's first day.
+  glmDaily: { id: 'glm-flash-density-daily', version: 'v1', meta: 'lightning/glm/v1/daily', data: 'lightning/glm/v1/daily', monthly: true },
 };
 export const CACHE_COMPLETE = 'public, max-age=86400, s-maxage=604800';
 export const CACHE_INCOMPLETE = 'public, max-age=600, s-maxage=600';
@@ -52,6 +55,19 @@ export function scan(dir, ds, start = '0000-00-00', end = '9999-99-99') {
   const base = join(dir, ds.meta);
   if (!existsSync(base)) return [];
   const out = [];
+  if (ds.monthly) {
+    for (const y of readdirSync(base).sort())
+      for (const f of readdirSync(join(base, y)).sort()) {
+        const mm = /^(\d{4}-\d{2})\.json$/.exec(f);
+        if (!mm || `${mm[1]}-31` < start || `${mm[1]}-01` > end) continue;
+        const metaKey = `${ds.meta}/${y}/${mm[1]}.json`, dataKey = `${ds.data}/${y}/${mm[1]}.wsgrid.gz`;
+        const dataPath = join(dir, dataKey);
+        if (!existsSync(dataPath)) throw new Error(`${mm[1]}: the month record exists but its grids (${dataKey}) don't. Re-run glm-daily for that month.`);
+        const rec = JSON.parse(readFileSync(join(dir, metaKey), 'utf8'));
+        out.push({ day: `${mm[1]}-01`, metaKey, dataKey, metaPath: join(dir, metaKey), dataPath, rec, dataBytes: statSync(dataPath).size });
+      }
+    return out;
+  }
   for (const y of readdirSync(base).sort())
     for (const m of readdirSync(join(base, y)).sort())
       for (const f of readdirSync(join(base, y, m)).sort()) {
@@ -136,6 +152,14 @@ export function gapsOf(r, day, header = null) {
         if (n < header.expectedFilesPerBin) out.push({ from: iso(d0 + i * bin), to: iso(d0 + (i + 1) * bin), reason: `${sat}: ${header.expectedFilesPerBin - n} of ${header.expectedFilesPerBin} files missing upstream` });
       });
   }
+  if (header?.binMinutes === 1440 && Array.isArray(header.days)) {
+    // Daily rollup (a month): a day not held, or a day with satellite files missing.
+    for (const d of header.days) {
+      const from = `${d.date}T00:00:00Z`, to = iso(Date.parse(from) + 86400e3);
+      if (!d.inArchive) out.push({ from, to, reason: 'day not in the archive' });
+      else for (const role of Object.keys(d.expected || {})) if (d.present[role] < d.expected[role]) out.push({ from, to, reason: `${d.sats?.[role] || role}: ${d.expected[role] - d.present[role]} of ${d.expected[role]} files missing upstream` });
+    }
+  }
   if (r.partialHours?.length) {
     const done = new Set(r.partialHours.map(Number));
     for (let h = 0; h < 24; h++) if (!done.has(h)) out.push({ from: `${day}T${String(h).padStart(2, '0')}:00:00Z`, to: iso(Date.parse(`${day}T00:00:00Z`) + (h + 1) * 3600e3), reason: 'hour not processed' });
@@ -149,6 +173,7 @@ export function gapsOf(r, day, header = null) {
 }
 
 export function statsOf(r) {
+  if (r.product === 'goes-glm-flash-density-daily') return [['flashes', r.flashes], ['days_in_archive', r.daysInArchive], ['days_complete', r.daysComplete]];
   if (r.product === 'goes-glm-flash-density') return [['flashes', r.complete || r.flashes ? r.flashes : null]];
   if (r.format === 'ws-hail-swath-days') return [['swaths', r.rows.length], ['swaths_ge_1in', r.rows.filter((x) => x[2] >= 1).length], ['swaths_ge_2in', r.rows.filter((x) => x[2] >= 2).length]];
   if (r.product === 'mrms-mesh-hail-day') return [['km2_ge_1in', r.km2GE1in ?? null], ['km2_ge_2in', r.km2GE2in ?? null], ['peak_mm', r.peakMm ?? null]];
@@ -184,6 +209,13 @@ async function main() {
   console.log(`${dry ? 'DRY RUN (nothing is uploaded)' : remote ? 'REMOTE (production)' : 'LOCAL (wrangler local storage)'}: ${dir} -> ${bucket} + ${database}`);
   const at = new Date().toISOString();
   const job = { host: hostname(), at, args: { dataset: which, start: opt('start'), end: opt('end'), mode: dry ? 'dry-run' : remote ? 'remote' : 'local' } };
+  // A month file that doesn't list exactly the day files here would hide days (or keep a
+  // replaced one): rebuild those first.
+  if (['all', 'glm', 'glmDaily'].includes(which)) {
+    const { staleMonths } = await import('./glm-daily.mjs');
+    const stale = staleMonths(dir);
+    if (stale.length) throw new Error(`The daily lightning rollup is out of date for ${stale.join(', ')}: run node scripts/animation/glm-daily.mjs first.`);
+  }
   let sqlAll = '';
   for (const [k, ds] of Object.entries(DATASETS)) {
     if (which !== 'all' && which !== k) continue;
@@ -197,7 +229,7 @@ async function main() {
       await verify(d);
       bytes += d.dataBytes + (d.jsonOnly ? 0 : statSync(d.metaPath).size);
     }
-    console.log(`${ds.id}: ${days.length} days (${days.filter((d) => d.rec.complete).length} complete), ${(bytes / 1024).toFixed(0)} KB, ${days.length * (days[0].jsonOnly ? 1 : 2)} objects + manifest`);
+    console.log(`${ds.id}: ${days.length} ${ds.monthly ? 'month' : 'day'}${days.length === 1 ? '' : 's'} (${days.filter((d) => d.rec.complete).length} complete), ${(bytes / 1024).toFixed(0)} KB, ${days.length * (days[0].jsonOnly ? 1 : 2)} objects + manifest`);
     for (const d of days) {
       const cc = d.rec.complete ? CACHE_COMPLETE : CACHE_INCOMPLETE;
       if (!d.jsonOnly) wrangler(['r2', 'object', 'put', `${bucket}/${d.dataKey}`, '--file', d.dataPath, '--content-type', 'application/octet-stream', '--cache-control', cc, where], { dry });

@@ -3,7 +3,10 @@
 //
 //   node scripts/animation/glm-archive.mjs --start 2025-05-16 [--end 2025-05-17]
 //        [--out archive] [--bin 10] [--concurrency 8] [--max-gb 20]
-//        [--dry-run] [--force] [--hours 0-23] [--quiet]
+//        [--dry-run] [--force] [--hours 0-23] [--quiet] [--no-daily]
+//
+// After the days, the months they fall in are rolled up into the daily archive
+// (scripts/animation/glm-daily.mjs; --no-daily skips that).
 //
 // Reads NOAA's public GOES-R buckets (noaa-goes16/17/18/19, product
 // GLM-L2-LCFA, one netCDF-4 file per 20 s per satellite), counts good-quality
@@ -55,6 +58,7 @@ function args(argv) {
     else if (a === '--force') o.force = true;
     else if (a === '--retry-incomplete') o.retryIncomplete = true;
     else if (a === '--quiet') o.quiet = true;
+    else if (a === '--no-daily') o.noDaily = true;
     else throw new Error(`Unknown option ${a}`);
   }
   if (!/^\d{4}-\d\d-\d\d$/.test(o.start || '')) throw new Error('--start YYYY-MM-DD is required');
@@ -355,6 +359,12 @@ async function main() {
     try {
       const r = await processDay(o, d);
       if (r) recs.push(r);
+      // Keep the daily rollup in step after every day, so a run that stops part-way never
+      // leaves a month file that hides days already written.
+      if (r && !o.dryRun && !o.noDaily) {
+        const { rollMonth } = await import('./glm-daily.mjs');
+        rollMonth(o.out, iso(d).slice(0, 7), { log: (m) => log(o, `daily rollup ${m}`) });
+      }
     } catch (e) {
       console.error(`${iso(d)}: FAILED — ${e.message}`);
       if (/budget/.test(e.message)) break;

@@ -155,6 +155,29 @@ try {
     await b.waitFor(`document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok' && __studio.comp().anim?.data?.to === '2025-05-21'`, 120000).catch(() => {});
     await b.sleep(500);
 
+    // ---------- A day at a time (the daily rollup): the same flashes as hourly.
+    await click('[data-anim-panel] button', 'Daily');
+    await b.waitFor(`document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok' && __studio.comp().anim?.data?.step === 1440 && __studio.video?.parts?.replay?.spec?.data?.step === 1440`, 120000).catch(() => {});
+    await b.sleep(600);
+    const LD = await b.eval(`__studio.video.duration`);
+    const endDaily = Number(String(await words('Count', LD - 5.6)).replace(/,/g, ''));
+    ok(`a day at a time ends on the same count as hourly (${endDaily.toLocaleString('en-US')} = ${end.toLocaleString('en-US')})`, endDaily === end, String(endDaily));
+    // More than 62 days: a day at a time, the shorter steps off.
+    await click('[data-anim-panel] button', 'Hourly');
+    await b.waitFor(`__studio.comp().anim?.data?.step === 60 && document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok'`, 120000).catch(() => {});
+    await setDate('From', '2025-03-01');
+    await b.waitFor(`__studio.comp().anim?.data?.from === '2025-03-01' && ['ok','error'].includes(document.querySelector('[data-anim-status]')?.dataset.animStatus)`, 120000).catch(() => {});
+    await b.sleep(600);
+    const long = await b.eval(`({ step: __studio.comp().anim?.data?.step, status: document.querySelector('[data-anim-status]')?.dataset.animStatus, hourlyOff: [...document.querySelectorAll('[data-anim-panel] button')].find((x) => x.textContent.trim() === 'Hourly')?.disabled })`);
+    ok(`82 days of lightning go a day at a time, hourly is off (${JSON.stringify(long)})`, long.step === 1440 && long.status === 'ok' && long.hourlyOff === true);
+    const longNote = await words('Data note', (await b.eval(`__studio.video.duration`)) - 5.6);
+    ok(`the days not in the archive are named, not counted: "${longNote}"`, /missing|not counted/i.test(longNote || ''), longNote);
+    await setDate('From', '2025-05-15');
+    await b.waitFor(`__studio.comp().anim?.data?.from === '2025-05-15' && document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok'`, 120000).catch(() => {});
+    await click('[data-anim-panel] button', 'Hourly');
+    await b.waitFor(`__studio.comp().anim?.data?.step === 60 && document.querySelector('[data-anim-status]')?.dataset.animStatus === 'ok'`, 120000).catch(() => {});
+    await b.sleep(500);
+
     // ---------- A look change is one undo step.
     const before = await b.eval(`__studio.comp().animTemplate?.preset`);
     await click('[data-anim-panel] button', 'Neon density');
@@ -209,6 +232,19 @@ try {
         }
       }
     }
+  }
+
+  // ---------- A month of lightning (the daily rollup; May 2025 as far as the local archive has it).
+  if (!haveLightning) skipped('month of lightning', 'no local lightning archive');
+  else {
+    ms = await open('animLightningMonth');
+    ok(`a month of lightning opens a day at a time (${ms} ms)`, (await status()) === 'ok' && (await b.eval(`__studio.comp().anim?.data?.step`)) === 1440, await status());
+    const held = Array.from({ length: 31 }, (_, i) => `lightning/glm/v1/days/2025/05/2025-05-${String(i + 1).padStart(2, '0')}.json`).filter(archived).length;
+    const LM = await b.eval(`__studio.video.duration`);
+    const note = (await words('Data note', LM - 5.6)) || '';
+    ok(`${held} of 31 May days are archived here; the note says so: "${note}"`, held === 31 ? !/missing/i.test(note) : /missing|not counted/i.test(note), note);
+    const n = Number(String(await words('Count', LM - 5.6)).replace(/,/g, ''));
+    ok(`the month's count is at least the week's (${n.toLocaleString('en-US')})`, n >= 2655603, String(n));
   }
 
   // ---------- Hail swaths (Hail Spectrum's MESH, derived locally, read-only).

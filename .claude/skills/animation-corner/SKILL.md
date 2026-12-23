@@ -62,6 +62,13 @@ the preview (`scripts/e2e/animation.mjs` does this). Sample videos go in `archiv
 
 - Ingest: `scripts/animation/glm-archive.mjs` (bounded by `--max-gb`, resumable, idempotent);
   MESH derive: `scripts/animation/mesh-derive.mjs` (reads Hail Spectrum, writes only locally).
+- Daily lightning rollup: `scripts/animation/glm-daily.mjs` (one file per UTC month, one frame
+  per day; `src/studio/animation/archive/glmDaily.js`). glm-archive rebuilds the month after
+  every day; the uploader refuses while a month doesn't list exactly the day files present
+  (`staleMonths`). Daily steps (`step: 1440`) always read it, up to 366 days; hourly and
+  10-minute stay at 62 days. Its numbers must equal the day files' (tested both ways).
+- Production: the archive Worker is live (`DEFAULT_ARCHIVE` in `archive/fetch.js`); the site
+  deploys from `main` (Cloudflare Pages), so a push to `main` is a deploy.
 - Upload: `scripts/animation/archive-upload.mjs` is a dry run by default; `--local` for the local
   Worker; `--remote` needs `--approved` and refuses any `hail-spectrum*` target.
 - Provisioning (`scripts/animation/provision.mjs`) only prints unless `--execute`. Remote

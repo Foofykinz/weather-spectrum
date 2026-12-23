@@ -52,7 +52,15 @@ export function createLightningView(data, { region } = {}) {
   });
   const busiestDay = data.days.reduce((best, d) => (d.flashes != null && (!best || d.flashes > best.flashes) ? d : best), null);
   const warp = activityWeights(data.steps.map((s) => s.flashes || 0));
-  const missingHours = data.steps.reduce((a, s) => a + (s.coverage == null ? (s.t1 - s.t0) / 3600000 : s.coverage < 0.999 ? ((s.t1 - s.t0) * (1 - s.coverage)) / 3600000 : 0), 0);
+  // What isn't counted: whole days not in the archive, and time with satellite files missing.
+  const missingDays = data.days.filter((d) => d.missing).length;
+  const missingHours = data.steps.reduce((a, s) => a + (s.coverage != null && s.coverage < 0.999 ? ((s.t1 - s.t0) * (1 - s.coverage)) / 3600000 : 0), 0);
+  const coverageWords = (() => {
+    const h = Math.round(missingHours);
+    const hours = missingHours >= 0.5 ? `about ${h} hour${h === 1 ? '' : 's'} of satellite files missing` : '';
+    if (missingDays) return `No archived data for ${missingDays} day${missingDays === 1 ? '' : 's'}${hours ? `, and ${hours}` : ''}: not counted.`;
+    return hours ? `Satellite data missing for ${hours.replace(' of satellite files missing', '')}: not counted.` : '';
+  })();
 
   // Highlights (milestones.js), scoped to the chosen period ("of this period" — never a record).
   const milestones = (() => {
@@ -190,7 +198,7 @@ export function createLightningView(data, { region } = {}) {
           if (S.look?.notes === false || m.kind === 'intro' || m.kind === 'outro') return '';
           return milestoneAt(milestones, m.data, { from: data.from, to: data.to, show: 0.14 });
         case 'coverage':
-          return missingHours >= 0.5 ? `Satellite data missing for about ${Math.round(missingHours)} hour${Math.round(missingHours) === 1 ? '' : 's'}: not counted.` : '';
+          return coverageWords;
         case 'note':
           return 'Satellite-detected total lightning (in-cloud and cloud-to-ground). GLM sees most flashes, not every one; counts are not comparable with ground-based networks.';
         case 'units':
