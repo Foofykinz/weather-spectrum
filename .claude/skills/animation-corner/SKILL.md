@@ -35,6 +35,11 @@ A new product = adapter + view + template entry (`templates.js`) + tests. Don't 
 - **MESH**: a radar estimate, never a measurement. Area is a union lower bound ("at least")
   on the 5 km grid, never summed polygon areas. Repeat impacts count distinct convective days.
   Hail Spectrum's R2/D1 are production: **read only, never write**.
+  Production reads them in place through the hail plugin (`hail-plugin-worker/`), never a copy.
+  Its database is shared with Hail Spectrum's live site: **no aggregates or unindexed scans on
+  `hail_swaths`** (one MIN/MAX overloaded it on 2026-12-23), only the indexed statements in
+  `efcDay.js`; keep the per-isolate query limit (2) and the overload back-off; every new query
+  gets its rows-read checked with `--json` meta before deploy.
 - **Storm records**: reports are not storms. Hail/wind rows have dates, not times: they appear a
   day at a time. Tornado tracks are start-to-end lines, not surveyed paths. F before Feb 2007,
   EF after; "Unknown" is its own category. Wind maxima use measured gusts only.

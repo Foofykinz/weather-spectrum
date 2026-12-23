@@ -33,17 +33,19 @@ Verified 2026-12-23 against official pages (URLs in the research notes copied be
 ## Hail: MRMS MESH (existing Hail Spectrum archive, read-only)
 - Source: Hail Spectrum's daily MESH maxima `hail-spectrum-hail-swaths/hail-swaths/mesh-daily/v1/{date}.bin`
   (+ `.json` sidecar: hours available/missing), 3500×7000 at 0.01°, convective day 12Z-12Z,
-  zlib Int16 bands (mm×10, CRC-checked). Read with `wrangler r2 object get --remote` only.
+  zlib Int16 bands (mm×10, CRC-checked). In production the hail plugin (`weather-spectrum-hail`) reads it
+  in place per request; locally `mesh-derive.mjs` uses `wrangler r2 object get --remote`. Same code (`meshDay.js`).
 - Derived here (not a competing database): `hail/mesh/v1/days/...`: per 5 km cell the day's max
   MESH, and the area (km², exact from the 0.01° cells) at ≥1 in and ≥2 in. 8-21 KB/day.
 - Measures and their honesty: "largest radar-estimated hail at each place"; "area under estimated
   hail ≥1 in" is a **lower bound of the union** (each cell's largest single-day area), stated as
   "at least" — overlapping days are never summed; repeat impacts = cells with ≥2 days over the
   threshold. Everything is labeled **radar-estimated** (not ground reports).
-- Not used yet (needs more work): Hail Spectrum's EFC storm polygons/clustering (`hail_swaths`,
-  1,031,387 rows) for "distinct hail events"; counties impacted.
+- Not used yet: counties impacted.
 - Coverage: the MESH daily tile archive begins around 2020-10-14 (EFC era); legacy MESH polygons
-  cover 2019-09..2020-10-13 and are not daily fields. Derived here: 2025-03-01..06-30.
+  cover 2019-09..2020-10-13 and are not daily fields. Probed 2026-12-23: daily fields exist 2020-10-14 → today,
+  all served through the plugin. A local sample (2025-03-01..06-30) stays in Weather Spectrum's bucket (owner's choice).
+- Known in the source: rare single-cell spikes (e.g. 9.87 in on 2026-07-08). Shown as is, labeled radar-estimated.
 
 ## Hail: distinct storm swaths (existing Hail Spectrum table, read-only)
 Verified 2026-12-23 against the live D1 (`hail-spectrum-storm-notifications.hail_swaths`, SELECT only):

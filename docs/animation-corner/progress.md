@@ -58,3 +58,13 @@ READ ONLY (user permission 2026-12-23). Never write, migrate or deploy there.
 - Bundle measured against b2c26c0: Studio chunk +27 KB (+8.9 KB gzip).
 - Sample videos (full length) in `archive/samples/` (git-ignored) with start/middle/end PNGs.
 - Commits: c7a6463 (EFC swaths, histogram), 0f362d3 (perf doc).
+
+## 2026-12-23 (evening)
+- Daily lightning rollup (b208235): month files, a day at a time up to a year; "A month of lightning".
+- Hail plugin (7ecf4ab, 8d13e88): Worker `weather-spectrum-hail` reads Hail Spectrum's MESH and swaths in
+  place (owner: "use that data as it sits, not duplicate it"), deployed with approval. Coverage 2020-10-14 → today.
+- Incident: the first plugin version ran a MIN/MAX over `hail_swaths` (~1 M rows) per isolate; a 6-request test
+  burst got "D1 DB is overloaded" on 5 requests. Fixed within the hour (no aggregates; indexed later-day check;
+  ≤2 queries per isolate; back-off). After: 36-request burst all 200, hailspectrum.com 200 throughout.
+- Tests: hail-plugin 11/11, test-animation 39/39, e2e animation 39/39 with hail through the live plugin.
+- May 2025 GLM download running (24/31 days at this note); then rollup, upload, Worker deploy, migration 0003, push.

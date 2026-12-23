@@ -37,6 +37,7 @@ Status keys: **done** (built + tested), **partial**, **next**, **later**, **bloc
 | M1 | Highlights / milestones (deterministic, scoped, optional) | done |
 | I1 | Archive Worker + D1 registry + uploader (local) | done; provisioned, uploaded and deployed 2026-12-23 |
 | L4 | Daily lightning rollup (ranges past 62 days, up to a year a day at a time) | done locally 2026-12-23; upload, migration 0003 and Worker deploy need approval |
+| H3 | Hail plugin: Hail Spectrum's MESH and swaths read in place, all dates 2020-10-14 → today | done; deployed 2026-12-23 |
 | H2 | Distinct hail storm swaths from Hail Spectrum's clustered EFC swaths (read-only) | done (Mar–Jun 2025 exported; count in the swath animation) |
 | C1 | Racing bars / state and county rankings | later |
 | C2 | Year-versus-year comparisons | later |

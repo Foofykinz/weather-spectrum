@@ -17,4 +17,5 @@
 | D12 | Lightning ≤ 62 days (hourly / 10-minute; a day at a time: ≤ 366 days since D13), MESH ≤ ~1 year, tornadoes ≤ 80 years, reports ≤ 5 years per animation | browser memory measured/estimated; the stats layers' own limits are unchanged |
 | D13 | Uneven time (activity compression) is off by default and labeled when on | it distorts time |
 | D14 | Warning evolution stays in Outbreak Replay | it already models warning identity, updates, cancellations and expirations |
+| D16 | Hail data is read **in place** through a read-only plugin Worker, not copied | owner's request (no duplicates); full 2020-10-14 → today coverage; the plugin never scans tables (indexed day query only), sends ≤2 queries at a time and backs off, because Hail Spectrum's site shares that database |
 | D15 | No new dependencies in the browser; `jsfive` (already used by glm-worker) as a root devDependency for the ingest script | |

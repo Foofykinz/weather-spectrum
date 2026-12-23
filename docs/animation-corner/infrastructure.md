@@ -5,8 +5,8 @@ Verified in the Cloudflare account (wrangler, read-only listing) vs. this repo's
 
 | Resource | Where it is defined | Used by Animation Corner |
 |---|---|---|
-| R2 `hail-spectrum-hail-swaths` (MESH hourly/daily fields, tiles, swath files) | Hail Spectrum repo | **read only** (mesh-derive.mjs); never written |
-| D1 `hail-spectrum-storm-notifications` (`hail_swaths`: 1,031,387 rows) | Hail Spectrum repo | read only (counted once); not queried by Studio |
+| R2 `hail-spectrum-hail-swaths` (MESH hourly/daily fields, tiles, swath files) | Hail Spectrum repo | **read only**: the hail plugin reads one day's `mesh-daily/v1/<date>.bin` per request; never written |
+| D1 `hail-spectrum-storm-notifications` (`hail_swaths`: 1,031,387 rows) | Hail Spectrum repo | **read only**: the hail plugin runs one indexed day query (~2,800 rows, ~9 ms) per uncached swath day; never written |
 | R2 `weather-spectrum-glm` (live 15-minute flash window) | `glm-worker/wrangler.toml` | no (live only; history is a separate archive) |
 | R2 `hail-spectrum-radar`, `tornado-spectrum-archive`; D1 tornado/flood/storm-events DBs | other Spectrum products | no |
 | KV `SENT_ALERTS` | `cloudflare-worker/wrangler.toml` | no |
@@ -16,6 +16,17 @@ Verified in the Cloudflare account (wrangler, read-only listing) vs. this repo's
 - Worker `weather-spectrum-archive` at `https://weather-spectrum-archive.alysonwalters22.workers.dev/v1`
   (a production build reads it by default: `DEFAULT_ARCHIVE` in `src/studio/animation/archive/fetch.js`).
 - R2 bucket `weather-spectrum-archive`: GLM 2025-05-15..21, MESH and EFC swath days 2025-03-01..06-30.
+- Worker `weather-spectrum-hail` (the **hail plugin**) at `https://weather-spectrum-hail.alysonwalters22.workers.dev/v1`,
+  deployed with the owner's approval on 2026-12-23 (`hail-plugin-worker/`). It reads Hail Spectrum's bucket and
+  database **in place** (bindings HAIL_SOURCE, HAIL_DB) and copies nothing: per request it shrinks one day's
+  MESH field to the 5 km grid or reads one day's EFC swaths, and keeps the answer only in Cloudflare's cache
+  (finished days a week at the edge; recent days 10 minutes). A production build reads it by default
+  (`DEFAULT_HAIL`, `hailBase()` in `fetch.js`). Read-only is enforced in code and tests: R2 `get` only on
+  `mesh-daily/v1/<date>.(bin|json)`, D1 only `SELECT` statements from `efcDay.js`, at most 2 queries at a
+  time per isolate, "overloaded" retried twice then 503 + Retry-After.
+  **Never run an aggregate over `hail_swaths`** (MIN/MAX/COUNT read all ~1 M rows, ~1 s): on 2026-12-23 an
+  early version did this per isolate and briefly overloaded Hail Spectrum's D1 during a test burst
+  (5 requests refused; hailspectrum.com kept answering). Fixed the same hour; see D16.
 - D1 `weather-spectrum-archive-registry` (id c5deadac-…, created in region WEUR, which is
   wrangler's default and harmless here: the Worker never queries it), migrations 0001 and 0002 applied.
 
