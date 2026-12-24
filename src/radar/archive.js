@@ -3,6 +3,7 @@ import { listLevel3Before, fetchLevel3Key } from './providers/level3';
 import { listLevel2Before, fetchLevel2Key } from './providers/level2';
 import { glRadarSupported } from './gl/support';
 import { useRefPalette } from './palettes';
+import { runFrames } from './runFrames.js';
 
 // Past radar: the real scans at or before a chosen time.
 //  - Single-radar products: the archived NOAA Level III files themselves,
@@ -17,7 +18,6 @@ export const ARCHIVE_FRAMES = 10;
 export const ARCHIVE_START = new Date('2009-01-01T00:00:00Z');
 // Overview image per frame: only a backup when the GPU draws (it uses the data itself).
 const archiveDrawSize = () => (glRadarSupported() ? 512 : 1024);
-const CONCURRENCY = 3;
 
 // URL value <-> Date. Stored as UTC minutes: 2024-05-06T20:00Z
 export function timeFromParam(v) {
@@ -67,23 +67,6 @@ export async function loadArchive(product, site, tilt, end, signal, onProgress, 
   });
 }
 
-// Load frames a few at a time, in order, reporting progress.
-async function runFrames(keys, signal, onProgress, load) {
-  const frames = new Array(keys.length);
-  let next = 0;
-  let done = 0;
-  const worker = async () => {
-    while (next < keys.length) {
-      const i = next++;
-      if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-      frames[i] = await load(keys[i]);
-      onProgress(++done, keys.length);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, keys.length) }, worker));
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  return frames;
-}
 
 // { status: 'idle' | 'loading' | 'ok' | 'error', frames, progress: [done, total], error }
 export function useArchive(product, site, tilt, end, count = ARCHIVE_FRAMES) {

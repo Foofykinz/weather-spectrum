@@ -26,6 +26,7 @@ const has = (name) => args.includes(name);
 const UNIT = [
   ['test-stats', ['scripts/test-stats.mjs', ...(opt('--spc') ? [opt('--spc')] : [])]],
   ['test-composition', ['scripts/test-composition.mjs']],
+  ['test-archive-frames', ['scripts/test-archive-frames.mjs']],
   ['test-remix', ['scripts/test-remix.mjs']],
   ['test-library', ['scripts/test-library.mjs']],
   ['test-county', ['scripts/test-county.mjs']],
