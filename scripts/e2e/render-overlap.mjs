@@ -30,6 +30,12 @@ b.on((m) => {
   b.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }], body: WARNINGS }).catch(() => {});
 });
 
+// The saved warnings are from December 2026, and Studio opens on the current year: 2026 is chosen.
+const chooseYear = async () => {
+  await b.waitFor(`!!document.querySelector('select[aria-label="Year"]')`, 30000);
+  await b.eval(`(() => { const s = document.querySelector('select[aria-label="Year"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '2026'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+};
+
 try {
   await b.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: process.platform === 'win32' ? DL.replace(/\//g, '\\') : DL });
   await b.goto(`${BASE}/studio`);
@@ -38,6 +44,7 @@ try {
   await b.waitFor(`!!window.__studio?.compEditor`);
   await clickText('[role=tab]', 'Video');
   await b.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Top 3 tornado-warned states').click()`);
+  await chooseYear();
   await b.waitFor(`!!window.__studio?.video?.draw && !!window.__studio.timeline()`, 90000);
   await b.sleep(1500);
 
@@ -96,6 +103,7 @@ try {
   await b.waitFor(`!!window.__studio?.compEditor`);
   await clickText('[role=tab]', 'Video');
   await b.eval(`[...document.querySelectorAll('nav button')].find(x => x.querySelector('span')?.textContent === 'Top 3 tornado-warned states').click()`);
+  await chooseYear();
   await b.waitFor(`!!window.__studio?.video?.draw && !!window.__studio.timeline()`, 90000);
   await b.sleep(1500);
   const thumbNow = async (headline) => {
