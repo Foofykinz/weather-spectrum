@@ -11,6 +11,7 @@ import { saveFile, savedMessage, isPhone, shareToSave, saveAll } from '../../uti
 import SaveImageSheet from '../SaveImageSheet';
 import { makeView, drawMarks, loadLabelFont } from '../../posts/marks';
 import HeaderEditor from '../radar/HeaderEditor';
+import StatsBoxEditor from './StatsBoxEditor';
 import { loadDraft, restorable, useAutosave, useTemplates } from '../../posts/drafts';
 import { DraftBar, TemplatesPanel } from '../PostMemory';
 import { useMarkEditor } from '../MarkEditor';
@@ -109,6 +110,11 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
     () => ({ position: header.position, height: header.height, bg: header.bg === 'glass' ? 'glass' : undefined }),
     [header.position, header.height, header.bg === 'glass'] // eslint-disable-line react-hooks/exhaustive-deps
   );
+  // The stats box (warnings/statsBox): its look is saved with drafts and templates, its wording isn't.
+  const [box, setBox] = useState({});
+  const [boxText, setBoxText] = useState({});
+  const [boxFontTick, setBoxFontTick] = useState(0);
+  const pickBoxFont = (id) => loadLabelFont(id).then(() => setBoxFontTick((t) => t + 1));
   const [tab, setTab] = useState('picture');
   const [message, setMessage] = useState(null);
   const brandState = useBrand();
@@ -124,12 +130,12 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
   const font = FONTS.find((f) => f.id === fontId);
   const fitBounds = useMemo(() => boundsFor(warnings), [warnings]);
   const bounds = areaMode === 'page' && pageBounds ? pageBounds : fitBounds;
-  const edges = areaMode === 'fit' ? coveredEdges(info, size, styleId, { stats: showStats, chart: showChart }, layoutHd) : null;
+  const edges = areaMode === 'fit' ? coveredEdges(info, size, styleId, { stats: showStats, chart: showChart, box, boxText }, layoutHd) : null;
   const [pic, offscreen] = useMapPicture(warnings, theme, bounds, size, styleId, edges, true, layoutHd);
   // "Save all sizes": one off-screen map per size, in turn.
   const [batch, setBatch] = useState(null); // { i, files } while making; { files, done: true } when ready
   const bSize = batch && !batch.done ? ALL_SIZES[batch.i] : size;
-  const bEdges = areaMode === 'fit' ? coveredEdges(info, bSize, styleId, { stats: showStats, chart: showChart }, layoutHd) : null;
+  const bEdges = areaMode === 'fit' ? coveredEdges(info, bSize, styleId, { stats: showStats, chart: showChart, box, boxText }, layoutHd) : null;
   const [bPic, bOffscreen, bKey] = useMapPicture(warnings, theme, bounds, bSize, styleId, bEdges, !!batch && !batch.done, layoutHd);
   const stampLogo = brand.enabled ? logoImg : null;
   const viewFor = (p, s) => (p?.snap ? makeView(p.snap, { x: 0, y: 0, w: p.img.width, h: p.img.height }, mapArea(s, styleId, layoutHd)) : null);
@@ -145,7 +151,7 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
   // Tapping the picture opens the matching tab.
   const onTap = (kind, d) => {
     if (kind === 'mark') return setTab('marks');
-    if (kind === 'box') return setTab(d === 'head' ? 'header' : 'picture');
+    if (kind === 'box') return setTab(d === 'head' ? 'header' : d === 'stats' ? 'stats' : 'picture');
     const r = boxRects.current?.regions?.header;
     if (r && d.x >= r.x && d.x <= r.x + r.w && d.y >= r.y && d.y <= r.y + r.h) setTab('header');
     return undefined;
@@ -154,7 +160,7 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
 
   // ---- Autosave and templates (kept in this browser).
   const [draftOffer, setDraftOffer] = useState(() => loadDraft('tornado'));
-  const current = { sizeId, styleId, fontId, theme, areaMode, showStats, showChart, header, moves, captionId, format }; // the look only (posts/drafts)
+  const current = { sizeId, styleId, fontId, theme, areaMode, showStats, showChart, header, box, moves, captionId, format }; // the look only (posts/drafts)
   useAutosave('tornado', current);
   const templates = useTemplates('tornado');
   const applyState = (st) => {
@@ -171,12 +177,16 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
       const f = FONTS.find((x) => x.id === st.fontId);
       if (f) pickFont(f);
     }
+    if (st.box !== undefined) {
+      setBox(st.box || {});
+      if (st.box?.font) pickBoxFont(st.box.font);
+    }
     if (st.header !== undefined) {
       setHeader(st.header || {});
       if (st.header?.font) pickHeaderFont(st.header.font);
     }
   };
-  const saveTemplate = (name) => templates.save(name, { sizeId, styleId, fontId, theme, areaMode, showStats, showChart, header, moves, format });
+  const saveTemplate = (name) => templates.save(name, { sizeId, styleId, fontId, theme, areaMode, showStats, showChart, header, box, moves, format });
   const head = headline ?? defaultHeadline(info);
   const sub = subline ?? defaultSubline(info);
   const fontReady = !font.css || fontState[font.id] === 'ok' || fontState[font.id] === 'failed';
@@ -195,7 +205,7 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
     boxRects.current = drawPost(preview.current, pic.img, info, drawOpts(size)) || {};
     setRectsKey(JSON.stringify(boxRects.current)); // redraw the resize handles
     drawMarks(preview.current, markEd.marks, view, { font: font.body, logoImg: stampLogo });
-  }, [pic, info, size, style, font, fontState, fontReady, head, sub, showStats, showChart, brand, logoImg, markEd.marks, view, moves, header, headerFontTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pic, info, size, style, font, fontState, fontReady, head, sub, showStats, showChart, brand, logoImg, markEd.marks, view, moves, header, headerFontTick, box, boxText, boxFontTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const drawOpts = (s) => ({
     size: s,
@@ -209,9 +219,11 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
     logoImg,
     moves,
     header,
+    box,
+    boxText,
   });
   // Any change to the settings throws away images already made.
-  const batchSig = JSON.stringify([markEd.marks, moves, theme, bounds, styleId, fontId, head, sub, showStats, showChart, format, brand, !!logoImg, header]);
+  const batchSig = JSON.stringify([markEd.marks, moves, theme, bounds, styleId, fontId, head, sub, showStats, showChart, format, brand, !!logoImg, header, box, boxText]);
   useEffect(() => setBatch(null), [batchSig]);
   useEffect(() => {
     if (!batch || batch.done || bPic.status !== 'ok' || bPic.key !== bKey) return;
@@ -377,14 +389,14 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col border-t border-slate-800 md:border-l md:border-t-0">
-            <div className="flex shrink-0 gap-1 border-b border-slate-800 p-1.5" role="tablist">
+            <div className="flex shrink-0 flex-wrap gap-1 border-b border-slate-800 p-1.5" role="tablist">
               {[
                 ['picture', 'Picture'],
-                ...(styleId === 'map' ? [] : [['header', 'Header']]),
+                ...(styleId === 'map' ? [] : [['header', 'Header'], ['stats', 'Stats box']]),
                 ['marks', 'Labels & arrows'],
                 ['caption', 'Caption'],
               ].map(([id, t]) => (
-                <button key={id} type="button" role="tab" aria-selected={tab === id} className={`${chip(tab === id)} flex-1 whitespace-nowrap px-1.5`} onClick={() => setTab(id)}>
+                <button key={id} type="button" role="tab" aria-selected={tab === id} className={`${chip(tab === id)} flex-1 whitespace-nowrap !px-1 !text-[11px]`} onClick={() => setTab(id)}>
                   {t}
                 </button>
               ))}
@@ -399,7 +411,7 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
                 }}
                 onDiscard={() => setDraftOffer(null)}
               />
-              {(tab === 'picture' || (tab === 'header' && styleId === 'map')) && (
+              {(tab === 'picture' || ((tab === 'header' || tab === 'stats') && styleId === 'map')) && (
                 <>
                   <TemplatesPanel templates={templates} onApply={applyState} onSave={saveTemplate} />
             <div>
@@ -464,6 +476,9 @@ export default function WarningPostMaker({ info, warnings, pageBounds, theme: pa
               </label>
               <HeaderEditor value={header} onChange={setHeader} onFont={pickHeaderFont} band={styleId !== 'clean'} hasLogo={!!(brand.enabled && logoImg)} />
                 </div>
+              )}
+              {tab === 'stats' && styleId !== 'map' && (
+                <StatsBoxEditor info={info} shown={showStats} onShown={setShowStats} box={box} onBox={setBox} text={boxText} onText={setBoxText} onFont={pickBoxFont} />
               )}
               {tab === 'marks' && markEd.panel}
               {tab === 'caption' && (

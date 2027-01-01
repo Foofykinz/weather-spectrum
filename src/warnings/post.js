@@ -5,6 +5,7 @@
 import { STATES, periodLabel, periodPhrase, rangeText } from './history';
 import { postTheme, logoSize, withAlpha } from '../brand/brand';
 import { headerStyle, headerText, headerFill, headerBgLight, drawAccent } from '../radar/postHeader';
+import { STATS_NOTE, statsStyle, statsColors, statsFont, statsWords } from './statsBox';
 
 // The header icon on these posts is always the tornado one.
 const TORNADO = { type: { phen: 'TO' } };
@@ -71,18 +72,20 @@ function topStates(info, n) {
   return info.stats.byState.slice(0, n).map(([s, c]) => `${s} ${c}`).join(' · ');
 }
 
-function statRows(info) {
+// The box's lines under the count: { id, label, value }.
+export function statRows(info) {
   const rows = [];
-  if (info.stats.busiestDay) rows.push(['Busiest day', `${dayText(info.stats.busiestDay.day)} (${info.stats.busiestDay.count})`]);
+  if (info.stats.busiestDay) rows.push({ id: 'busiest', label: 'Busiest day', value: `${dayText(info.stats.busiestDay.day)} (${info.stats.busiestDay.count})` });
   if (info.state) {
-    if (info.stats.byOffice[0]) rows.push(['Most from', `NWS ${info.officeName(info.stats.byOffice[0][0])} (${info.stats.byOffice[0][1]})`]);
+    if (info.stats.byOffice[0]) rows.push({ id: 'office', label: 'Most from', value: `NWS ${info.officeName(info.stats.byOffice[0][0])} (${info.stats.byOffice[0][1]})` });
   } else {
-    rows.push(['States', String(info.stats.byState.length)]);
-    if (info.stats.byState.length) rows.push(['Most', topStates(info, 3)]);
+    rows.push({ id: 'states', label: 'States', value: String(info.stats.byState.length) });
+    if (info.stats.byState.length) rows.push({ id: 'most', label: 'Most', value: topStates(info, 3) });
   }
   return rows;
 }
-const statsHeight = (info, u) => Math.round(22 * u) * 2 + Math.round(92 * u) + Math.round(24 * u) + 10 * u + statRows(info).length * Math.round(30 * u) + Math.round(26 * u);
+const wordsOf = (info, opts) => statsWords(info, statRows(info), opts.box, opts.boxText);
+const statsHeight = (words, u) => Math.round(22 * u) * 2 + Math.round(92 * u) + (words.line ? Math.round(24 * u) : 0) + 10 * u + words.rows.length * Math.round(30 * u) + Math.round(26 * u);
 const chartHeight = (u) => Math.round(170 * u);
 const scaleOf = (size) => Math.min(size.w, size.h * 1.15) / 1080;
 const marginOf = (size) => Math.round(size.w * 0.035);
@@ -90,12 +93,13 @@ const chartSideBySide = (opts, size, u) => !opts.stats || size.w - Math.round(Ma
 
 // How much of the map area (post pixels) the text boxes cover at the top and
 // bottom, so the map can be framed to keep every warning clear of them.
+// opts: { stats, chart, box, boxText }
 export function coveredEdges(info, size, styleId, opts, header) {
   if (styleId === 'map') return { top: 0, bottom: 0 };
   const u = scaleOf(size);
   const M = marginOf(size);
   let bottom = 0;
-  const sh = opts.stats ? statsHeight(info, u) : 0;
+  const sh = opts.stats ? statsHeight(wordsOf(info, opts), u) : 0;
   const ch = opts.chart && info.count > 0 ? chartHeight(u) : 0;
   if (sh || ch) bottom = M * 0.7 + (sh && ch && !chartSideBySide(opts, size, u) ? sh + 12 * u + ch : Math.max(sh, ch)) + 10 * u;
   // Clean style: the headline box sits on the map, top left.
@@ -110,47 +114,63 @@ export function coveredEdges(info, size, styleId, opts, header) {
   return { top: Math.round(top + underTop), bottom: Math.round(Math.min(bottom, cap) + underBottom) };
 }
 
-// The stats card: big count, then a few lines.
-function drawStats(ctx, info, x, yBottom, w, u, font, T) {
+// The stats card: big count, then a few lines. box, words: the viewer's look and wording (statsBox.js).
+function drawStats(ctx, info, x, yBottom, w, u, postFont, T, box, words) {
+  const st = statsStyle(box);
+  const C = statsColors(st, T);
+  const font = statsFont(st, postFont);
+  // Text wider than its room is made smaller (the viewer's words and fonts can be).
+  const keepIn = (text, weight, px, room) => {
+    ctx.font = `${weight} ${px}px ${font.body}`;
+    if (ctx.measureText(text).width > room) fitText(ctx, text, font.body, weight, px, room, 8);
+  };
   const pad = Math.round(22 * u);
   const big = Math.round(92 * u);
   const small = Math.round(24 * u);
   const row = Math.round(30 * u);
-  const rows = statRows(info);
-  const h = statsHeight(info, u);
+  const h = statsHeight(words, u);
   const y = yBottom - h;
-  ctx.fillStyle = 'rgba(11,18,32,0.88)';
+  ctx.fillStyle = C.bg;
   roundRect(ctx, x, y, w, h, 14 * u);
   ctx.fill();
-  ctx.fillStyle = T.accentFill(ctx, x, x + w);
-  ctx.fillRect(x, y + 14 * u, 5 * u, h - 28 * u);
+  if (st.accent !== 'off') {
+    ctx.fillStyle = st.accent === 'color' ? st.accentColor : T.accentFill(ctx, x, x + w);
+    ctx.fillRect(x, y + 14 * u, 5 * u, h - 28 * u);
+  }
+  if (C.shadow) {
+    ctx.shadowColor = C.shadow;
+    ctx.shadowBlur = 6 * u;
+  }
 
   ctx.textBaseline = 'top';
   let cy = y + pad;
   fitText(ctx, info.count.toLocaleString(), font.head, font.headWeight || 700, big, w - pad * 2);
-  ctx.fillStyle = T.number;
+  ctx.fillStyle = C.number;
   ctx.fillText(info.count.toLocaleString(), x + pad, cy);
   cy += big;
-  fitText(ctx, info.count === 1 ? 'tornado warning issued' : 'tornado warnings issued', font.body, 600, small, w - pad * 2);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(info.count === 1 ? 'tornado warning issued' : 'tornado warnings issued', x + pad, cy);
-  cy += small + 10 * u;
-  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  if (words.line) {
+    fitText(ctx, words.line, font.body, 600, small, w - pad * 2);
+    ctx.fillStyle = C.text;
+    ctx.fillText(words.line, x + pad, cy);
+    cy += small;
+  }
+  cy += 10 * u;
+  ctx.fillStyle = C.rule;
   ctx.fillRect(x + pad, cy, w - pad * 2, 1.5 * u);
   cy += 8 * u;
-  for (const [k, v] of rows) {
-    ctx.font = `400 ${Math.round(21 * u)}px ${font.body}`;
-    ctx.fillStyle = '#94a3b8';
+  for (const { label: k, value: v } of words.rows) {
+    keepIn(k, 400, Math.round(21 * u), (w - pad * 2) * 0.45);
+    ctx.fillStyle = C.label;
     ctx.fillText(k, x + pad, cy + 4 * u);
     const kw = Math.max(ctx.measureText(k).width + 14 * u, 120 * u);
     fitText(ctx, v, font.body, 600, Math.round(22 * u), w - pad * 2 - kw);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = C.text;
     ctx.fillText(v, x + pad + kw, cy + 3 * u);
     cy += row;
   }
-  ctx.font = `400 ${Math.round(16 * u)}px ${font.body}`;
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('Warnings issued, not confirmed tornadoes.', x + pad, cy + 6 * u);
+  keepIn(STATS_NOTE, 400, Math.round(16 * u), w - pad * 2);
+  ctx.fillStyle = C.note;
+  ctx.fillText(STATS_NOTE, x + pad, cy + 6 * u);
   return h;
 }
 
@@ -194,7 +214,8 @@ function drawChart(ctx, info, x, yBottom, w, h, u, font) {
   ctx.textAlign = 'left';
 }
 
-// opts: { size, style, font, headline, subline, stats, chart, brand, logoImg, moves }
+// opts: { size, style, font, headline, subline, stats, chart, brand, logoImg, moves, header, box, boxText }
+// box, boxText: the stats box's look and wording (statsBox.js).
 // moves: { head|stats|chart: { px, py, s } } puts a box's top-left corner at
 // that fraction of the picture's width/height (so a moved box sits in about
 // the same place in every size) and scales it by s. Returns where each box was
@@ -336,9 +357,10 @@ export function drawPost(canvas, mapImg, info, opts) {
   const statsW = Math.round(Math.min(470 * u, size.w * 0.48));
   let statsH = 0;
   if (opts.stats) {
-    const h = statsHeight(info, u);
+    const words = wordsOf(info, opts);
+    const h = statsHeight(words, u);
     statsH = place('stats', statsW, h, (w2, h2) => [M, bottom - h2]);
-    drawStats(ctx, info, 0, h, statsW, u, font, T);
+    drawStats(ctx, info, 0, h, statsW, u, font, T, opts.box, words);
     ctx.restore();
   }
   if (opts.chart && info.count > 0) {

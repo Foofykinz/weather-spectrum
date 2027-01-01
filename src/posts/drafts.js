@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 const DRAFT_DAYS = 14;
-const CONTENT_FIELDS = ['headline', 'subline', 'banner', 'edits', 'marks', 'for'];
+const CONTENT_FIELDS = ['headline', 'subline', 'banner', 'edits', 'marks', 'for', 'boxText'];
 export const designOnly = (state) =>
   state && typeof state === 'object' ? Object.fromEntries(Object.entries(state).filter(([k]) => !CONTENT_FIELDS.includes(k))) : null;
 const hasContent = (state) => !!state && typeof state === 'object' && CONTENT_FIELDS.some((k) => k in state);
