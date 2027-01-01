@@ -9,6 +9,7 @@ import { legendFor } from './palettes';
 import { postTheme, logoSize, withAlpha } from '../brand/brand';
 import { headerStyle, headerText, headerFill, headerBgLight, drawAccent } from './postHeader';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { IEM } from '../utils/iem.js';
 
 export const SIZES = [
   { id: 'square', label: 'Square', note: '1080 x 1080', w: 1080, h: 1080 },
@@ -121,7 +122,7 @@ const areaCache = new Map();
 export function pastArea(w, t) {
   const e = w.event;
   if (!e) return Promise.resolve(null);
-  const url = `https://mesonet.agron.iastate.edu/json/vtec_event.py?wfo=${e.wfo}&year=${e.year}&phenomena=${e.phen}&significance=${e.sig}&etn=${e.etn}`;
+  const url = `${IEM}/json/vtec_event.py?wfo=${e.wfo}&year=${e.year}&phenomena=${e.phen}&significance=${e.sig}&etn=${e.etn}`;
   if (!areaCache.has(url)) {
     areaCache.set(
       url,

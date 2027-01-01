@@ -7,8 +7,8 @@
 // These are automated radar detections, not warnings or observations.
 import { archiveFetch } from '../savedData';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
+import { IEM } from '../../utils/iem.js';
 
-const IEM = 'https://mesonet.agron.iastate.edu';
 const POLL_MS = 120000;
 const KT_TO_MPH = 1.15078;
 

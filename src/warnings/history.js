@@ -5,7 +5,8 @@
 // and times. A tornado warning is not a confirmed tornado.
 
 import { fetchBuffered } from '../utils/fetchTimeout.js';
-const API = 'https://mesonet.agron.iastate.edu/api/1/vtec/sbw_interval.geojson';
+import { IEM } from '../utils/iem.js';
+const API = `${IEM}/api/1/vtec/sbw_interval.geojson`;
 export const FIRST_YEAR = 2002;
 
 export const STATES = {

@@ -82,7 +82,7 @@ export const ADAPTERS = {
       if (e - b > 48 * HOUR * 1000) throw bad('at most 48 hours');
       if (b > now) throw bad('begin is in the future');
     },
-    url: (p) => `https://mesonet.agron.iastate.edu/api/1/vtec/sbw_interval.geojson?begints=${p.begin}&endts=${p.end}`,
+    url: (p) => `https://iem.weather.im/api/1/vtec/sbw_interval.geojson?begints=${p.begin}&endts=${p.end}`,
     // A window that ended more than 2 hours ago no longer changes much: kept a day.
     ttl: (p, now) => (Date.parse(p.end) < now - 2 * HOUR * 1000 ? DAY : MIN),
     parse: (text) => {
@@ -129,7 +129,7 @@ export const BUNDLES = {
   },
 };
 
-export const ALLOWED_HOSTS = ['api.weather.gov', 'www.spc.noaa.gov', 'mesonet.agron.iastate.edu', 'unidata-nexrad-level3.s3.amazonaws.com'];
+export const ALLOWED_HOSTS = ['api.weather.gov', 'www.spc.noaa.gov', 'iem.weather.im', 'unidata-nexrad-level3.s3.amazonaws.com'];
 
 // ---- Pieces
 

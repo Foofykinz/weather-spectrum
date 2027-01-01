@@ -5,7 +5,7 @@
 
 import { fetchBuffered } from '../utils/fetchTimeout.js';
 import { motionOf, arrivalsOf, insideRings, ringsOfGeometry } from '../warnings/facts.js';
-const IEM = 'https://mesonet.agron.iastate.edu';
+import { IEM } from '../utils/iem.js';
 
 // Serious enough to interrupt the tour. Ordinary severe thunderstorm,
 // flood and flash flood warnings stay in the crawl.

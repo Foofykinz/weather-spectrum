@@ -9,8 +9,8 @@ import { fetchBuffered } from '../../utils/fetchTimeout.js';
 import { abortError, backoff, retryAfterMs, retryable, sleep } from '../../utils/retry.js';
 import { lifeOf, keyOf, ugcStates, hasYear, resolveKey } from './vtec.js';
 import { uniqueLives, eventOf, boxOf, stormChain } from './lifecycle.js';
+import { IEM } from '../../utils/iem.js';
 
-const IEM = 'https://mesonet.agron.iastate.edu';
 const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
 
 // Run `fn` over items, at most `n` at a time. With a signal, no new item starts once it aborts and

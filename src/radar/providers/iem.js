@@ -9,7 +9,7 @@
 // https://mesonet.agron.iastate.edu/disclaimer.php
 
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
-const IEM = 'https://mesonet.agron.iastate.edu';
+import { IEM } from '../../utils/iem.js';
 
 export const IEM_ATTRIBUTION =
   'Radar: NOAA/NWS NEXRAD via <a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener noreferrer">Iowa Environmental Mesonet</a>';

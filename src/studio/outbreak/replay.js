@@ -380,7 +380,7 @@ export function createReplay(data, settings = {}) {
             id: 'warnings',
             data: 'NWS warnings and their statements (VTEC)',
             publisher: 'National Weather Service',
-            via: 'Iowa Environmental Mesonet VTEC archive (mesonet.agron.iastate.edu)',
+            via: 'Iowa Environmental Mesonet VTEC archive (iem.weather.im)',
             shown: !!S.layers.warnings,
             // Each warning by its canonical key, with the products (issuance and statements) read.
             warnings: lives.map((l) => ({ key: l.key, products: l.steps.map((s) => s.product).filter(Boolean), ...(l.partial ? { partial: true } : {}) })),

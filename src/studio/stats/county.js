@@ -26,6 +26,7 @@
 // Pure: the fetching functions take the fetch to use (Node tests give fixtures).
 
 import { DAY, COUNTY_SOURCES, isCountySource, PRODUCTS, REPORT_KINDS, OUTLOOK_CLASSES, OWN_DEFAULT_CLASSES, MAX_DAYS, parseDay, windowOf, tallyOf, tallyWords } from './countyKinds.js';
+import { IEM } from '../../utils/iem.js';
 
 export { COUNTY_SOURCES, isCountySource, PRODUCTS, REPORT_KINDS, OUTLOOK_CLASSES, OWN_DEFAULT_CLASSES, MAX_DAYS, windowOf, tallyOf, tallyWords };
 const LSR_TYPES = { TORNADO: 'tornado', HAIL: 'hail', 'TSTM WND GST': 'wind', 'TSTM WND DMG': 'wind' };
@@ -223,12 +224,12 @@ export async function fetchWarnings(q, fetchJson) {
   if (w.error) throw new Error(w.error);
   const [phen, sig] = [q.phen || 'TO', q.sig || 'W'];
   const states = [...new Set([...q.states, ...(q.extra || []).map((k) => k.slice(0, 2))])];
-  const ugcLists = await Promise.all(states.map((st) => fetchJson(`https://mesonet.agron.iastate.edu/api/1/nws/ugcs.json?state=${st}`)));
+  const ugcLists = await Promise.all(states.map((st) => fetchJson(`${IEM}/api/1/nws/ugcs.json?state=${st}`)));
   const offices = officesFor(ugcLists.flatMap((j) => j?.data || []), states);
   if (!offices.length) throw new Error("The list of NWS offices for this state couldn't be read.");
   const years = [];
   for (let y = new Date(w.start).getUTCFullYear(); y <= new Date(w.end).getUTCFullYear(); y++) years.push(y);
-  const lists = await Promise.all(offices.flatMap((wfo) => years.map((y) => fetchJson(`https://mesonet.agron.iastate.edu/json/vtec_events_bywfo.py?wfo=${wfo}&year=${y}&phenomena=${phen}&significance=${sig}`))));
+  const lists = await Promise.all(offices.flatMap((wfo) => years.map((y) => fetchJson(`${IEM}/json/vtec_events_bywfo.py?wfo=${wfo}&year=${y}&phenomena=${phen}&significance=${sig}`))));
   return lists.flatMap((j) => j?.events || []);
 }
 
@@ -291,7 +292,7 @@ export async function fetchReports(q, fetchJson) {
   const w = windowOf(q);
   if (w.error) throw new Error(w.error);
   const iso = (t) => new Date(t).toISOString().slice(0, 16) + 'Z';
-  const j = await fetchJson(`https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=${iso(w.start)}&ets=${iso(w.end)}&states=${[...new Set([...q.states, ...(q.extra || []).map((k) => k.slice(0, 2))])].join(',')}`);
+  const j = await fetchJson(`${IEM}/geojson/lsr.geojson?sts=${iso(w.start)}&ets=${iso(w.end)}&states=${[...new Set([...q.states, ...(q.extra || []).map((k) => k.slice(0, 2))])].join(',')}`);
   const features = j?.features || [];
   return { reports: features.map((f) => f.properties || {}), truncated: features.length >= LSR_CAP };
 }

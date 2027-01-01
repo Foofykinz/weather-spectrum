@@ -10,11 +10,13 @@
 // Recording (scripts/record-replays.mjs): with ?record=1 on an event page,
 // every archive response is kept in window.__replayRecord as it arrives.
 
-const saved = new Map(); // url -> response text
+import { sameIemUrl } from '../utils/iem.js';
+
+const saved = new Map(); // url (sameIemUrl) -> response text
 let recorder = null;
 
 export function addSaved(entries) {
-  for (const [url, text] of Object.entries(entries || {})) saved.set(url, text);
+  for (const [url, text] of Object.entries(entries || {})) saved.set(sameIemUrl(url), text);
 }
 
 export function startRecording() {
@@ -24,7 +26,7 @@ export function startRecording() {
 }
 
 export async function archiveFetch(url, opts = {}) {
-  const hit = saved.get(url);
+  const hit = saved.get(sameIemUrl(url));
   if (hit != null) return new Response(hit, { status: 200 });
   const res = await fetch(url, opts);
   if (recorder && res.ok) recorder[url] = await res.clone().text();

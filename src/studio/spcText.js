@@ -8,9 +8,10 @@
 // Cache: at most 3 entries (one per day), 10 minutes each; SPC issues several times a day.
 
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { IEM } from '../utils/iem.js';
 
 export const DAYS = [1, 2, 3];
-const URL_OF = (day) => `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=SWODY${day}&limit=1&fmt=text`;
+const URL_OF = (day) => `${IEM}/cgi-bin/afos/retrieve.py?pil=SWODY${day}&limit=1&fmt=text`;
 export const SPC_PAGE = (day) => `https://www.spc.noaa.gov/products/outlook/day${day}otlk.html`;
 const TTL = 10 * 60e3;
 

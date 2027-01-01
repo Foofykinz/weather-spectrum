@@ -10,9 +10,10 @@
 // rebuilt from the NWS API's message history.
 import { archiveFetch } from '../savedData.js';
 import { fetchBuffered } from '../../utils/fetchTimeout.js';
+import { IEM } from '../../utils/iem.js';
 
 const NWS = 'https://api.weather.gov/alerts';
-const IEM_SBW = 'https://mesonet.agron.iastate.edu/geojson/sbw.py';
+const IEM_SBW = `${IEM}/geojson/sbw.py`;
 const POLL_MS = 60000;
 
 // Polygon warnings, in the NWS's map colors (weather.gov hazard map) except

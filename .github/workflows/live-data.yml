@@ -39,7 +39,7 @@ jobs:
       # Reachability first, so a failure says which service was down rather than only which test failed.
       - name: Upstream reachability
         run: |
-          for u in https://api.weather.gov/ https://mesonet.agron.iastate.edu/ https://www.spc.noaa.gov/ https://unidata-nexrad-level2.s3.amazonaws.com/ https://unidata-nexrad-level3.s3.amazonaws.com/; do
+          for u in https://api.weather.gov/ https://iem.weather.im/ https://www.spc.noaa.gov/ https://unidata-nexrad-level2.s3.amazonaws.com/ https://unidata-nexrad-level3.s3.amazonaws.com/; do
             curl -s -o /dev/null --max-time 20 -w "%{http_code} %{time_total}s $u\n" "$u" || echo "unreachable $u"
           done
       - run: CHROME="$(which google-chrome)" node scripts/test-all.mjs --e2e --only radar-smoke,outbreak-replay,tornado-replay,warnings-frame --base http://127.0.0.1:5200 --dev-base http://127.0.0.1:5199 --scratch "$RUNNER_TEMP/e2e"

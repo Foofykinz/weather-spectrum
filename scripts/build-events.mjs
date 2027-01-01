@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { EVENT_PATHS } from '../src/seo/eventPaths.js';
 
-const IEM = 'https://mesonet.agron.iastate.edu';
+const IEM = 'https://iem.weather.im';
 // Points along each tornado's path and its time window: src/seo/eventPaths.js.
 const EVENTS = EVENT_PATHS;
 

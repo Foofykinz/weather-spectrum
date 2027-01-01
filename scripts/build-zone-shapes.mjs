@@ -13,7 +13,7 @@
 
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-const URL = 'https://mesonet.agron.iastate.edu/api/1/nws/ugcs.geojson';
+const URL = 'https://iem.weather.im/api/1/nws/ugcs.geojson';
 const MARINE = /^(AM|AN|GM|LC|LE|LH|LM|LO|LS|PH|PK|PM|PS|PZ|SL)Z/;
 const FAR = /^(AK|HI|PR|VI|GU|AS|MP)/;
 

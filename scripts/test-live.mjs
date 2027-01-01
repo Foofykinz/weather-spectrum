@@ -223,6 +223,23 @@ const atest = async (name, fn) => {
   });
 }
 
+// The IEM's move to iem.weather.im: event replays saved before it are filed under the old address.
+await atest('saved replays: data saved under the old IEM address answers requests to the new one, without the network', async () => {
+  const { addSaved, archiveFetch } = await import('../src/radar/savedData.js');
+  const { IEM, OLD_IEM } = await import('../src/utils/iem.js');
+  const path = '/geojson/sbw.py?ts=202612230030';
+  addSaved({ [OLD_IEM + path]: 'saved copy' });
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('asked the network'); };
+  try {
+    assert.equal(await (await archiveFetch(IEM + path)).text(), 'saved copy');
+    assert.equal(await (await archiveFetch(OLD_IEM + path)).text(), 'saved copy');
+    await assert.rejects(archiveFetch(IEM + '/geojson/sbw.py?ts=202612230031'), /asked the network/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 for (const [name, e] of failures) console.log(`FAIL ${name}\n  ${e.message.split('\n').slice(0, 6).join('\n  ')}`);
 console.log(`\n${passed} passed, ${failures.length} failed`);
 process.exit(failures.length ? 1 : 0);

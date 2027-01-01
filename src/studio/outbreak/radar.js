@@ -1,6 +1,6 @@
 // Archived radar for a replay: the national NEXRAD base reflectivity composite (every 5 minutes),
 // as map tiles from the Iowa Environmental Mesonet:
-//   https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-YYYYMMDDHHMM/{z}/{x}/{y}.png
+//   https://iem.weather.im/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-YYYYMMDDHHMM/{z}/{x}/{y}.png
 // Web Mercator tiles (Studio's projection), 256 px, open CORS, the same pixels as the IEM's WMS
 // for the same box (checked December 6, 2026). Each frame shown is one real scan at its own time:
 // scans are never blended or moved.
@@ -22,8 +22,9 @@
 import { deadline } from '../../utils/fetchTimeout.js';
 import { OUTBREAK_TILE_BUDGET, OUTBREAK_DECODED } from '../budget.js';
 import { backoff, retryAfterMs, retryable, sleep, raceSignal } from '../../utils/retry.js';
+import { IEM } from '../../utils/iem.js';
 
-const BASE = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-';
+const BASE = `${IEM}/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-`;
 // (Digits only: 2026-12-06T10:15:00.000Z -> 202612061015. Written /\D/ rather than a class of the
 // separators, which Tailwind's class scanner read as an arbitrary property and shipped as junk CSS.)
 const stamp = (ms) => new Date(ms).toISOString().replace(/\D/g, '').slice(0, 12);

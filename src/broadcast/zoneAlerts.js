@@ -7,9 +7,10 @@
 import L from 'leaflet';
 import { warningsAt } from '../radar/providers/warnings';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { IEM } from '../utils/iem.js';
 
 const NWS = 'https://api.weather.gov/alerts/active';
-const IEM_ZONES = 'https://mesonet.agron.iastate.edu/api/1/vtec/county_zone.geojson';
+const IEM_ZONES = `${IEM}/api/1/vtec/county_zone.geojson`;
 const POLL_MS = 2 * 60e3;
 const SHAPES_MIN_MS = 15 * 60e3; // re-download outlines at most this often
 

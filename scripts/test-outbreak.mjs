@@ -354,7 +354,7 @@ test('the scan shown at a time is the newest at or before it (never a later one)
   assert.deepEqual(scanFor(SCANS, 1100e3), { scan: 600e3, age: 500e3, index: 2 });
 });
 test('radar tiles: the IEM archive address for the scan time, levels capped at 9', () => {
-  assert.equal(tileUrl(Date.UTC(2026, 11, 6, 0, 15), { z: 7, x: 29, y: 51 }), 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-202612060015/7/29/51.png');
+  assert.equal(tileUrl(Date.UTC(2026, 11, 6, 0, 15), { z: 7, x: 29, y: 51 }), 'https://iem.weather.im/cache/tile.py/1.0.0/ridge::USCOMP-N0Q-202612060015/7/29/51.png');
   assert.equal(zoomFor(1e6), 9);
   assert.equal(zoomFor(120), 8);
   assert.equal(zoomFor(120, 2), 9);

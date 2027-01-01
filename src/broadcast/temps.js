@@ -5,8 +5,9 @@
 import L from 'leaflet';
 import { STATIONS } from '../radar/stations';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { IEM } from '../utils/iem.js';
 
-const IEM = 'https://mesonet.agron.iastate.edu/api/1/currents.geojson';
+const CURRENTS = `${IEM}/api/1/currents.geojson`;
 const TTL = 10 * 60e3; // re-download a state after this long
 const MAX_AGE = 90 * 60e3;
 const cache = new Map(); // state -> { at, promise }
@@ -14,7 +15,7 @@ const cache = new Map(); // state -> { at, promise }
 function loadState(st) {
   const hit = cache.get(st);
   if (hit && Date.now() - hit.at < TTL) return hit.promise;
-  const promise = fetchBuffered(`${IEM}?network=${st}_ASOS&minutes=90`)
+  const promise = fetchBuffered(`${CURRENTS}?network=${st}_ASOS&minutes=90`)
     .then((r) => {
       if (!r.ok) throw new Error(`IEM ${r.status}`); // not kept, so the next try downloads again
       return r.json();

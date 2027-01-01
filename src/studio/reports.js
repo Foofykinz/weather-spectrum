@@ -5,6 +5,7 @@ import {
 } from './canvas';
 import { cardRows, zoneForStates, timeIn, plural, listNames } from './live';
 import { fetchBuffered } from '../utils/fetchTimeout.js';
+import { IEM } from '../utils/iem.js';
 
 // "Storm reports" short: the tornado, hail and wind reports NWS offices
 // logged for one storm day (12Z to 12Z, as the Storm Prediction Center counts
@@ -12,7 +13,7 @@ import { fetchBuffered } from '../utils/fetchTimeout.js';
 // Reports. Reports are preliminary, and one storm can be reported more than
 // once, so the counts are reports, not storms.
 
-const LSR = 'https://mesonet.agron.iastate.edu/geojson/lsr.geojson';
+const LSR = `${IEM}/geojson/lsr.geojson`;
 export const LSR_CAP = 10000;
 const KINDS = {
   TORNADO: { id: 'tornado', label: 'Tornado', color: '#ef4444', r: 11 },
