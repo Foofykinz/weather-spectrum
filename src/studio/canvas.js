@@ -279,15 +279,15 @@ export function wrapText(ctx, text, maxW) {
 export const worldStates = (states) => Object.fromEntries(Object.entries(states).map(([code, rings]) => [code, rings.map((r) => r.map(toWorld))]));
 
 // State names as the Associated Press writes them (the style TV and papers use on maps).
-const AP_STATE = {
+export const AP_STATE = {
   AL: 'ALA.', AZ: 'ARIZ.', AR: 'ARK.', CA: 'CALIF.', CO: 'COLO.', CT: 'CONN.', DE: 'DEL.', FL: 'FLA.', GA: 'GA.', ID: 'IDAHO', IL: 'ILL.', IN: 'IND.',
   IA: 'IOWA', KS: 'KAN.', KY: 'KY.', LA: 'LA.', ME: 'MAINE', MD: 'MD.', MA: 'MASS.', MI: 'MICH.', MN: 'MINN.', MS: 'MISS.', MO: 'MO.', MT: 'MONT.',
   NE: 'NEB.', NV: 'NEV.', NH: 'N.H.', NJ: 'N.J.', NM: 'N.M.', NY: 'N.Y.', NC: 'N.C.', ND: 'N.D.', OH: 'OHIO', OK: 'OKLA.', OR: 'ORE.', PA: 'PA.',
   RI: 'R.I.', SC: 'S.C.', SD: 'S.D.', TN: 'TENN.', TX: 'TEXAS', UT: 'UTAH', VT: 'VT.', VA: 'VA.', WA: 'WASH.', WV: 'W.VA.', WI: 'WIS.', WY: 'WYO.', DC: 'D.C.',
 };
-const SMALL_STATES = new Set(['NH', 'VT', 'MA', 'RI', 'CT', 'NJ', 'DE', 'MD', 'DC']);
+export const SMALL_STATES = new Set(['NH', 'VT', 'MA', 'RI', 'CT', 'NJ', 'DE', 'MD', 'DC']);
 // Label spots set by hand where the middle of the shape reads badly ([lon, lat]).
-const LABEL_AT = { FL: [-81.7, 28.4], MI: [-84.8, 43.7], LA: [-92.4, 31.1], ID: [-114.7, 44.2], CA: [-119.8, 37.3], KY: [-85.2, 37.5], TN: [-86.4, 35.85], VA: [-78.6, 37.6], MD: [-76.8, 39.1], NY: [-75.2, 42.9], TX: [-99.2, 31.3], OK: [-97.3, 35.5], MN: [-94.4, 46.2], WV: [-80.6, 38.7] };
+export const LABEL_AT = { FL: [-81.7, 28.4], MI: [-84.8, 43.7], LA: [-92.4, 31.1], ID: [-114.7, 44.2], CA: [-119.8, 37.3], KY: [-85.2, 37.5], TN: [-86.4, 35.85], VA: [-78.6, 37.6], MD: [-76.8, 39.1], NY: [-75.2, 42.9], TX: [-99.2, 31.3], OK: [-97.3, 35.5], MN: [-94.4, 46.2], WV: [-80.6, 38.7] };
 
 // Imagery under the map (free, no key, cross-site use allowed so frames can
 // be encoded): NASA's Black Marble night lights or USGS satellite. Web

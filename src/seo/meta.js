@@ -121,6 +121,7 @@ const STATIC = {
   },
   '/admin': { title: 'Admin | Weather Spectrum', description: 'Administration.', noindex: true },
   '/studio': { title: 'Studio | Weather Spectrum', description: 'Private video studio.', noindex: true },
+  '/onion': { title: 'The onion command center', description: 'Private.', noindex: true },
   '/broadcast': { title: 'Broadcast | Weather Spectrum', description: 'Weather Spectrum live broadcast screen.', noindex: true },
   '/404': { title: 'Page not found | Weather Spectrum', description: 'This page does not exist.', noindex: true },
 };

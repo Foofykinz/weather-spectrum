@@ -1,0 +1,11 @@
+{
+  "name": "weather-spectrum-onion",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Checks the code for The onion command center and issues signed passes.",
+  "scripts": {
+    "test": "node test/run.test.mjs",
+    "set-code": "npx wrangler secret put ONION_CODE"
+  }
+}

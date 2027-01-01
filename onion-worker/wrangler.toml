@@ -1,0 +1,28 @@
+# The onion command center's door (docs/onion-command-center.md): checks Alex's code and hands back
+# a signed pass, and keeps what he puts in the suggestion box (D1).
+#
+# Two secrets, set once:
+#   npx wrangler secret put ONION_CODE       the code Alex types (change it any time the same way:
+#                                            everyone is signed out and the new code works at once)
+#   npx wrangler secret put SESSION_SECRET   any long random text
+# Deploys need the owner's approval.
+name = "weather-spectrum-onion"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://theweatherspectrum.com,https://www.theweatherspectrum.com"
+
+# Guessing: 6 tries a minute for each visitor, counted at each Cloudflare location.
+[[ratelimits]]
+name = "TRIES"
+namespace_id = "4101"
+simple = { limit = 6, period = 60 }
+
+# The suggestion box (migrations/). Created January 1, 2027; free plan sizes are far above its use.
+[[d1_databases]]
+binding = "DB"
+database_name = "weather-spectrum-onion"
+database_id = "d0271b8e-f613-4299-8684-a85451593b0f"
+migrations_dir = "migrations"

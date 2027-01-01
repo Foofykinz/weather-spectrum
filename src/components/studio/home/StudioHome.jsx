@@ -259,7 +259,9 @@ function PathCard({ p, onStart }) {
   );
 }
 
-export default function StudioHome({ onStart, onClose = null, overlay = false }) {
+// hero: another page's own top, in place of Studio's (The onion command center, pages/Onion.jsx):
+// ({ overlay, onClose }) => node. That page always opens on its home screen.
+export default function StudioHome({ onStart, onClose = null, overlay = false, hero = null }) {
   const [projects, setProjects] = useState(null);
   const [designs, setDesigns] = useState(0);
   const [kits, setKits] = useState([]);
@@ -302,7 +304,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
     >
       <div className="mx-auto max-w-7xl space-y-10 px-4 pb-24 pt-6 sm:px-6 lg:px-8">
         {/* Hero */}
-        <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-[radial-gradient(ellipse_at_top_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(56,189,248,0.14),transparent_55%)] px-5 py-8 sm:px-10 sm:py-12">
+        {hero ? hero({ overlay, onClose }) : <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-[radial-gradient(ellipse_at_top_left,rgba(249,115,22,0.18),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(56,189,248,0.14),transparent_55%)] px-5 py-8 sm:px-10 sm:py-12">
           {overlay && (
             <button type="button" onClick={onClose} className="absolute right-3 top-3 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 hover:text-white">
               Back to the editor
@@ -323,7 +325,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
             </Btn>
           </div>
           <p className="mt-3 text-xs text-slate-400">Every template is a starting point: change the colors, fonts and layout, move and resize every part, add your own maps, images and text.</p>
-        </header>
+        </header>}
 
         {/* Returning: recent work */}
         {recent.length > 0 && (
@@ -453,7 +455,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
         </section>
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4 text-sm">
-          <label className="flex items-center gap-2 text-slate-300">
+          {!hero && <label className="flex items-center gap-2 text-slate-300">
             <input
               type="checkbox"
               checked={skip}
@@ -463,7 +465,7 @@ export default function StudioHome({ onStart, onClose = null, overlay = false })
               }}
             />
             Open Studio straight into the editor next time
-          </label>
+          </label>}
           {!overlay && lastTemplate && TEMPLATES.some((x) => x.id === lastTemplate) && (
             <Btn variant="quiet" onClick={() => onStart({ template: lastTemplate, resume: true })}>
               Go to the editor ({labelOf(lastTemplate)})

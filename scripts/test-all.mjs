@@ -49,12 +49,14 @@ const UNIT = [
   ['archive-worker', ['archive-worker/test/run.test.mjs']],
   ['hail-plugin', ['hail-plugin-worker/test/run.test.mjs']],
   ['gateway', ['gateway-worker/test/gateway.test.mjs']],
+  ['onion', ['scripts/test-onion.mjs']],
+  ['onion-worker', ['onion-worker/test/run.test.mjs']],
 ];
 // [name, needs the internet]
 const E2E = [
   ['composition-a', true], ['composition-b', true], ['composition-c', true], ['composition-d', true], ['composition-e', true], ['composition-f', true],
   ['forecast-m1', false], ['forecast-m2', false], ['forecast-m3', false], ['forecast-m4', false], ['forecast-m5', false], ['forecast-m6', true], ['forecast-seo', false],
-  ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true],
+  ['inline-text', true], ['stats-studio', false], ['stats-events', false], ['studio-audit', true], ['studio-tour', true], ['studio-qa', true], ['studio-home', true], ['onion', true],
   ['hires-export', true],
   ['render-overlap', false],
   ['group-layers', true], ['map-layers', true], ['element-library', true], ['state-map', true], ['gallery-open', true], ['export-advice', false],

@@ -28,6 +28,7 @@ const RadarPage = lazyPage(() => import('./pages/RadarPage'));
 const Admin = lazyPage(() => import('./pages/Admin'));
 const BroadcastPage = lazyPage(() => import('./pages/BroadcastPage'));
 const Studio = lazyPage(() => import('./pages/Studio')); // private: not linked, noindex
+const Onion = lazyPage(() => import('./pages/Onion')); // private (Alex's studio, behind a code): not linked, noindex
 // The 24/7 stream page: no cookie banner or notification prompt on screen.
 const isBroadcast = () => typeof window !== 'undefined' && window.location.pathname.startsWith('/broadcast');
 
@@ -130,12 +131,13 @@ export function AppShell() {
           <Route path="/admin" element={<Suspense fallback={null}><Admin /></Suspense>} />
           <Route path="/broadcast" element={<Suspense fallback={loading}><BroadcastPage /></Suspense>} />
           <Route path="/studio" element={<Suspense fallback={null}><Studio /></Suspense>} />
+          <Route path="/onion" element={<Suspense fallback={null}><Onion /></Suspense>} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         </PageErrorBoundary>
       </main>
       {/* Studio on a phone is a full-screen workspace: no site footer to scroll into. */}
-      <div className={pathname === '/studio' ? 'hidden lg:block' : undefined}>
+      <div className={pathname === '/studio' || pathname === '/onion' ? 'hidden lg:block' : undefined}>
         <Footer />
       </div>
       {!isBroadcast() && <CookieConsent />}

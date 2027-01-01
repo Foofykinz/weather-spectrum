@@ -290,7 +290,7 @@ function AlertColorPick({ event, fallback, colors, onColors }) {
   );
 }
 
-function StudioEditor({ initial = null }) {
+function StudioEditor({ initial = null, hero = null }) {
   const renderAt = performance.now(); // when this update started (see the undo history)
   const now = useMemo(() => new Date(), []);
   const [template, setTemplateState] = useState(() => {
@@ -8219,7 +8219,7 @@ function StudioEditor({ initial = null }) {
       )}
       {showHome && (
         <Suspense fallback={null}>
-          <StudioHome overlay onStart={applyRecipe} onClose={() => setShowHome(false)} />
+          <StudioHome overlay hero={hero} onStart={applyRecipe} onClose={() => setShowHome(false)} />
         </Suspense>
       )}
       {remixOpen && (
@@ -8281,15 +8281,18 @@ function StudioEditor({ initial = null }) {
 // Studio: the home screen ("What will you create today?") first, unless a link says where
 // to go (?template=, ?warning=, ?forecast=) or you chose to open straight into the editor.
 const HOME_SKIP = 'ws.studio.home.skip';
-export default function Studio() {
+// hero: the home screen's own top for another page built on Studio (pages/Onion.jsx), which then always
+// opens on its home screen.
+export default function Studio({ hero = null }) {
   const [start] = useState(() => recipeFromUrl());
   const direct = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('forecast');
   const [recipe, setRecipe] = useState(start);
-  const [entered, setEntered] = useState(() => !!start || direct || remembered(HOME_SKIP, false));
+  const [entered, setEntered] = useState(() => !!start || direct || (!hero && remembered(HOME_SKIP, false)));
   if (!entered)
     return (
       <Suspense fallback={<div className="min-h-[60vh] bg-slate-950" />}>
         <StudioHome
+          hero={hero}
           onStart={(r) => {
             // A finished design opens whole; its template is not started first (that start would
             // otherwise land after the piece and replace it).
@@ -8299,5 +8302,5 @@ export default function Studio() {
         />
       </Suspense>
     );
-  return <StudioEditor initial={recipe} />;
+  return <StudioEditor initial={recipe} hero={hero} />;
 }
